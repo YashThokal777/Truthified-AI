@@ -1,0 +1,7 @@
+datasets==3.2.0
+huggingface_hub==0.27.0
+transformers==4.47.1
+torch==2.6.0
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10
+python-dotenv==1.0.1
