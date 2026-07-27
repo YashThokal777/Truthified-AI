@@ -1,0 +1,260 @@
+"""
+Score the real corpus end to end -- the first time f4 runs on collected data.
+
+Everything before this point either scored synthetic units or scored one source,
+and f4 (Cross-Platform Agreement) returns None with fewer than two qualifying
+sources. So the project's headline factor has never produced a number from real
+evidence. This script produces it.
+
+WHAT IT DOES
+    1. Loads every cached unit from every collector (Amazon + YouTube today).
+    2. Restricts to products f4 can actually be computed for: >= N_SRC units in
+       at least two sources. Total corpus size is irrelevant to this -- 52,000
+       Amazon reviews on their own yield zero.
+    3. Runs sentiment over those units, cached on disk by text hash so an
+       interrupted run resumes instead of re-spending an hour of inference.
+    4. Computes the full trust score per product and reports the f4 distribution.
+
+WHAT IT DOES NOT DO
+    f1 remains the placeholder phi -- the detector is not built. f2 and f3 are
+    not built either, so they return None and score.py renormalises over what
+    remains. The trust scores printed here are therefore NOT results; they are
+    the first evidence that the pipeline computes at all. Only f4, f5 and f6
+    carry real signal, and only f4 is new information.
+
+Run:  python -m src.eval.score_corpus
+      python -m src.eval.score_corpus --limit 5      (a quick smoke test)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Optional
+
+from src.collect.amazon_loader import opinion_unit_from_cache_dict
+from src.data.audit import _load_corpus, f4_eligible_products
+from src.preprocess.schema import OpinionUnit
+from src.trust import factors as F
+from src.trust.constants import D0, N_SRC
+from src.trust.score import compute_trust_score
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+SENTIMENT_CACHE = DATA_DIR / "sentiment_cache.jsonl"
+OUT_PATH = DATA_DIR / "eval" / "corpus_scores.json"
+
+BATCH_SIZE = 32
+CHECKPOINT_EVERY = 20  # batches; ~640 units between flushes
+
+
+# ------------------------------------------------------------------ sentiment
+def _key(text: str) -> str:
+    """
+    Cache key. Hashing the text rather than keying on (product, index) means a
+    unit scored once is never scored again even if the corpus is recollected in
+    a different order -- and duplicate comment text across products costs one
+    inference, not two.
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def load_sentiment_cache() -> dict[str, dict]:
+    if not SENTIMENT_CACHE.exists():
+        return {}
+    cache: dict[str, dict] = {}
+    with SENTIMENT_CACHE.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # a torn final line from an interrupted run
+            cache[row["key"]] = row
+    return cache
+
+
+def annotate_sentiment(units: list[OpinionUnit]) -> int:
+    """
+    Fill sentiment_label/sentiment_scores on every unit, running inference only
+    for texts not already cached. Returns the number of new inferences.
+    """
+    cache = load_sentiment_cache()
+    todo_idx = [i for i, u in enumerate(units) if _key(u.text) not in cache]
+    print(f"  {len(units) - len(todo_idx)} cached, {len(todo_idx)} to infer")
+
+    if todo_idx:
+        from src.intelligence.sentiment import MODEL_NAME, analyze_sentiment_batch
+
+        print(f"  model: {MODEL_NAME}")
+        start = time.time()
+        SENTIMENT_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        with SENTIMENT_CACHE.open("a", encoding="utf-8") as sink:
+            for n, i in enumerate(range(0, len(todo_idx), BATCH_SIZE), 1):
+                chunk = todo_idx[i:i + BATCH_SIZE]
+                texts = [units[j].text for j in chunk]
+                results = analyze_sentiment_batch(texts, batch_size=BATCH_SIZE)
+                for j, res in zip(chunk, results):
+                    row = {"key": _key(units[j].text), "label": res["label"],
+                           "scores": res["scores"]}
+                    cache[row["key"]] = row
+                    sink.write(json.dumps(row) + "\n")
+                if n % CHECKPOINT_EVERY == 0:
+                    sink.flush()
+                    done = min(i + BATCH_SIZE, len(todo_idx))
+                    rate = done / max(time.time() - start, 1e-9)
+                    eta = (len(todo_idx) - done) / max(rate, 1e-9)
+                    print(f"    {done}/{len(todo_idx)}  {rate:.1f} units/s  "
+                          f"eta {eta / 60:.1f} min")
+        print(f"  inference done in {(time.time() - start) / 60:.1f} min")
+
+    for u in units:
+        row = cache.get(_key(u.text))
+        if row:
+            u.sentiment_label = row["label"]
+            u.sentiment_scores = row["scores"]
+    return len(todo_idx)
+
+
+# --------------------------------------------------------------------- report
+def _fmt_dist(d: tuple[float, float, float]) -> str:
+    return f"pos {d[0]:.2f} / neu {d[1]:.2f} / neg {d[2]:.2f}"
+
+
+def describe_disagreement(units: list[OpinionUnit]) -> Optional[dict]:
+    """
+    The arithmetic behind one product's f4, unpacked. f4 alone is a number
+    between 0 and 1; what makes it reportable is being able to say WHICH source
+    disagrees and in which direction.
+    """
+    credible = F.credible_subset(units)
+    dists = F.source_sentiment_distributions(credible)
+    if len(dists) < 2:
+        return None
+    keys = sorted(dists)
+    pairs = [(a, b, F.jensen_shannon_distance(dists[a], dists[b]))
+             for i, a in enumerate(keys) for b in keys[i + 1:]]
+    return {
+        "distributions": {k: list(v) for k, v in dists.items()},
+        "pairs": [{"a": a, "b": b, "js_distance": d} for a, b, d in pairs],
+        "f4": F.f4_cross_platform_agreement(credible),
+    }
+
+
+def main(limit: Optional[int] = None) -> int:
+    print("=" * 74)
+    print("SCORING THE REAL CORPUS  (first f4 computation on collected data)")
+    print("=" * 74)
+
+    rows, present = _load_corpus()
+    if not rows:
+        print("  No corpus cached. Run: python -m src.collect.amazon_loader")
+        return 1
+    print(f"  sources on disk: {present}")
+
+    eligible = f4_eligible_products(rows)
+    if not eligible:
+        print(f"\n  No product has >= {N_SRC} units in two or more sources, so f4")
+        print("  cannot be computed for any of them. Collect more of the thinner")
+        print("  source: python -m src.collect.youtube_loader")
+        return 1
+    if limit:
+        eligible = eligible[:limit]
+    print(f"  f4-eligible products: {len(eligible)}")
+
+    by_product: dict[str, list[OpinionUnit]] = defaultdict(list)
+    wanted = set(eligible)
+    for r in rows:
+        if r["product_id"] in wanted:
+            by_product[r["product_id"]].append(opinion_unit_from_cache_dict(r))
+    units = [u for us in by_product.values() for u in us]
+    print(f"  units to score: {len(units):,}")
+
+    print("\n--- sentiment ---")
+    annotate_sentiment(units)
+
+    print("\n--- trust scores ---")
+    results = []
+    for pid in eligible:
+        us = by_product[pid]
+        res = compute_trust_score(us)
+        detail = describe_disagreement(us)
+        results.append({"product_id": pid, "n_units": len(us),
+                        "trust_score": res["trust_score"],
+                        "ci": res["confidence_interval"],
+                        "band": res["band"],
+                        "refused": res["refused"],
+                        "refusal_reason": res["refusal_reason"],
+                        "factors": res["factors"],
+                        "factors_unavailable": res["factors_unavailable"],
+                        "n_credible_per_source": res["n_credible_per_source"],
+                        "disagreement": detail})
+
+    scored = [r for r in results if not r["refused"]]
+    refused = [r for r in results if r["refused"]]
+    f4s = [r["factors"]["f4"] for r in scored if r["factors"].get("f4") is not None]
+
+    print(f"  scored {len(scored)}, refused {len(refused)}")
+    if refused:
+        reasons = defaultdict(int)
+        for r in refused:
+            reasons[(r["refusal_reason"] or "")[:60]] += 1
+        for reason, n in sorted(reasons.items(), key=lambda kv: -kv[1]):
+            print(f"    {n:>3}x  {reason}")
+
+    if f4s:
+        s = sorted(f4s)
+        print(f"\n  f4 over {len(f4s)} product(s)")
+        print(f"    min {s[0]:.3f}   p25 {s[len(s)//4]:.3f}   median {s[len(s)//2]:.3f}"
+              f"   p75 {s[3*len(s)//4]:.3f}   max {s[-1]:.3f}")
+        print(f"    mean {sum(s)/len(s):.3f}")
+        print(f"\n    D0 = {D0}, so f4 = exp(-d/{D0}): d=0 -> 1.00, d=0.35 -> 0.37,")
+        print("    d=0.70 -> 0.14. A flat spread near 1.0 would mean the mapping is")
+        print("    still too generous and is not discriminating between products.")
+
+        by_f4 = sorted((r for r in scored if r["factors"].get("f4") is not None),
+                       key=lambda r: r["factors"]["f4"])
+        print("\n  most cross-platform disagreement:")
+        for r in by_f4[:5]:
+            d = r["disagreement"]
+            ts = "" if r["trust_score"] is None else f"  TS={r['trust_score']:.1f}"
+            print(f"    {r['product_id']}  f4={r['factors']['f4']:.3f}{ts}")
+            for src, dist in sorted(d["distributions"].items()):
+                print(f"        {src:<9} {_fmt_dist(tuple(dist))}"
+                      f"  (n={r['n_credible_per_source'].get(src, 0)})")
+        print("\n  least:")
+        for r in by_f4[-3:]:
+            print(f"    {r['product_id']}  f4={r['factors']['f4']:.3f}")
+
+    tss = sorted(r["trust_score"] for r in scored if r["trust_score"] is not None)
+    if tss:
+        print(f"\n  trust score  min {tss[0]:.1f}  median {tss[len(tss)//2]:.1f}  "
+              f"max {tss[-1]:.1f}")
+        widths = [r["ci"][1] - r["ci"][0] for r in scored if r["ci"]]
+        if widths:
+            widths.sort()
+            print(f"  CI width     median {widths[len(widths)//2]:.1f} points "
+                  f"(SIGMA_CAL is still a placeholder -- these are not final)")
+
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"\n  written to {OUT_PATH.relative_to(DATA_DIR.parent)}")
+
+    print("\n  CAVEAT: f1 is the placeholder phi and f2/f3 are not built, so the")
+    print("  trust scores above are pipeline evidence, not results. f4 is the")
+    print("  number that is new and real.")
+    return 0
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Score the real corpus")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="only score this many products (smoke test)")
+    args = ap.parse_args()
+    raise SystemExit(main(limit=args.limit))

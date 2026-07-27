@@ -1,9 +1,10 @@
 """
-End-to-end CLI demo for Truthified AI (20% milestone).
+End-to-end CLI demo for Truthified AI.
 
 Usage:
-    python demo.py                          # auto-picks the most-reviewed product
-    python demo.py --product B08XYZ123ABC    # uses Amazon's parent_asin as the product id
+    python demo.py                        # most-reviewed product in the DB
+    python demo.py --product B0XXXXXXXX   # a specific Amazon parent_asin
+    python demo.py --all                  # every product, including refusals
 """
 
 import argparse
@@ -11,77 +12,133 @@ from collections import Counter
 
 from sqlalchemy import func
 
-from src.db.models import OpinionUnitRecord, SessionLocal
-from src.trust.score import compute_trust_score
+from src.db.models import OpinionUnitRecord, SessionLocal, UnitAnalysisRecord
+from src.preprocess.schema import OpinionUnit
+from src.trust.score import compute_trust_score, explain
 
 
-def _pick_default_product(session) -> str:
-    row = (
+def _to_opinion_units(session, product_id: str) -> list[OpinionUnit]:
+    """
+    Join evidence to its analysis and rebuild OpinionUnit objects.
+
+    The trust module works on the shared OpinionUnit contract, never on ORM rows
+    directly -- that is what lets the same code score live API evidence and
+    database rows without a second implementation.
+    """
+    rows = (
+        session.query(OpinionUnitRecord, UnitAnalysisRecord)
+        .outerjoin(UnitAnalysisRecord, OpinionUnitRecord.id == UnitAnalysisRecord.unit_id)
+        .filter(OpinionUnitRecord.product_id == product_id)
+        .all()
+    )
+    units = []
+    for row, analysis in rows:
+        units.append(
+            OpinionUnit(
+                text=row.text,
+                source=row.source,
+                timestamp=row.timestamp,
+                author_hash=row.author_hash,
+                rating=row.rating,
+                product_id=row.product_id,
+                source_url=row.source_url,
+                verified_purchase=row.verified_purchase,
+                helpful_vote=row.helpful_vote,
+                sentiment_label=analysis.sentiment_label if analysis else None,
+                sentiment_scores=analysis.sentiment_scores if analysis else None,
+                aspect_polarities=analysis.aspect_polarities if analysis else None,
+                fabrication_prob=analysis.fabrication_prob if analysis else None,
+                promo_prob=analysis.promo_prob if analysis else None,
+                is_disclosed=bool(analysis.is_disclosed) if analysis else False,
+                author_credibility=analysis.author_credibility if analysis else None,
+            )
+        )
+    return units
+
+
+def _product_counts(session):
+    return (
         session.query(OpinionUnitRecord.product_id, func.count())
         .group_by(OpinionUnitRecord.product_id)
         .order_by(func.count().desc())
-        .first()
+        .all()
     )
-    if row is None:
-        raise SystemExit("No data in the database yet. Run src/db/load.py first.")
-    return row[0]
+
+
+def assess(session, product_id: str) -> None:
+    units = _to_opinion_units(session, product_id)
+    if not units:
+        print(f"No opinion units found for product {product_id!r}.")
+        return
+
+    print("=" * 62)
+    print("TRUTHIFIED AI - Trust Assessment")
+    print("=" * 62)
+    print(f"Product: {product_id}")
+    print(f"Opinion units: {len(units)}")
+
+    by_source = Counter(u.source for u in units)
+    print(f"Sources: {dict(by_source)}")
+
+    sentiment = Counter(u.sentiment_label for u in units if u.sentiment_label)
+    if sentiment:
+        total = sum(sentiment.values())
+        parts = [
+            f"{label.capitalize()}: {sentiment.get(label, 0) / total * 100:.0f}%"
+            for label in ("positive", "neutral", "negative")
+        ]
+        print("Sentiment: " + "   ".join(parts))
+    else:
+        print("Sentiment: not available "
+              "(run python -m src.intelligence.run_sentiment_batch)")
+    print()
+
+    result = compute_trust_score(units)
+    print(explain(result))
+    print()
+    print("-" * 62)
+    print("Factor status in this build:")
+    print("  f1 Authenticity             live, PLACEHOLDER phi (deterministic per")
+    print("                              unit, so the CI reflects data not RNG)")
+    print("  f2 Reviewer Credibility     pending src/intelligence/credibility.py")
+    print("  f3 Sponsorship Independence pending src/intelligence/sponsorship.py")
+    print("  f4 Cross-Platform Agreement live, needs >= 2 sources")
+    print("  f5 Temporal Consistency     live and real")
+    print("  f6 Evidence Sufficiency     live and real")
+    print("Unavailable factors are dropped and the remaining weights renormalised.")
+    print("=" * 62)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Truthified AI trust assessment demo")
-    parser.add_argument(
-        "--product",
-        help="Amazon parent_asin to assess. Defaults to the most-reviewed product in the DB.",
-    )
+    parser.add_argument("--product", help="Amazon parent_asin to assess")
+    parser.add_argument("--all", action="store_true", help="assess every product")
     args = parser.parse_args()
 
     session = SessionLocal()
     try:
-        product_id = args.product or _pick_default_product(session)
-        rows = (
-            session.query(OpinionUnitRecord)
-            .filter(OpinionUnitRecord.product_id == product_id)
-            .all()
-        )
-        if not rows:
-            raise SystemExit(f"No reviews found for product '{product_id}'.")
+        counts = _product_counts(session)
+        if not counts:
+            raise SystemExit("No data in the database. Run: python -m src.db.load")
 
-        sentiment_counts = Counter(r.sentiment_label for r in rows if r.sentiment_label)
-        total_sentiment = sum(sentiment_counts.values())
+        if args.all:
+            scored = refused = 0
+            for product_id, n in counts:
+                units = _to_opinion_units(session, product_id)
+                result = compute_trust_score(units, n_iterations=200)
+                if result["refused"]:
+                    refused += 1
+                    print(f"  {product_id}  n={n:<4} REFUSED  ({result['refusal_reason']})")
+                else:
+                    scored += 1
+                    ci = result["confidence_interval"]
+                    ci_txt = f"[{ci[0]:.1f}, {ci[1]:.1f}]" if ci else "n/a"
+                    print(f"  {product_id}  n={n:<4} TS={result['trust_score']:5.1f}  "
+                          f"CI={ci_txt:<16} {result['band']}")
+            print(f"\n{scored} scored, {refused} refused, {len(counts)} products total.")
+            return
 
-        # compute_trust_score expects OpinionUnit-like objects; the ORM rows
-        # already have the fields the trust module reads (product_id etc.),
-        # so we pass them straight through.
-        result = compute_trust_score(rows)
-        lower, upper = result["confidence_interval"]
-
-        print("=" * 50)
-        print("TRUTHIFIED AI — Trust Assessment")
-        print("=" * 50)
-        print(f"Product: {product_id}")
-        print(f"Reviews analyzed: {len(rows)}")
-        print()
-
-        if total_sentiment:
-            pos = sentiment_counts.get("positive", 0) / total_sentiment * 100
-            neu = sentiment_counts.get("neutral", 0) / total_sentiment * 100
-            neg = sentiment_counts.get("negative", 0) / total_sentiment * 100
-            print("Sentiment breakdown:")
-            print(f"  Positive: {pos:.0f}%   Neutral: {neu:.0f}%   Negative: {neg:.0f}%")
-        else:
-            print("Sentiment breakdown: not available (run src/intelligence/run_sentiment_batch.py)")
-        print()
-
-        print(f"TRUST SCORE: {result['trust_score']:.1f}  (95% CI: {lower:.1f} - {upper:.1f})")
-        print()
-        print("Factor breakdown:")
-        print(f"  [x] Authenticity:            {result['factors']['authenticity']:.2f}  (placeholder input — model pending)")
-        print("  [ ] Reviewer Credibility:    not yet implemented")
-        print("  [ ] Sponsorship Independence: not yet implemented")
-        print("  [ ] Cross-Platform Agreement: not yet implemented")
-        print("  [ ] Temporal Consistency:    not yet implemented")
-        print("  [ ] Evidence Sufficiency:    not yet implemented")
-        print("=" * 50)
+        assess(session, args.product or counts[0][0])
     finally:
         session.close()
 

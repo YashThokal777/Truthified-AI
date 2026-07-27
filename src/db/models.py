@@ -1,15 +1,42 @@
 """
-Database models for Truthified AI.
+Database models for Truthified AI (PostgreSQL via SQLAlchemy ORM).
 
-We use PostgreSQL for this milestone, connected via SQLAlchemy's ORM
-(not raw SQL), so switching hosts/credentials later only means changing
-DATABASE_URL in the environment -- no query code changes.
+Design principle: RAW EVIDENCE IS IMMUTABLE; ANALYSIS IS A SEPARATE, VERSIONED,
+REPLACEABLE LAYER.
+
+The 20% milestone kept everything in one `opinion_units` table. That blocked
+Phase 3 three ways: re-running a model meant touching the evidence table, there
+was nowhere to store per-source distributions or factor values, and
+`sentiment_scores` was a String holding JSON so it could not be queried.
+
+Now: evidence in `opinion_units`, model output in `unit_analysis`. Re-running the
+sentiment model is `TRUNCATE unit_analysis` plus a re-run -- the evidence is
+never at risk.
+
+MIGRATION NOTE: `opinion_units` has changed shape and the analysis columns have
+moved. This is not an in-place upgrade. Either drop and reload (the data is
+re-derivable from data/raw_cache.jsonl in minutes) or write an Alembic migration.
+Run `python -m src.db.migrate_v2` for the guided path.
 """
 
 import os
 
-from sqlalchemy import Column, DateTime, Float, String, UniqueConstraint, create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy import (
+    ARRAY,
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    create_engine,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
@@ -21,7 +48,37 @@ SessionLocal = sessionmaker(bind=engine, future=True)
 Base = declarative_base()
 
 
+class ProductRecord(Base):
+    __tablename__ = "products"
+
+    product_id = Column(String, primary_key=True)  # Amazon parent_asin
+    canonical_title = Column(String, nullable=False)
+    brand = Column(String, nullable=True)
+    category = Column(String, nullable=True)
+    price = Column(Numeric, nullable=True)
+    avg_rating = Column(Float, nullable=True)  # baseline B1 for E6
+    rating_number = Column(Integer, nullable=True)
+    embedding_id = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProductAliasRecord(Base):
+    """Alternative names, so product identity resolution is never repeated."""
+
+    __tablename__ = "product_aliases"
+    __table_args__ = (UniqueConstraint("product_id", "alias", "source", name="uq_alias"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    product_id = Column(String, ForeignKey("products.product_id"), nullable=False)
+    alias = Column(String, nullable=False)
+    source = Column(String, nullable=False)
+    match_score = Column(Float, nullable=True)
+    match_method = Column(String, nullable=True)  # exact | cosine | llm_verified
+
+
 class OpinionUnitRecord(Base):
+    """Immutable evidence. Analysis output does NOT belong here."""
+
     __tablename__ = "opinion_units"
     __table_args__ = (
         UniqueConstraint(
@@ -29,18 +86,193 @@ class OpinionUnitRecord(Base):
         ),
     )
 
-    id = Column(String, primary_key=True)  # sha256(product_id + author_hash + timestamp)
-    text = Column(String, nullable=False)
-    source = Column(String, nullable=False)
-    timestamp = Column(DateTime(timezone=True), nullable=False)
-    author_hash = Column(String, nullable=False)
-    rating = Column(Float, nullable=True)
+    id = Column(String, primary_key=True)  # sha256(product_id|author_hash|timestamp)
     product_id = Column(String, nullable=False, index=True)
+    source = Column(String, nullable=False, index=True)
+    text = Column(String, nullable=False)
+    text_hash = Column(String, nullable=True, index=True)  # exact-duplicate detection
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+    author_hash = Column(String, nullable=False, index=True)
+    rating = Column(Float, nullable=True)  # NULL for reddit / youtube
+    source_url = Column(String, nullable=True)
+    verified_purchase = Column(Boolean, nullable=True)
+    helpful_vote = Column(Integer, nullable=True)
+    collected_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    analysis = relationship(
+        "UnitAnalysisRecord", uselist=False, back_populates="unit",
+        cascade="all, delete-orphan",
+    )
+
+
+class UnitAnalysisRecord(Base):
+    """Model output: versioned and freely replaceable."""
+
+    __tablename__ = "unit_analysis"
+
+    unit_id = Column(
+        String, ForeignKey("opinion_units.id", ondelete="CASCADE"), primary_key=True
+    )
     sentiment_label = Column(String, nullable=True)
-    sentiment_scores = Column(String, nullable=True)  # JSON-encoded dict
-    authenticity_score = Column(Float, nullable=True)
+    sentiment_scores = Column(JSONB, nullable=True)  # JSONB, not TEXT: queryable
+    aspect_polarities = Column(JSONB, nullable=True)
+    fabrication_prob = Column(Float, nullable=True, index=True)
+    promo_prob = Column(Float, nullable=True)
+    is_disclosed = Column(Boolean, default=False)
+    author_credibility = Column(Float, nullable=True)
+    shap_top = Column(JSONB, nullable=True)
+    embedding_id = Column(String, nullable=True)  # ChromaDB reference
+    model_version = Column(String, nullable=False, default="milestone-20pct")
+    analysed_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    unit = relationship("OpinionUnitRecord", back_populates="analysis")
+
+
+class AuthorProfileRecord(Base):
+    """Credibility is per author, not per unit -- compute it once, consistently."""
+
+    __tablename__ = "author_profiles"
+
+    author_hash = Column(String, primary_key=True)
+    source = Column(String, nullable=False)
+    account_age_days = Column(Integer, nullable=True)
+    karma = Column(Integer, nullable=True)
+    n_reviews = Column(Integer, nullable=True)
+    verified_purchase_rate = Column(Float, nullable=True)
+    rating_extremity = Column(Float, nullable=True)
+    credibility_raw = Column(Float, nullable=True)
+    credibility = Column(Float, nullable=True)  # after shrinkage toward 0.5
+    n_signals = Column(Integer, nullable=True)  # drives shrinkage strength
+    updated_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class SourceDistributionRecord(Base):
+    """Per-source sentiment distributions, for f4 and the dashboard."""
+
+    __tablename__ = "source_distributions"
+    __table_args__ = (
+        UniqueConstraint("product_id", "source", "aspect", name="uq_source_dist"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    product_id = Column(String, ForeignKey("products.product_id"), nullable=False)
+    source = Column(String, nullable=False)
+    aspect = Column(String, nullable=True)  # NULL = overall distribution
+    p_positive = Column(Float, nullable=False)
+    p_neutral = Column(Float, nullable=False)
+    p_negative = Column(Float, nullable=False)
+    n_units = Column(Integer, nullable=False)
+    weight_sum = Column(Float, nullable=False)
+    computed_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class WeightVersionRecord(Base):
+    """
+    Weight versions, so historical scores stay reproducible.
+
+    Weights drift as the corpus grows, and two scores computed under different
+    weight versions are NOT comparable. Every trust_scores row records which
+    version produced it.
+    """
+
+    __tablename__ = "weight_versions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    w1 = Column(Float, nullable=False)
+    w2 = Column(Float, nullable=False)
+    w3 = Column(Float, nullable=False)
+    w4 = Column(Float, nullable=False)
+    w5 = Column(Float, nullable=False)
+    w6 = Column(Float, nullable=False)
+    method = Column(String, nullable=False)  # entropy_bounded | equal | ahp
+    corpus_hash = Column(String, nullable=True)
+    n_products = Column(Integer, nullable=True)
+    is_active = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    def as_dict(self) -> dict:
+        return {
+            "f1": self.w1, "f2": self.w2, "f3": self.w3,
+            "f4": self.w4, "f5": self.w5, "f6": self.w6,
+        }
+
+
+class TrustScoreRecord(Base):
+    """
+    Score history. `trust_score` is nullable and `refused` is a real flag: a
+    refusal is a first-class outcome recorded with its reason, not an error.
+    """
+
+    __tablename__ = "trust_scores"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    product_id = Column(String, nullable=False, index=True)
+    trust_score = Column(Float, nullable=True)  # NULL when refused
+    ci_lower = Column(Float, nullable=True)
+    ci_upper = Column(Float, nullable=True)
+    f1 = Column(Float, nullable=True)
+    f2 = Column(Float, nullable=True)
+    f3 = Column(Float, nullable=True)
+    f4 = Column(Float, nullable=True)
+    f5 = Column(Float, nullable=True)
+    f6 = Column(Float, nullable=True)
+    factors_available = Column(ARRAY(String), nullable=True)
+    weight_version_id = Column(Integer, ForeignKey("weight_versions.id"), nullable=True)
+    n_total = Column(Integer, nullable=False)
+    n_credible = Column(Integer, nullable=False)
+    n_eff = Column(Float, nullable=True)
+    n_excluded_fab = Column(Integer, nullable=True)
+    n_excluded_promo = Column(Integer, nullable=True)
+    single_source = Column(Boolean, default=False)
+    refused = Column(Boolean, default=False)
+    refusal_reason = Column(String, nullable=True)
+    computed_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class AnnotationRecord(Base):
+    """Human annotations backing E5 (Trust Score validity)."""
+
+    __tablename__ = "annotations"
+    __table_args__ = (
+        UniqueConstraint("target_type", "target_id", "annotator", name="uq_annotation"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    target_type = Column(String, nullable=False)  # unit | product
+    target_id = Column(String, nullable=False)
+    annotator = Column(String, nullable=False)
+    trust_rating = Column(Integer, nullable=True)  # 1..7 for product targets
+    sentiment = Column(String, nullable=True)
+    is_promo = Column(Boolean, nullable=True)
+    is_disclosed = Column(Boolean, nullable=True)
+    justification = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
 def init_db():
     Base.metadata.create_all(engine)
+
+
+def save_trust_score(session, product_id: str, result: dict) -> TrustScoreRecord:
+    """Persist a compute_trust_score() result, refusals included."""
+    factors = result.get("factors") or {}
+    row = TrustScoreRecord(
+        product_id=product_id,
+        trust_score=result.get("trust_score"),
+        ci_lower=result["confidence_interval"][0] if result.get("confidence_interval") else None,
+        ci_upper=result["confidence_interval"][1] if result.get("confidence_interval") else None,
+        f1=factors.get("f1"), f2=factors.get("f2"), f3=factors.get("f3"),
+        f4=factors.get("f4"), f5=factors.get("f5"), f6=factors.get("f6"),
+        factors_available=result.get("factors_available") or [],
+        weight_version_id=result.get("weight_version_id"),
+        n_total=result["n_total"],
+        n_credible=result["n_credible"],
+        n_eff=result.get("n_eff"),
+        n_excluded_fab=result.get("n_excluded_fabrication"),
+        n_excluded_promo=result.get("n_excluded_promotion"),
+        single_source=result.get("single_source", False),
+        refused=result.get("refused", False),
+        refusal_reason=result.get("refusal_reason"),
+    )
+    session.add(row)
+    return row

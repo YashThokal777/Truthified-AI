@@ -1,6 +1,14 @@
 .venv/
 __pycache__/
 *.pyc
-data/
+# Leading slash: anchor to the repo root. A bare `data/` also matched
+# `src/data/`, which silently kept audit.py and registry.py out of the repo.
+/data/
 .env
 .claude/
+.obsidian/
+.pytest_cache/
+*.pkl
+*.joblib
+chroma_db/
+models/

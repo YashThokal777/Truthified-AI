@@ -27,6 +27,10 @@ def _get_pipeline():
         model=MODEL_NAME,
         top_k=None,  # return scores for all classes
         truncation=True,
+        # cardiffnlp's tokenizer config leaves model_max_length unset, so
+        # truncation=True alone is a no-op -- reviews longer than RoBERTa's
+        # 512-token position embedding limit crash the batch. Force it.
+        max_length=512,
     )
 
 

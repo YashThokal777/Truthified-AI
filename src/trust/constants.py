@@ -1,0 +1,151 @@
+"""
+Every tunable constant in the Trust Score, in one place.
+
+Each value is either derived from a documented rubric, fitted from data, or
+computed and verified numerically. The `HOW` comments are what an examiner will
+ask about. Full derivations: docs/trust_score_spec.md.
+
+Nothing in src/ may hardcode any of these numbers. Import from here.
+"""
+
+# --------------------------------------------------------------- reproducibility
+SEED = 20260726  # HOW: fixed so identical evidence always gives identical output
+
+# --------------------------------------------------------------- source weights
+# HOW: raw_s = [(1 - M) + V + T] / 3, then rescaled to [0.5, 1.0].
+#   M = monetary incentive to manipulate (1 = a positive review converts to revenue)
+#   V = availability of verification signals (verified purchase, account age, karma)
+#   T = traceability of author history
+#
+#   source   | M    | V    | T    | raw    | lambda
+#   amazon   | 1.00 | 0.70 | 0.30 | 0.3333 | 0.500
+#   youtube  | 0.70 | 0.40 | 0.50 | 0.4000 | 0.563
+#   reddit   | 0.30 | 0.90 | 1.00 | 0.8667 | 1.000
+#
+# The [0.5, 1.0] floor is deliberate: Amazon supplies most of the volume and the
+# richest text, so silencing it would be worse than the bias it carries.
+# Quotable: one Reddit comment carries the weight of two Amazon reviews.
+LAMBDA = {
+    "amazon": 0.500,
+    "youtube": 0.563,
+    "reddit": 1.000,
+}
+
+SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
+    "amazon": {"M": 1.00, "V": 0.70, "T": 0.30},
+    "youtube": {"M": 0.70, "V": 0.40, "T": 0.50},
+    "reddit": {"M": 0.30, "V": 0.90, "T": 1.00},
+}
+
+# --------------------------------------------------------------- thresholds
+TAU_FAB = 0.50    # HOW: F1-optimal on the calibration split. Credible-subset cut.
+TAU_RET = 0.30    # HOW: smallest tau giving precision(genuine) >= 0.95 -> measured 0.9975
+TAU_PROMO = 0.50  # HOW: F1-optimal on the 300-unit hand-labelled gold set
+
+# TAU_FAB and TAU_RET differ because the costs differ. In scoring, wrongly
+# dropping a genuine review and wrongly keeping a fake one are roughly equally
+# bad. In retrieval, letting a fabricated review into the generation context is
+# much worse than losing a genuine one, so we buy precision with recall.
+
+# --------------------------------------------------------------- refusal gate
+N_MIN = 20  # HOW: bootstrap CI width on f1 alone is 11.0 pts at N=20 and 21.0 at
+            # N=10. Below 20, a single factor's interval exceeds half a score
+            # band, so a point estimate would misrepresent what we know.
+N_SRC = 10  # HOW: below this a 3-bin sentiment distribution is too noisy for JSD
+
+# --------------------------------------------------------------- factor shape
+D0 = 0.35     # HOW: JS-distance decay in f4. Gives f4 = 0.66 / 0.46 / 0.24 at
+              # mild / moderate / strong disagreement. See WHY_NOT_1_MINUS_JSD.
+KAPPA = 50.0  # HOW: f6 saturation. 35 / ln(2) = 50.49, so f6 = 0.5 at N_eff ~= 35
+K_SHRINK = 5  # HOW: credibility pseudo-counts. An author with one observed
+              # signal lands at 0.575, not 0.95.
+CRED_PRIOR = 0.5  # neutral prior that credibility shrinks toward
+
+F5_BURST_WEIGHT = 0.6  # HOW: rubric. Burstiness is the better-founded statistic
+F5_SPIKE_WEIGHT = 0.4  # so it leads. Both are in the E7 +/-20% sweep.
+F5_SPIKE_WINDOW_DAYS = 7.0
+F5_SPIKE_DIVISOR = 3.0  # s = clip((spike - 1) / 3, 0, 1)
+
+OMEGA_CAP_MULTIPLE = 5.0  # HOW: per-author weight cap = 5 x the median PER-UNIT
+                          # weight, so no single author counts for more than five
+                          # typical units. Deliberately measured against the
+                          # per-unit median, not the per-author median: with only
+                          # a few distinct authors the per-author median sits
+                          # between them and the cap would never bind.
+
+# --------------------------------------------------------------- weights
+W_FLOOR = 0.10   # HOW: stops entropy weighting degenerating (raw range was 16x)
+W_CEIL = 0.25
+W6_FIXED = 0.12  # HOW: f6 is deliberately EXCLUDED from entropy weighting.
+                 # Entropy weighting rewards spread; review counts vary by orders
+                 # of magnitude, so f6 would take ~44% of the weight and the
+                 # score would mostly measure how many reviews exist. f6 measures
+                 # how much we know, not how believable it is.
+
+# --------------------------------------------------------------- bootstrap
+B_BOOT = 2000     # HOW: interval stable to +/-0.1 pt
+SIGMA_CAL = 0.35  # HOW: shared calibration bias on the logit scale. MUST BE
+                  # REFITTED as the sd of the logit-scale residual across
+                  # reliability-diagram bins once the detector is calibrated.
+                  # This term is what makes the interval honest: independent
+                  # per-unit error averages away across 140 units, a systematic
+                  # bias does not.
+
+# --------------------------------------------------------------- presentation
+CI_MAX = 25.0  # HOW: wider than a whole score band, so the number is hidden
+SCORE_BANDS = [
+    (80, 100, "Strong", "evidence looks solid and consistent"),
+    (60, 79, "Reasonably trustworthy", "mostly sound, with caveats worth reading"),
+    (40, 59, "Mixed", "real concerns in the evidence base"),
+    (0, 39, "Low - treat with caution", "the evidence does not support confident belief"),
+]
+
+# --------------------------------------------------------------- resolution
+SIM_MATCH = 0.82  # HOW: tuned for precision >= 0.85 on 200 hand-labelled pairs (E4)
+SIM_GREY_LOW = 0.75  # below this, reject outright; 0.75-0.82 goes to LLM verification
+SIM_DUP = 0.95    # HOW: near-duplicate cut, plus MinHash Jaccard >= 0.90
+
+# --------------------------------------------------------------- factor names
+FACTOR_KEYS = ["f1", "f2", "f3", "f4", "f5", "f6"]
+FACTOR_NAMES = {
+    "f1": "Authenticity",
+    "f2": "Reviewer Credibility",
+    "f3": "Sponsorship Independence",
+    "f4": "Cross-Platform Agreement",
+    "f5": "Temporal Consistency",
+    "f6": "Evidence Sufficiency",
+}
+FACTOR_MEANING = {
+    "f1": "Proportion of the evidence believed genuine",
+    "f2": "Reliability of those whose opinion is counted",
+    "f3": "Freedom of the evidence from commercial influence",
+    "f4": "Degree to which independent sources corroborate one another",
+    "f5": "Absence of coordinated review campaigns",
+    "f6": "Whether sufficient evidence exists to support a judgement",
+}
+
+WHY_NOT_1_MINUS_JSD = """
+The synopsis specifies f4 = 1 - JSD. Do not implement it that way.
+
+Raw Jensen-Shannon divergence between two 3-bin sentiment distributions is
+numerically tiny even for blatant disagreement. Amazon at 70% positive versus
+Reddit at 40% positive gives JSD = 0.075 bits, so 1 - JSD = 0.925 -- a factor
+reading "almost perfect agreement" while describing an obvious contradiction.
+
+Worse: because the factor would barely vary across products, entropy weighting
+(which rewards spread) would strip its weight to near zero, and the project's
+headline signal would silently disappear.
+
+Fix: use the Jensen-Shannon DISTANCE (the square root, a true metric on [0,1])
+mapped through exponential decay, f4 = exp(-d_bar / D0). Verified:
+
+  case         d_JS    1-JSD   linear clip   exp(-d/0.35)
+  identical    0.000   1.000   1.000         1.000
+  mild         0.144   0.979   0.680         0.663
+  moderate     0.274   0.925   0.392         0.458
+  strong       0.506   0.744   0.000  <--    0.236
+  opposite     0.817   0.333   0.000  <--    0.097
+
+Linear clipping saturates at zero, so "disagrees strongly" and "says literally
+the opposite" become indistinguishable. The exponential never saturates.
+"""

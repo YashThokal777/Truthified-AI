@@ -17,15 +17,29 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from datasets import load_dataset
-
 from src.preprocess.schema import OpinionUnit
+
+# NOTE: `datasets` is imported lazily inside collect_amazon_reviews() rather than
+# here. It pulls in pyarrow and torch, which makes importing this module slow and
+# makes the normalisation helpers untestable without the full ML stack. Only the
+# streaming path actually needs it.
 
 DATASET_NAME = "McAuley-Lab/Amazon-Reviews-2023"
 DATASET_CONFIG = "raw_review_Electronics"
 
-MAX_PRODUCTS = 50
-MAX_REVIEWS_PER_PRODUCT = 20
+# Corpus size.
+#
+# The 20% milestone used 50 products x 20 reviews. That is a demo, not a corpus:
+# 20 reviews per product is at/below N_MIN = 20, so after the credible-subset
+# filter EVERY product would return "Insufficient Evidence". These caps produce
+# the ~45k-unit, 300-product corpus that E5/E6 and weight fitting need.
+MAX_PRODUCTS = 300
+MAX_REVIEWS_PER_PRODUCT = 300
+
+# Products with fewer than this many reviews cannot be scored, so collecting
+# them only wastes streaming time. Set to 0 to keep them (useful for testing
+# the refusal path).
+MIN_REVIEWS_PER_PRODUCT = 40
 
 CACHE_PATH = Path(__file__).resolve().parents[2] / "data" / "raw_cache.jsonl"
 
@@ -35,6 +49,9 @@ def _hash_author(user_id: str) -> str:
 
 
 def _to_opinion_unit(record: dict) -> OpinionUnit:
+    # Amazon Reviews 2023 gives `timestamp` in Unix MILLISECONDS. Reddit gives
+    # seconds and YouTube gives ISO 8601 strings, so normalising here -- in the
+    # collector -- is mandatory. See src/preprocess/schema.py TIMESTAMP RULE.
     ts_ms = record.get("timestamp")
     timestamp = (
         datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc)
@@ -46,13 +63,19 @@ def _to_opinion_unit(record: dict) -> OpinionUnit:
     if body:
         text = f"{text}\n{body}".strip() if text else body
 
+    product_id = record.get("parent_asin") or record.get("asin")
     return OpinionUnit(
         text=text,
         source="amazon",
         timestamp=timestamp,
         author_hash=_hash_author(record.get("user_id", "")),
         rating=float(record["rating"]) if record.get("rating") is not None else None,
-        product_id=record.get("parent_asin") or record.get("asin"),
+        product_id=product_id,
+        source_url=f"https://www.amazon.com/dp/{product_id}" if product_id else None,
+        # Credibility (f2) and fake-detection features. Note the field is
+        # `helpful_vote`, singular, in this dataset.
+        verified_purchase=record.get("verified_purchase"),
+        helpful_vote=record.get("helpful_vote"),
     )
 
 
@@ -64,10 +87,14 @@ def _opinion_unit_to_cache_dict(unit: OpinionUnit) -> dict:
         "author_hash": unit.author_hash,
         "rating": unit.rating,
         "product_id": unit.product_id,
+        "source_url": unit.source_url,
+        "verified_purchase": unit.verified_purchase,
+        "helpful_vote": unit.helpful_vote,
     }
 
 
 def opinion_unit_from_cache_dict(d: dict) -> OpinionUnit:
+    # .get() on the new fields so an older cache file still loads.
     return OpinionUnit(
         text=d["text"],
         source=d["source"],
@@ -75,6 +102,9 @@ def opinion_unit_from_cache_dict(d: dict) -> OpinionUnit:
         author_hash=d["author_hash"],
         rating=d["rating"],
         product_id=d["product_id"],
+        source_url=d.get("source_url"),
+        verified_purchase=d.get("verified_purchase"),
+        helpful_vote=d.get("helpful_vote"),
     )
 
 
@@ -90,16 +120,45 @@ def load_from_cache() -> list[OpinionUnit]:
     return units
 
 
+CHECKPOINT_EVERY = 500  # units; keeps an interrupted run from losing all progress
+
+
+def _write_cache(units: list[OpinionUnit]) -> None:
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = CACHE_PATH.with_suffix(".jsonl.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        for unit in units:
+            f.write(json.dumps(_opinion_unit_to_cache_dict(unit)) + "\n")
+    tmp_path.replace(CACHE_PATH)
+
+
 def collect_amazon_reviews(
     max_products: int = MAX_PRODUCTS,
     max_reviews_per_product: int = MAX_REVIEWS_PER_PRODUCT,
     use_cache: bool = True,
 ) -> list[OpinionUnit]:
+    units: list[OpinionUnit] = []
+    reviews_per_product: dict[str, int] = defaultdict(int)
+    # (product_id, author_hash, timestamp) of every unit already collected. Streaming
+    # has no resume offset, so a resumed run re-walks the dataset from the start --
+    # this is what stops it from re-appending reviews the checkpoint already has.
+    seen: set[tuple[str, str, str]] = set()
+
     if use_cache and CACHE_PATH.exists():
-        cached = load_from_cache()
-        if cached:
-            print(f"Loaded {len(cached)} reviews from cache ({CACHE_PATH}).")
-            return cached
+        units = load_from_cache()
+        for unit in units:
+            reviews_per_product[unit.product_id] += 1
+            seen.add((unit.product_id, unit.author_hash, unit.timestamp.isoformat()))
+        if len(reviews_per_product) >= max_products and all(
+            c >= max_reviews_per_product for c in reviews_per_product.values()
+        ):
+            print(f"Loaded {len(units)} reviews from cache ({CACHE_PATH}), already at target.")
+            return units
+        if units:
+            print(f"Resuming from cache: {len(units)} reviews across "
+                  f"{len(reviews_per_product)} products already collected.")
+
+    from datasets import load_dataset  # lazy: see the note at the top of the module
 
     print(f"Streaming '{DATASET_CONFIG}' from {DATASET_NAME} (no local download of the full category)...")
     dataset = load_dataset(
@@ -110,41 +169,44 @@ def collect_amazon_reviews(
         trust_remote_code=True,
     )
 
-    reviews_per_product: dict[str, int] = defaultdict(int)
-    units: list[OpinionUnit] = []
     total_target = max_products * max_reviews_per_product
+    last_checkpoint = len(units)
 
     for record in dataset:
         product_id = record.get("parent_asin") or record.get("asin")
         if not product_id:
             continue
 
-        if reviews_per_product[product_id] >= max_reviews_per_product:
+        current_count = reviews_per_product.get(product_id, 0)
+        if current_count >= max_reviews_per_product:
             continue
 
-        if (
-            product_id not in reviews_per_product
-            and len(reviews_per_product) >= max_products
-        ):
+        if current_count == 0 and len(reviews_per_product) >= max_products:
             continue
 
         unit = _to_opinion_unit(record)
+        key = (product_id, unit.author_hash, unit.timestamp.isoformat())
+        if key in seen:
+            continue
+
         units.append(unit)
-        reviews_per_product[product_id] += 1
+        seen.add(key)
+        reviews_per_product[product_id] = current_count + 1
 
         if len(units) % 20 == 0 or len(units) == total_target:
             print(f"Loaded {len(units)}/{total_target} reviews "
                   f"({len(reviews_per_product)}/{max_products} products)...")
+
+        if len(units) - last_checkpoint >= CHECKPOINT_EVERY:
+            _write_cache(units)
+            last_checkpoint = len(units)
 
         if len(reviews_per_product) >= max_products and all(
             c >= max_reviews_per_product for c in reviews_per_product.values()
         ):
             break
 
-    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(CACHE_PATH, "w", encoding="utf-8") as f:
-        for unit in units:
-            f.write(json.dumps(_opinion_unit_to_cache_dict(unit)) + "\n")
+    _write_cache(units)
 
     print(f"Done. Collected {len(units)} reviews across {len(reviews_per_product)} products.")
     print(f"Cached to {CACHE_PATH} (re-running this script will reuse the cache).")

@@ -1,0 +1,187 @@
+# Truthified AI - Context for Claude Code
+
+## Status (2026-07-28, 03:20)
+
+**224 tests passing. Corpus is real. Second source exists. f4 computes — and the
+first thing it revealed is that it is mostly measuring noise.**
+
+Run `python -m src.data.audit` for live state; it reads the filesystem.
+`NEXT_STEPS.md` has the full reasoning behind everything below.
+
+### The two results from this session
+
+**1. E3a passed — and the earlier failure was a measurement bug.**
+
+```
+accuracy 0.9402 (target 0.92)   macro-F1 0.9402   ECE 0.0117 (limit 0.10)
+```
+
+The previous ECE of 0.1110 came from reading confidence off the *three*-class
+softmax while grading a *two*-class decision (3-star discarded, so `neutral` is
+never a valid answer). Neutral mass takes no part in the positive-vs-negative
+decision; counting it made every reliability bin look under-confident. The tell
+was that the error was in the same direction in *every* bin — real
+miscalibration is over-confident somewhere and under-confident elsewhere.
+
+**Do not replace or fine-tune the sentiment model.** That branch is closed.
+
+**2. f4 computes on 46 products — and mostly measures platform noise.**
+
+```
+f4   min 0.158   median 0.353   mean 0.400   max 0.850
+```
+
+Every high-disagreement product shows the same shape: Amazon ~0.78 positive,
+YouTube ~0.70 **neutral**. A constant offset across unrelated products is not an
+opinion about any of them. Amazon's own neutral rate is 8.2%.
+
+`python -m src.eval.diagnose_f4` sizes it: **only 26% of collected YouTube units
+are usable.** 34.5% don't mention the product (wrong video, or off-topic),
+18.8% are non-English (romanised Hinglish — the English model returns a
+confident-looking `neutral` rather than erroring), 10.2% are about the creator
+rather than the product, 9.4% are questions.
+
+```
+f4 as computed          median 0.357
+f4 after filtering      median 0.500   (20 of 46 products lose f4 entirely)
+f4 with neutral dropped median 0.569   (+0.191)
+```
+
+**Do not report the current f4 numbers.** The arithmetic is correct — 
+`docs/verify_trust_math.py` still passes 82 checks — the input is contaminated.
+
+### Do this next (on your machine)
+
+**Fix the YouTube side before spending the remaining quota.** 193 products are
+still uncollected, ~2-3 days of quota. At a 26% usable rate, three quarters of
+that is being spent on units that get discarded. Fixing collection first buys
+~2.5x more usable evidence for the same quota:
+
+- `relevanceLanguage=en` on the search call, plus a function-word check before
+  caching
+- verify the returned video title contains the brand/model before spending a
+  `commentThreads` call
+- most of this is what `src/resolve/` had to do anyway
+
+**Then decide the f4 neutral question** — two-bin, three-bin, or three-bin with a
+per-source neutral-rate correction. This is a modelling decision and it is yours;
+`f4_two_bin` in `diagnose_f4.py` is a diagnostic, deliberately not a change to
+production f4. Whatever you choose, state it in the report with the evidence — an
+examiner who finds a 70% neutral rate unexplained is much worse than one who
+reads that you found and measured it.
+
+```bash
+python -m src.data.audit             # live state
+python -m src.eval.score_corpus      # trust scores + f4 on real data
+python -m src.eval.diagnose_f4       # how much of f4 is artefact
+python -m src.collect.youtube_loader # resume collection (quota-bound)
+python -m pytest tests/ -q           # 224
+```
+
+### Corpus
+
+| | |
+|---|---|
+| units | 55,181 (52,000 Amazon + 3,181 YouTube) |
+| products | 300 |
+| scorable (>= `N_MIN` 20) | 254 |
+| f4-eligible (>= `N_SRC` 10 in 2+ sources) | 46 |
+| YouTube collection | 107/300 products attempted, 193 to go |
+
+YouTube coverage hit rate is ~71% (76 of 107 attempted products got any
+comments). The misses are the expected shape — obscure accessories like
+`DATA COMM Electronics 45-6001-WH-S` have no YouTube discussion at all. That is
+a real finding about source coverage, not a collector bug.
+
+### Components
+
+| component | status | accuracy |
+|---|---|---|
+| f1 Authenticity | NOT BUILT (placeholder phi) | — |
+| f2 Credibility | NOT BUILT | deterministic |
+| f3 Sponsorship | NOT BUILT | — |
+| f4 Agreement | BUILT | deterministic, **input contaminated** |
+| f5 Temporal | BUILT | deterministic |
+| f6 Sufficiency | BUILT | deterministic |
+| Sentiment | BUILT | **acc 0.9402, ECE 0.0117** |
+| ABSA | NOT BUILT | — |
+| Resolution | NOT BUILT (`src/resolve/` is empty) | — |
+
+Resolution has moved up in priority: it is now the root cause of the largest
+single f4 contaminant, not just a nice-to-have for identity matching.
+
+### Reddit deferred (July 2026)
+
+Reddit's Data API no longer has a same-day path for a read-only script app —
+it requires Devvit registration (apps that run *inside* Reddit) or a formal Data
+Access Request scoped for moderation tooling, which can take weeks.
+
+**Decision: two sources (Amazon + YouTube), not three.** f4 needs >= 2 sources,
+not specifically Reddit. `src/collect/reddit_loader.py` stays in the repo, fully
+tested (36 offline tests), ready to switch on. Report it as
+implemented-but-deferred, not dropped.
+
+Do not route around this with the unauthenticated `.json` endpoints. Confirmed
+2026-07-27: they return HTTP 403 with an HTML block page. A browser-spoofed
+User-Agent was not attempted — that is evasion, and it would contradict what
+`reddit_research_proposal.md` states to Reddit in writing.
+
+### What was added this session
+
+- `src/eval/score_corpus.py` — scores the real corpus end to end; sentiment
+  cached by text hash in `data/sentiment_cache.jsonl` so an interrupted run
+  resumes instead of re-spending an hour of inference (it was interrupted twice
+  and cost ~6 min to finish rather than ~40)
+- `src/eval/diagnose_f4.py` + 26 tests — sizes how much of f4 is artefact
+- `src/data/audit.py` fixed — it read only `raw_cache.jsonl`, so it was still
+  reporting "single source, f4 uncomputable" with 3,181 YouTube units on disk,
+  and still listing "build the Reddit collector" as the next step. It now reads
+  every source cache, computes f4-eligibility properly, and reads the E3a result
+  off disk instead of hardcoding "UNMEASURED". +15 tests.
+- `tests/test_eval_sentiment_calibration.py` — pins the ECE confidence basis
+
+### Constants & derivations
+
+Everything in `src/trust/constants.py`, each with a `# HOW:` comment explaining
+where it came from. Nothing hardcoded elsewhere.
+
+Two placeholder debts, both small effort and high report risk:
+- **`SIGMA_CAL = 0.35`** is a placeholder, so the CI widths `score_corpus` prints
+  (median 3.4 points) are guesswork. Refit from a calibration split.
+- **`DEFAULT_WEIGHTS`** were entropy-fitted on *synthetic* data. They demonstrate
+  the mechanism and expose the f6 trap; they are not results.
+
+### Three formulation fixes (already in code)
+
+1. **f4 mapping** — `1 - JSD` is too flat (0.925 for obvious disagreement). Use
+   `exp(-d/0.35)` where d is JS *distance*.
+2. **Weight scheme** — entropy-weight f1-f5 only, fix f6=0.12. Otherwise f6 takes
+   44% of the score and turns it into a review counter.
+3. **Bootstrap CI** — phi computed once (not redrawn), stratified resampling,
+   shared logit offset. Widens the interval from 1.32 to 4.7 points and makes it
+   honest.
+
+### Files to know
+
+- `NEXT_STEPS.md` — full reasoning and the revised order of work
+- `src/data/audit.py` — run any time for actual state
+- `docs/verify_trust_math.py` — reproduces every number (82 checks)
+- `docs/trust_score_spec.md` — the coding reference
+- `src/data/registry.py` — dataset manifest (what is needed, what is not)
+- `data/eval/` — `sentiment_eval.json`, `corpus_scores.json`, `f4_diagnosis.json`
+
+### Credentials
+
+```
+.env:
+  DATABASE_URL     = Postgres connection string
+  YOUTUBE_API_KEY  = Google Cloud Console -> YouTube Data API v3 (instant, free)
+  REDDIT_*         = not needed; Reddit is deferred
+```
+
+---
+
+**Bottom line:** Phase 2 is locked and the pipeline now runs end to end on real
+data. The sentiment model is measured and good. The open problem is that f4 —
+the project's headline contribution — is being fed a source that is 74%
+unusable, and fixing that upstream is worth more than any new component.

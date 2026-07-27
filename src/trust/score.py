@@ -1,56 +1,287 @@
 """
-This module currently implements 1 of 6 planned Trust Score factors
-(Authenticity), using a placeholder fabrication probability until the
-XGBoost fake review detection model is trained in the next development
-phase. The weighting, aggregation, and confidence interval methodology are
-fully implemented and will extend to all six factors without structural
-changes once the remaining four intelligence components are added.
+The Explainable Trust Score.
+
+    TS(p) = 100 * sum_{i in available} w_i * f_i(p) / sum_{i in available} w_i
+
+Factors live in factors.py, weights in weights.py, the interval in bootstrap.py,
+and every constant in constants.py. This module only orchestrates and enforces
+the refusal gate.
+
+Status of the six factors right now:
+
+  f1 Authenticity            LIVE, but on a PLACEHOLDER phi (see below)
+  f2 Reviewer Credibility    returns None until credibility.py exists
+  f3 Sponsorship Independence returns None until sponsorship.py exists
+  f4 Cross-Platform Agreement LIVE -- but needs >= 2 sources, so None until the
+                              Reddit/YouTube collectors land
+  f5 Temporal Consistency    LIVE and real (needs only timestamps)
+  f6 Evidence Sufficiency    LIVE and real
+
+Unavailable factors are dropped and the remaining weights renormalised, so the
+score is always well-formed and always reports which factors it used.
 """
 
-import random
+from __future__ import annotations
 
-from src.preprocess.schema import OpinionUnit
+import hashlib
+from typing import Optional, Sequence
 
-# PLACEHOLDER -- replace with trained XGBoost fake-review-detection model
-# output once trained, expected next milestone.
-PLACEHOLDER_FABRICATION_PROBABILITY = 0.15
+from src.trust import factors as F
+from src.trust.bootstrap import bootstrap_confidence_interval
+from src.trust.constants import (
+    B_BOOT,
+    CI_MAX,
+    FACTOR_KEYS,
+    FACTOR_MEANING,
+    FACTOR_NAMES,
+    N_MIN,
+    N_SRC,
+    SCORE_BANDS,
+    SIGMA_CAL,
+    TAU_FAB,
+    TAU_PROMO,
+)
+from src.trust.weights import DEFAULT_WEIGHTS, renormalise
 
-AUTHENTICITY_WEIGHT = 1.0  # w1; only real factor implemented so far
+# --------------------------------------------------------------------------
+# PLACEHOLDER fabrication probability.
+#
+# Replaced by the calibrated XGBoost detector (src/intelligence/fake_detect.py).
+# Until then this stands in -- but note it is DETERMINISTIC, derived by hashing
+# the unit's identity. That matters: the previous implementation drew a fresh
+# random value on every call, including inside every bootstrap iteration, so the
+# confidence interval measured the random number generator instead of the data.
+#
+# A placeholder must be stable for the same unit. This one is.
+# --------------------------------------------------------------------------
+PLACEHOLDER_FABRICATION_MEAN = 0.15
+PLACEHOLDER_FABRICATION_JITTER = 0.05
 
 
-def compute_authenticity_factor(opinion_units: list[OpinionUnit]) -> float:
-    if not opinion_units:
-        return 0.0
-    fabrication_probs = [PLACEHOLDER_FABRICATION_PROBABILITY for _ in opinion_units]
-    return 1 - (sum(fabrication_probs) / len(fabrication_probs))
+def placeholder_fabrication_probability(unit) -> float:
+    """Deterministic pseudo-random phi in [mean-jitter, mean+jitter] for one unit."""
+    key = f"{unit.source}|{unit.author_hash}|{unit.timestamp.isoformat()}"
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
+    fraction = int.from_bytes(digest[:8], "big") / float(1 << 64)  # in [0, 1)
+    lo = max(0.0, PLACEHOLDER_FABRICATION_MEAN - PLACEHOLDER_FABRICATION_JITTER)
+    hi = PLACEHOLDER_FABRICATION_MEAN + PLACEHOLDER_FABRICATION_JITTER
+    return lo + fraction * (hi - lo)
 
 
-def compute_trust_score(opinion_units: list[OpinionUnit]) -> dict:
-    f1 = compute_authenticity_factor(opinion_units)
-    trust_score = 100 * (AUTHENTICITY_WEIGHT * f1)
-    lower, upper = bootstrap_confidence_interval(opinion_units)
-    return {
-        "trust_score": trust_score,
-        "factors": {"authenticity": f1},
-        "n_reviews": len(opinion_units),
-        "confidence_interval": (lower, upper),
+def apply_placeholder_fabrication(units: Sequence) -> None:
+    """Fill in phi for any unit the real detector has not scored yet."""
+    for u in units:
+        if getattr(u, "fabrication_prob", None) is None:
+            try:
+                u.fabrication_prob = placeholder_fabrication_probability(u)
+            except AttributeError:
+                pass  # frozen/immutable objects: leave phi as None
+
+
+def band_for(score: float) -> tuple[str, str]:
+    for low, high, label, blurb in SCORE_BANDS:
+        if low <= score <= high:
+            return label, blurb
+    return "Unknown", ""
+
+
+def _weighted_sum(factor_values: dict, weights: dict) -> tuple[Optional[float], list[str]]:
+    available = [k for k in FACTOR_KEYS if factor_values.get(k) is not None]
+    if not available:
+        return None, []
+    w = renormalise(weights, available)
+    return 100.0 * sum(w[k] * factor_values[k] for k in available), available
+
+
+def compute_trust_score(
+    opinion_units: Sequence,
+    weights: Optional[dict] = None,
+    n_iterations: int = B_BOOT,
+    sigma_cal: float = SIGMA_CAL,
+    use_placeholder: bool = True,
+    weight_version_id: Optional[int] = None,
+) -> dict:
+    """
+    Assess one product's evidence base.
+
+    Returns a dict that is always well-formed. When the refusal gate trips,
+    `refused` is True and `trust_score` is None -- a refusal is a first-class
+    outcome recorded with its reason, not an error.
+    """
+    units = list(opinion_units)
+    weights = weights or DEFAULT_WEIGHTS
+
+    if use_placeholder:
+        apply_placeholder_fabrication(units)
+
+    credible = F.credible_subset(units)
+    per_source: dict[str, int] = {}
+    for u in credible:
+        per_source[u.source] = per_source.get(u.source, 0) + 1
+
+    n_excluded_fab = sum(
+        1
+        for u in units
+        if getattr(u, "fabrication_prob", None) is not None and u.fabrication_prob > TAU_FAB
+    )
+    n_excluded_promo = sum(
+        1
+        for u in units
+        if getattr(u, "promo_prob", None) is not None and u.promo_prob > TAU_PROMO
+    )
+
+    result = {
+        "trust_score": None,
+        "confidence_interval": None,
+        "ci_width": None,
+        "band": None,
+        "band_blurb": None,
+        "display_number": False,
+        "factors": {},
+        "contributions": {},
+        "factors_available": [],
+        "factors_unavailable": [],
+        "weights_used": {},
+        "n_total": len(units),
+        "n_credible": len(credible),
+        "n_credible_per_source": per_source,
+        "n_eff": F.kish_effective_n(F.effective_weight(u) for u in credible)
+        if credible
+        else 0.0,
+        "n_excluded_fabrication": n_excluded_fab,
+        "n_excluded_promotion": n_excluded_promo,
+        "single_source": len(per_source) < 2,
+        "refused": False,
+        "refusal_reason": None,
+        "weight_version_id": weight_version_id,
+        "placeholder_factors": ["f1"] if use_placeholder else [],
     }
 
+    # ---------------------------------------------------------- refusal gate
+    # Enforced BEFORE scoring, not after. A confident number over 8 reviews
+    # misrepresents the system's actual epistemic position.
+    if len(credible) < N_MIN:
+        result["refused"] = True
+        result["refusal_reason"] = (
+            f"Only {len(credible)} credible opinion units found; "
+            f"at least {N_MIN} are required to issue a score."
+        )
+        return result
 
-def bootstrap_confidence_interval(
-    opinion_units: list[OpinionUnit], n_iterations: int = 1000
-) -> tuple[float, float]:
-    if not opinion_units:
-        return (0.0, 0.0)
+    if per_source and max(per_source.values()) < N_SRC:
+        result["refused"] = True
+        result["refusal_reason"] = (
+            f"No single source has at least {N_SRC} credible opinion units "
+            f"(found: {per_source})."
+        )
+        return result
 
-    n = len(opinion_units)
-    scores = []
-    for _ in range(n_iterations):
-        resample = [opinion_units[random.randrange(n)] for _ in range(n)]
-        f1 = compute_authenticity_factor(resample)
-        scores.append(100 * (AUTHENTICITY_WEIGHT * f1))
+    # ---------------------------------------------------------- factors
+    factor_values = F.compute_all_factors(units, credible)
+    score, available = _weighted_sum(factor_values, weights)
+    if score is None:
+        result["refused"] = True
+        result["refusal_reason"] = "No factor could be computed from this evidence."
+        return result
 
-    scores.sort()
-    lower = scores[int(0.025 * n_iterations)]
-    upper = scores[min(int(0.975 * n_iterations), n_iterations - 1)]
-    return (lower, upper)
+    w_used = renormalise(weights, available)
+    result["factors"] = {k: factor_values[k] for k in FACTOR_KEYS}
+    result["factors_available"] = available
+    result["factors_unavailable"] = [k for k in FACTOR_KEYS if k not in available]
+    result["weights_used"] = w_used
+    result["trust_score"] = score
+    result["contributions"] = {
+        k: {
+            "name": FACTOR_NAMES[k],
+            "meaning": FACTOR_MEANING[k],
+            "weight": w_used[k],
+            "value": factor_values[k],
+            "contribution": w_used[k] * factor_values[k],
+            "share_of_score": (100.0 * w_used[k] * factor_values[k] / (score / 100.0))
+            if score > 0
+            else 0.0,
+        }
+        for k in available
+    }
+
+    # ---------------------------------------------------------- interval
+    def score_sample(sample) -> Optional[float]:
+        sub_credible = F.credible_subset(sample)
+        if not sub_credible:
+            return None
+        vals = F.compute_all_factors(sample, sub_credible)
+        # Hold f4/f5 at the point estimate: they are properties of the source
+        # composition and the arrival process, which stratified resampling
+        # preserves by construction rather than re-estimates.
+        vals["f4"] = factor_values["f4"]
+        vals["f5"] = factor_values["f5"]
+        value, _ = _weighted_sum(vals, weights)
+        return value
+
+    ci = bootstrap_confidence_interval(
+        units,
+        score_sample,
+        n_iterations=n_iterations,
+        sigma_cal=sigma_cal,
+    )
+    if ci:
+        result["confidence_interval"] = ci
+        result["ci_width"] = ci[1] - ci[0]
+
+    band, blurb = band_for(score)
+    result["band"] = band
+    result["band_blurb"] = blurb
+    # Hide the number when the interval is too wide to support it -- the same
+    # principle as the N_MIN gate, applied one level up.
+    result["display_number"] = result["ci_width"] is None or result["ci_width"] <= CI_MAX
+
+    return result
+
+
+def explain(result: dict) -> str:
+    """Human-readable breakdown, largest deduction first."""
+    if result["refused"]:
+        return (
+            "INSUFFICIENT EVIDENCE\n"
+            f"  {result['refusal_reason']}\n"
+            f"  Found {result['n_total']} opinion units, "
+            f"{result['n_credible']} credible."
+        )
+
+    lines = []
+    if result["display_number"]:
+        head = f"TRUST SCORE: {result['trust_score']:.1f}  ({result['band']})"
+    else:
+        head = (
+            f"TRUST SCORE: {result['band']} "
+            f"(number withheld: interval {result['ci_width']:.1f} pts wide)"
+        )
+    lines.append(head)
+    if result["confidence_interval"]:
+        lo, hi = result["confidence_interval"]
+        lines.append(f"  95% CI: {lo:.1f} - {hi:.1f}")
+    lines.append(
+        f"  Evidence: {result['n_credible']}/{result['n_total']} credible units, "
+        f"N_eff = {result['n_eff']:.1f}, sources = {result['n_credible_per_source']}"
+    )
+    if result["single_source"]:
+        lines.append("  [!] Single-source mode: reduced evidence basis")
+    if result["n_excluded_fabrication"] or result["n_excluded_promotion"]:
+        lines.append(
+            f"  Excluded: {result['n_excluded_fabrication']} likely fabricated, "
+            f"{result['n_excluded_promotion']} likely promotional"
+        )
+
+    lines.append("  Factor contributions (largest first):")
+    ordered = sorted(
+        result["contributions"].items(), key=lambda kv: kv[1]["contribution"], reverse=True
+    )
+    for key, c in ordered:
+        flag = "  [placeholder]" if key in result["placeholder_factors"] else ""
+        lines.append(
+            f"    {key} {c['name']:<26} w={c['weight']:.4f}  "
+            f"f={c['value']:.4f}  w*f={c['contribution']:.4f}{flag}"
+        )
+    for key in result["factors_unavailable"]:
+        lines.append(f"    {key} {FACTOR_NAMES[key]:<26} not available - dropped, weights renormalised")
+    return "\n".join(lines)

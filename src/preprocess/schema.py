@@ -1,28 +1,59 @@
 """
 Shared data contract for Truthified AI.
 
-Every collector (Amazon today; Reddit/YouTube later) must normalize its raw
-source data into an OpinionUnit before anything downstream touches it. No
-other module should invent its own review representation.
+Every collector (Amazon, Reddit, YouTube) must normalize its raw source data into
+an OpinionUnit before anything downstream touches it. No other module may invent
+its own review representation.
+
+TIMESTAMP RULE -- the single most likely silent bug in this pipeline:
+    Amazon  gives Unix MILLISECONDS   -> datetime.fromtimestamp(ts/1000, tz=utc)
+    Reddit  gives Unix SECONDS        -> datetime.fromtimestamp(ts, tz=utc)
+    YouTube gives ISO 8601 strings    -> datetime.fromisoformat(ts.replace("Z","+00:00"))
+
+Every collector returns a timezone-aware UTC datetime. Nothing downstream ever
+sees a raw timestamp. A milliseconds/seconds mix-up produces the year 1970 or
+55000 and would corrupt f5 (Temporal Consistency) invisibly, which is why
+tests/test_timestamps.py asserts the parsed year is plausible.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+VALID_SOURCES = ("amazon", "reddit", "youtube")
+
 
 @dataclass
 class OpinionUnit:
+    """The atomic element of the system."""
+
     text: str
-    source: str  # e.g. "amazon"
-    timestamp: datetime
-    author_hash: str  # SHA-256 hash of the original author ID; never store the raw ID
-    rating: Optional[float]
+    source: str  # one of VALID_SOURCES
+    timestamp: datetime  # ALWAYS timezone-aware UTC
+    author_hash: str  # SHA-256 of the original author id; never store the raw id
+    rating: Optional[float]  # None for reddit and youtube -- nothing depends on it
     product_id: str
 
-    # Filled in later by Task 5 (sentiment analysis)
-    sentiment_label: Optional[str] = None
-    sentiment_scores: Optional[dict] = None
+    # --- source metadata, used as credibility and detector features ----------
+    source_url: Optional[str] = None  # evidence link for the dashboard
+    verified_purchase: Optional[bool] = None  # amazon only
+    helpful_vote: Optional[int] = None  # amazon only ("helpful_vote", singular)
 
-    # Filled in later by Task 6 (trust score / authenticity)
-    authenticity_score: Optional[float] = None
+    # --- filled in by src/intelligence/ -------------------------------------
+    sentiment_label: Optional[str] = None
+    sentiment_scores: Optional[dict] = None  # {"positive": .., "neutral": .., "negative": ..}
+    aspect_polarities: Optional[dict] = None  # {"battery life": "negative", ...}
+    fabrication_prob: Optional[float] = None  # phi(u)  -- calibrated XGBoost
+    promo_prob: Optional[float] = None  # P(promotional | text)
+    is_disclosed: bool = False  # explicit sponsorship disclosure found
+    author_credibility: Optional[float] = None  # c(u), after shrinkage
+    shap_top: Optional[list] = None  # top-5 attributions for the phi judgement
+
+    def __post_init__(self):
+        if self.source not in VALID_SOURCES:
+            raise ValueError(f"source must be one of {VALID_SOURCES}, got {self.source!r}")
+        if self.timestamp is not None and self.timestamp.tzinfo is None:
+            raise ValueError(
+                "timestamp must be timezone-aware UTC; "
+                "normalise it in the collector, not downstream"
+            )

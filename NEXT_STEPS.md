@@ -1,0 +1,262 @@
+# Next Steps
+
+Generated from `python -m src.data.audit`. Re-run it any time; it reads the
+filesystem, not this file. (It reads *every* source cache as of 2026-07-28 --
+it previously read only the Amazon one and was reporting "single source" with
+3,181 YouTube units on disk.)
+
+## Where the project actually is (2026-07-28, 03:15)
+
+| | |
+|---|---|
+| Corpus | **55,181 units, 300 products** — 52,000 Amazon + 3,181 YouTube |
+| Scorable products | **254 of 300** (>= `N_MIN` = 20 units) |
+| f4-eligible products | **46 of 300** (>= `N_SRC` = 10 units in 2+ sources) |
+| Factors built | f4, f5, f6 (+ f1 on a placeholder) |
+| Factors not built | f1 detector, f2 credibility, f3 sponsorship |
+| Models with **measured** accuracy | **sentiment (E3a, passed)** |
+| Tests | 224 passing |
+
+Both of the blockers that dominated this file a day ago are gone. The corpus is
+real, and a second source exists. Two new things replace them, one good and one
+bad.
+
+## E3a: the sentiment model passes, and the earlier failure was a bug
+
+```
+accuracy  0.9402   (target 0.92)
+macro-F1  0.9402
+ECE       0.0117   (limit 0.10)
+n         17,466 units, weak labels from star ratings
+```
+
+The previous run reported **ECE 0.1110 and FAILED**. That was a measurement
+error, not a model problem. The evaluation is two-class -- 3-star reviews are
+discarded, so `neutral` is never a valid answer -- but confidence was being read
+as `max()` over the **three**-class softmax. Probability mass parked on `neutral`
+takes no part in the positive-vs-negative decision, so every reliability bin came
+out *under*-confident, which inflated ECE almost tenfold. Renormalising over
+{positive, negative} gives 0.0117.
+
+The tell was that the error was in one direction in *every* bin. A genuinely
+miscalibrated model is over-confident somewhere and under-confident elsewhere;
+uniform under-confidence in all bins is a sign the confidence axis itself is
+wrong. `tests/test_eval_sentiment_calibration.py` pins this so it cannot come
+back, and the report now records `ece_confidence_basis` so the number is never
+ambiguous again.
+
+**Consequence: do not replace or fine-tune the sentiment model.** That branch of
+work is closed. ECE 0.0117 is ~10x inside the limit, not marginally under it.
+
+**Caveat that matters:** this was measured on *Amazon reviews*, in English, against
+star-rating weak labels. It does **not** transfer to YouTube comments, and the
+next section is why that distinction is now the most important thing in the
+project.
+
+## f4 computes on real data for the first time -- and mostly measures noise
+
+`python -m src.eval.score_corpus` scores all 46 f4-eligible products.
+
+```
+f4   min 0.158   median 0.353   mean 0.400   max 0.850
+```
+
+Taken at face value this says Amazon and YouTube disagree sharply about most
+products. They do not. Every high-disagreement product has the same shape:
+
+```
+B01LYC6A8M   f4=0.158    amazon  pos 0.80 / neu 0.16 / neg 0.04
+                         youtube pos 0.09 / neu 0.73 / neg 0.18
+B07PGL2N7J   f4=0.188    amazon  pos 0.82 / neu 0.11 / neg 0.07
+                         youtube pos 0.18 / neu 0.69 / neg 0.13
+B075X8471B   f4=0.194    amazon  pos 0.74 / neu 0.12 / neg 0.14
+                         youtube pos 0.14 / neu 0.71 / neg 0.15
+```
+
+YouTube sits at ~70% neutral for product after product. A near-constant offset
+across unrelated products is not an opinion about any of them. Amazon's own
+neutral rate is 8.2%.
+
+`python -m src.eval.diagnose_f4` sizes the causes. Of 3,181 collected YouTube
+units:
+
+| category | share | |
+|---|---|---|
+| `usable` | **26.0%** | survives all filters |
+| `no_product_mention` | 34.5% | wrong video, or a comment about something else |
+| `not_english` | 18.8% | romanised Hinglish, mostly |
+| `about_the_video` | 10.2% | opinions about the creator, not the product |
+| `question_only` | 9.4% | "Does it work with a Roku TV?" carries no sentiment |
+| `non_latin_script` | 1.1% | Devanagari |
+
+**Three failure modes stack, and all three push mass onto `neutral`:**
+
+1. **Wrong video (resolution failure).** The query builder searches
+   `"<brand> <model> review"` and takes the top hits. For `AUPET Cute Wish Cat`
+   it returns cat videos; for `MarioRetro Gamecube Adaptor`, tokusatsu content.
+   Real comments, different subject.
+2. **Off-topic comment on the right video.** "Bravo for not having an intro music
+   number." The collector's docstring argues comments are the audience's opinion
+   while the video is the creator's -- true, but the audience talks about the
+   creator too.
+3. **Non-English text.** `twitter-roberta-base-sentiment-latest` is an English
+   model. It does not error on Hinglish; it returns a confident-looking
+   `neutral`, which nothing downstream can distinguish from a real neutral
+   opinion. This is the worst of the three.
+
+None of this appears in Amazon data, which is why it survived until now: Amazon
+reviews are on-topic by construction and overwhelmingly English. **f4 compares a
+clean distribution against a dirty one and reports the difference as
+disagreement.**
+
+### How much of f4 is artefact
+
+```
+f4 as computed          median 0.357    (46 products)
+f4 after filtering      median 0.500    (26 products; 20 lose f4 entirely)
+f4 with neutral dropped median 0.569    (46 products; +0.191 median)
+```
+
+Both corrections move f4 substantially upward, and the neutral-bin effect is the
+larger of the two. Note the **spread barely changes** (0.687 three-bin vs 0.696
+two-bin): the neutral bin is adding a roughly constant floor rather than
+destroying discrimination between products. That is consistent with a platform
+style property, not a product property.
+
+**Do not report the current f4 numbers.** They are not wrong arithmetic --
+`docs/verify_trust_math.py` still passes 82 checks -- they are arithmetic over
+contaminated input.
+
+### The connection worth noticing
+
+This is the *same failure shape* as the ECE bug, twice in one night: neutral
+probability mass distorting a comparison it takes no real part in. But the fix
+is not the same, and the difference is important.
+
+For ECE it was unambiguous -- 3-star reviews are discarded, so `neutral` was
+never a valid answer and counting it was simply wrong. For f4 it is **not**
+unambiguous: "no strong opinion either way" is a real state of the evidence, and
+a product where Amazon is polarised and YouTube is indifferent genuinely does
+have disagreeing platforms. The problem is that neutral rate is *also* driven by
+comment length, chattiness, and whether the model can read the language at all
+-- platform properties, constant across products.
+
+So `f4_two_bin` in `diagnose_f4.py` is a **diagnostic, not a proposed
+redefinition**. Deciding whether f4 should be two-bin is a modelling decision,
+and it is yours to make, not something to slip in because it improves the
+numbers.
+
+## Order of work (revised)
+
+**1. Fix the YouTube side before collecting the remaining 193 products.**
+Currently 74% of the quota is being spent on units that get discarded. The
+remaining ~2-3 days of quota buys ~2.5x more usable evidence if the query and
+filtering are fixed first. Concretely:
+   - a language gate at collection time (cheap: `relevanceLanguage=en` on the
+     search call, plus a function-word check before caching)
+   - tighter video selection -- verify the returned video title actually
+     contains the brand and model number before spending a `commentThreads` call
+   - this is most of what `src/resolve/` was going to have to do anyway
+
+**2. Decide the f4 neutral question.** Two-bin, three-bin, or three-bin with a
+per-source neutral-rate correction. Whichever you pick, state it in the report
+with the evidence above -- an examiner who finds a 70% neutral rate unexplained
+is far worse than one who reads that you found and measured it.
+
+**3. Resume YouTube collection** once 1 and 2 are settled.
+`python -m src.collect.youtube_loader`, 193 products left, quota-bound.
+
+**4. Download Salminen + Ott + SemEval** -- 20 min, still the cheapest unblock.
+
+**5. Fake detector** -- 8-12 h. Replaces the placeholder phi.
+
+**6. The 60-product annotation** -- 25-30 h, 3 annotators, start in parallel.
+Sheets already generated in `data/annotation/`.
+
+## Reddit deferred (July 2026) -- unchanged
+
+Reddit's Data API now requires either Devvit registration (for apps that run
+inside Reddit, not scraping) or a formal Data Access Request scoped for
+moderation tooling, which can take weeks. There is no same-day path to a
+read-only script app.
+
+**Decision: two sources (Amazon + YouTube), not three.** f4 needs >= 2 sources,
+not specifically Reddit. `src/collect/reddit_loader.py` stays in the repo, fully
+unit-tested (36 offline tests, checkpointing, circuit breaker), and switches on
+unchanged if access is granted.
+
+Do not route around this with Reddit's unauthenticated `.json` endpoints.
+**Tested 2026-07-27:**
+
+```
+GET https://www.reddit.com/r/headphones/search.json?q=sony+wh-1000xm5&restrict_sr=1&limit=2
+User-Agent: truthified-ai/0.1 (academic research; non-commercial)
+-> HTTP 403, content-type: text/html   (block page, not JSON)
+```
+
+So the compliance argument and the engineering reality agree. A browser-spoofed
+User-Agent was **not** tried -- that is evasion of a deliberate access control,
+and it would contradict `reddit_research_proposal.md`, which tells Reddit in
+writing that data is used "only through the officially sanctioned program and
+its API".
+
+## Datasets: what is needed and what is not
+
+**Required, missing:**
+
+| Dataset | Blocks | Where |
+|---|---|---|
+| Fake Reviews (Salminen) | E1, f1 on real data | [osf.io/tyue9](https://osf.io/tyue9/) |
+| Deceptive Opinion Spam (Ott) | E2 cross-domain | [myleott.com/op-spam](https://myleott.com/op-spam.html) |
+| SemEval-2014 Task 4 | ABSA, per-aspect f4 | [alt.qcri.org](https://alt.qcri.org/semeval2014/task4/) |
+
+`raw_meta_Electronics` is now **present** (300 products in `data/meta_cache.jsonl`).
+
+**Deliberately NOT needed** -- recording these so the decision isn't re-made:
+
+- **Amazon benchmark splits (0core/5core, last-out)** -- built for *recommendation*
+  research. This project doesn't recommend anything. Wrong task, wrong splits.
+- **The other 32 categories, image features, the 571M full dump** -- Electronics
+  alone is 43.9M reviews. Volume is not the constraint.
+- **Kaggle "fake review" re-uploads** -- most *are* the Salminen corpus, re-hosted
+  without the CG/OR provenance note. That note is the single most important fact
+  about the data. Take it from OSF so the caveat travels with it.
+- **YelpChi** -- genuinely useful, but only worth adding *if* E2 shows bad
+  degradation. Don't pre-emptively spend the day.
+
+## Annotation: ~30 hours, not ~100
+
+**Replaced:**
+
+- **Sentiment (~40 h saved)** -- star ratings are weak labels. 4-5* positive,
+  1-2* negative, **3* discarded**. Implemented in `src/eval/weak_labels.py`, and
+  E3a above confirms the model agrees with them 94% of the time.
+- **Fake/genuine (~30 h saved)** -- Salminen has 40,432 labelled rows.
+- **Aspect polarity (~20 h saved)** -- SemEval has ~6,500 annotated sentences.
+- **Promotional (~10 h saved)** -- bootstrap with the regex lexicon, then check
+  only what it flags plus a random sample of what it doesn't.
+
+**Irreducible:**
+
+- **60-product trust validation (E5)** -- ~25-30 h, 3 annotators. No public
+  dataset rates *"how trustworthy is this body of evidence"*, because that
+  construct is this project's own contribution. Vary the selection deliberately:
+  popular, obscure, suspicious, contradictory, thin-evidence.
+- **~100-unit sentiment spot-check** -- ~2 h. Measures *weak-label* error, not
+  model error. `data/eval/sentiment_disagreements.csv` is written for exactly this.
+
+## Standing caveats for the report
+
+- **f4 currently measures platform noise as much as disagreement.** Quantified
+  above. This is the most important open issue in the project.
+- **Salminen's "fake" class is GPT-2 output, not human deception.** The detector
+  may learn to spot machine-written text rather than lying. E2 exists to measure
+  that gap. Report the degradation.
+- **`SIGMA_CAL = 0.35` is a placeholder.** The CI widths printed by
+  `score_corpus` (median 3.4 points) are therefore not final.
+- **`DEFAULT_WEIGHTS` were fitted on synthetic data.** They demonstrate the
+  mechanism and expose the f6 trap; they are not results. Refit on the real
+  corpus.
+- **Trust scores from `score_corpus` are pipeline evidence, not results.** f1 is
+  a placeholder and f2/f3 are not built, so the score renormalises over three
+  real factors.
