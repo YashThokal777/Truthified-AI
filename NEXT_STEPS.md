@@ -148,23 +148,55 @@ numbers.
 
 ## Order of work (revised)
 
-**1. Fix the YouTube side before collecting the remaining 193 products.**
-Currently 74% of the quota is being spent on units that get discarded. The
-remaining ~2-3 days of quota buys ~2.5x more usable evidence if the query and
-filtering are fixed first. Concretely:
-   - a language gate at collection time (cheap: `relevanceLanguage=en` on the
-     search call, plus a function-word check before caching)
-   - tighter video selection -- verify the returned video title actually
-     contains the brand and model number before spending a `commentThreads` call
-   - this is most of what `src/resolve/` was going to have to do anyway
+**1. Collection-quality fixes -- DONE 2026-07-28, but unverified against the live API.**
+
+Two fixes are implemented and tested offline (243 tests). They change what
+future collection puts in the cache; they do not touch f4's definition.
+
+   - **Comment language gate.** `is_noise()` now rejects text the English
+     sentiment model cannot read, via `src/preprocess/language.py`. Applied
+     retroactively to the 3,181 units already collected, it drops **633 (19.9%)**
+     -- units that passed the old filter and are currently feeding f4 a
+     confident-looking `neutral`.
+   - **Video relevance check.** `video_is_relevant()` verifies the video title
+     carries the model number, the brand, or two distinctive product words
+     before a `commentThreads` call is spent. `search.list` is priced per call,
+     not per part, so `part="id,snippet"` returns the title at **no extra quota
+     cost**. Deliberately permissive: a false accept costs one mixed video, a
+     false reject costs the product its entire second source.
+
+   **Correction to an earlier version of this file:** it recommended adding
+   `relevanceLanguage=en` to the search call. That was already there
+   (`youtube_loader.py:292`). It biases which *videos* come back and does
+   nothing about the language of their *comments* -- Indian tech-review channels
+   post English-titled videos with Hinglish comment sections, which is exactly
+   the population that needed catching. The gate had to go on the comment, not
+   the search.
+
+   **Still to verify:** the relevance check has never run against the live API.
+   The 34.5% `no_product_mention` figure was measured on cached text, but the
+   title filter operates on data that is not in the cache, so its real yield is
+   unmeasured. Run with `--limit 5` first and read the
+   `skipped off-topic video` lines before spending a full quota day.
+
+   This is a stopgap in the right place, not a replacement for `src/resolve/`.
 
 **2. Decide the f4 neutral question.** Two-bin, three-bin, or three-bin with a
 per-source neutral-rate correction. Whichever you pick, state it in the report
 with the evidence above -- an examiner who finds a 70% neutral rate unexplained
 is far worse than one who reads that you found and measured it.
 
-**3. Resume YouTube collection** once 1 and 2 are settled.
-`python -m src.collect.youtube_loader`, 193 products left, quota-bound.
+**3. Resume YouTube collection** once 2 is settled and 1 is spot-checked.
+`python -m src.collect.youtube_loader --limit 5` first, then the full run.
+193 products left, quota-bound, ~2-3 days.
+
+**Consider re-collecting the 107 products already attempted.** They were
+collected under the old filters, so ~20% of their units are unreadable and an
+unknown further share came from off-topic videos. Re-collection costs ~1.2
+quota-days and would make the whole corpus consistent; leaving it means the
+report has to explain two collection regimes. Your call -- it is a real cost
+either way, and the alternative is filtering those units at read time and
+saying so.
 
 **4. Download Salminen + Ott + SemEval** -- 20 min, still the cheapest unblock.
 

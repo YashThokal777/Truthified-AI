@@ -56,7 +56,6 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Optional
@@ -64,6 +63,11 @@ from typing import Optional
 from src.collect.amazon_loader import opinion_unit_from_cache_dict
 from src.data.audit import _load_corpus
 from src.eval.score_corpus import annotate_sentiment
+from src.preprocess.language import (
+    english_function_word_ratio,
+    looks_english,
+    script_is_latin,
+)
 from src.preprocess.schema import OpinionUnit
 from src.trust import factors as F
 from src.trust.constants import D0, N_SRC
@@ -71,21 +75,6 @@ from src.trust.constants import D0, N_SRC
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 META_CACHE = DATA_DIR / "meta_cache.jsonl"
 OUT_PATH = DATA_DIR / "eval" / "f4_diagnosis.json"
-
-# The 60 most frequent English function words. Function-word density is a
-# blunt but dependency-free language signal: English prose runs 30-50% function
-# words, romanised Hinglish runs near zero because its function words
-# ("hai", "ka", "mein", "bhai") are not in this set. It is deliberately not a
-# language identifier -- it answers only "can the English sentiment model be
-# expected to read this", which is the question that matters here.
-ENGLISH_FUNCTION_WORDS = frozenset("""
-the be to of and a in that have i it for not on with he as you do at this but his
-by from they we say her she or an will my one all would there their what so up out
-if about who get which go me when make can like time no just him know take people
-""".split())
-
-MIN_TOKENS_FOR_LANGUAGE_TEST = 5   # below this the ratio is pure noise
-ENGLISH_RATIO_FLOOR = 0.15         # calibrated by inspection; see report output
 
 # Words that mark a comment as being about the video or channel rather than the
 # product. Kept short and literal on purpose: a long list would start silently
@@ -115,34 +104,10 @@ inch cm mm black white blue red silver gold gb tb pcs piece
 
 
 # ------------------------------------------------------------------ heuristics
-def script_is_latin(text: str) -> bool:
-    """
-    False when the text is predominantly a non-Latin script (Devanagari, Arabic,
-    CJK...). Caught separately from the function-word test because it is
-    unambiguous -- no calibration judgement involved.
-    """
-    letters = [c for c in text if c.isalpha()]
-    if not letters:
-        return True
-    latin = sum(1 for c in letters if "LATIN" in unicodedata.name(c, ""))
-    return latin / len(letters) >= 0.5
-
-
-def english_function_word_ratio(text: str) -> Optional[float]:
-    """None when the text is too short for the ratio to mean anything."""
-    tokens = _TOKEN_RE.findall(text.lower())
-    if len(tokens) < MIN_TOKENS_FOR_LANGUAGE_TEST:
-        return None
-    return sum(1 for t in tokens if t in ENGLISH_FUNCTION_WORDS) / len(tokens)
-
-
-def looks_english(text: str) -> bool:
-    if not script_is_latin(text):
-        return False
-    ratio = english_function_word_ratio(text)
-    if ratio is None:
-        return True  # too short to judge; excluded on length elsewhere if at all
-    return ratio >= ENGLISH_RATIO_FLOOR
+# script_is_latin / english_function_word_ratio / looks_english now live in
+# src/preprocess/language.py, because the collector filters on them too and two
+# copies of a calibrated threshold drift apart. Re-exported above so this
+# module's classify() reads as one piece.
 
 
 def is_meta_comment(text: str) -> bool:

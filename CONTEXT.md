@@ -52,16 +52,17 @@ f4 with neutral dropped median 0.569   (+0.191)
 
 ### Do this next (on your machine)
 
-**Fix the YouTube side before spending the remaining quota.** 193 products are
-still uncollected, ~2-3 days of quota. At a 26% usable rate, three quarters of
-that is being spent on units that get discarded. Fixing collection first buys
-~2.5x more usable evidence for the same quota:
+**The collection-quality fixes are built (243 tests) but never run against the
+live API.** `is_noise()` now rejects text the English model cannot read
+(retroactively drops 633 / 19.9% of units already collected), and
+`video_is_relevant()` checks the video title before a comment call is spent —
+free, because `search.list` is priced per call and `part="id,snippet"` returns
+the title anyway.
 
-- `relevanceLanguage=en` on the search call, plus a function-word check before
-  caching
-- verify the returned video title contains the brand/model before spending a
-  `commentThreads` call
-- most of this is what `src/resolve/` had to do anyway
+Run `python -m src.collect.youtube_loader --limit 5` and read the
+`skipped off-topic video` lines before committing a full quota day. The title
+filter operates on data that is not in the cache, so unlike the language gate
+its real yield is unmeasured.
 
 **Then decide the f4 neutral question** — two-bin, three-bin, or three-bin with a
 per-source neutral-rate correction. This is a modelling decision and it is yours;
@@ -139,6 +140,11 @@ User-Agent was not attempted — that is evasion, and it would contradict what
   every source cache, computes f4-eligibility properly, and reads the E3a result
   off disk instead of hardcoding "UNMEASURED". +15 tests.
 - `tests/test_eval_sentiment_calibration.py` — pins the ECE confidence basis
+- `src/preprocess/language.py` — "can the English sentiment model read this?",
+  dependency-free. Shared by the collector and the diagnostic on purpose: two
+  copies of a calibrated threshold drift apart.
+- `src/collect/youtube_loader.py` — comment language gate + `video_is_relevant()`
+  before comment quota is spent. Not yet exercised against the live API.
 
 ### Constants & derivations
 

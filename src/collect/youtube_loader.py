@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
+from src.preprocess.language import looks_english
 from src.preprocess.schema import OpinionUnit
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -103,7 +104,31 @@ def is_noise(text: str) -> bool:
     stripped = text.strip()
     if len(stripped.split()) < MIN_WORDS:
         return True
-    return any(p.search(stripped) for p in NOISE_PATTERNS)
+    if any(p.search(stripped) for p in NOISE_PATTERNS):
+        return True
+    # An English-only sentiment model fed Hinglish returns a confident-looking
+    # `neutral` rather than an error, and that value is indistinguishable
+    # downstream from a genuine "no strong opinion". 18.8% of the units already
+    # collected are in this state (E4a). Dropping them at collection time is the
+    # only place the distinction is still recoverable.
+    return not looks_english(stripped)
+
+
+def _model_number(title: str) -> Optional[str]:
+    """First token mixing letters and digits, e.g. 'WH-1000XM5', 'SF-710'."""
+    for t in re.split(r"[\s,]+", title):
+        t = t.strip("()[]")
+        if len(t) >= 3 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t):
+            return t
+    return None
+
+
+# Catalog filler that carries no identifying power in a video title match.
+_GENERIC_TITLE_WORDS = frozenset("""
+with for and the pack set new original genuine compatible inch black white blue
+red silver gold case cover cable charger adapter wireless portable premium
+quality product item model type size color colour
+""".split())
 
 
 def build_search_query(title: str, brand: Optional[str] = None) -> str:
@@ -284,19 +309,68 @@ def get_youtube_client():
     return build("youtube", "v3", developerKey=api_key)
 
 
-def search_videos(client, query: str, max_results: int = MAX_VIDEOS_PER_PRODUCT) -> list[str]:
-    """One search.list call, cost = 100 units regardless of max_results."""
+def search_videos(client, query: str,
+                  max_results: int = MAX_VIDEOS_PER_PRODUCT) -> list[dict]:
+    """
+    One search.list call, cost = 100 units regardless of max_results.
+
+    Returns dicts with `video_id` and `title`. `part="id,snippet"` costs the
+    same 100 units as `part="id"` -- search.list is priced per call, not per
+    part -- so the title is free, and it is what `video_is_relevant()` needs to
+    avoid spending comment quota on a video about something else entirely.
+    """
     try:
         resp = client.search().list(
-            q=query, part="id", type="video", maxResults=max_results,
+            q=query, part="id,snippet", type="video", maxResults=max_results,
             relevanceLanguage="en", order="relevance",
         ).execute()
     except Exception as e:  # noqa: BLE001 - one bad product must not kill the run
         _raise_if_quota(e)  # ...but an exhausted quota must
         print(f"    search failed for {query!r}: {type(e).__name__}: {e}")
         return []
-    return [item["id"]["videoId"] for item in resp.get("items", [])
-            if item.get("id", {}).get("videoId")]
+    out = []
+    for item in resp.get("items", []):
+        vid = item.get("id", {}).get("videoId")
+        if vid:
+            out.append({"video_id": vid,
+                        "title": (item.get("snippet") or {}).get("title", "")})
+    return out
+
+
+def video_is_relevant(video_title: str, product_title: str,
+                      brand: Optional[str] = None) -> bool:
+    """
+    Does this video plausibly concern this product?
+
+    WHY: search.list returns the best matches for the query, not necessarily
+    matches at all. E4a found 34.5% of collected comments do not mention the
+    product -- 'AUPET Cute Wish Cat' returned cat videos, 'MarioRetro Gamecube
+    Adaptor' returned tokusatsu content. The comments are real, and about
+    something else.
+
+    The check is deliberately permissive, requiring only ONE of:
+      - the model number appears in the video title (strongest signal), or
+      - the brand appears, or
+      - two or more distinctive title words appear.
+
+    A stricter rule would discard legitimate roundup videos ("5 best budget
+    webcams") that do discuss the product. The asymmetry is intentional: a
+    false accept costs one video of mixed-relevance comments, a false reject
+    costs the entire product's second source and drops it out of f4 entirely.
+    """
+    if not video_title:
+        return False
+    vt = video_title.lower()
+
+    model = _model_number(product_title)
+    if model and model.lower() in vt:
+        return True
+    if brand and brand.split()[0].lower() in vt:
+        return True
+
+    words = {w for w in re.findall(r"[a-z0-9]+", product_title.lower())
+             if len(w) >= 4 and w not in _GENERIC_TITLE_WORDS}
+    return sum(1 for w in words if w in vt) >= 2
 
 
 def fetch_comments(client, video_id: str, max_comments: int = MAX_COMMENTS_PER_VIDEO) -> list[dict]:
@@ -334,13 +408,28 @@ def fetch_comments(client, video_id: str, max_comments: int = MAX_COMMENTS_PER_V
 
 def collect_for_product(client, product_id: str, query: str,
                         max_videos: int = MAX_VIDEOS_PER_PRODUCT,
-                        max_comments: int = MAX_COMMENTS_PER_VIDEO) -> list[OpinionUnit]:
-    """Collect opinion units for one product. Never raises on a single failure."""
+                        max_comments: int = MAX_COMMENTS_PER_VIDEO,
+                        product_title: Optional[str] = None,
+                        brand: Optional[str] = None) -> list[OpinionUnit]:
+    """
+    Collect opinion units for one product. Never raises on a single failure.
+
+    `product_title` is optional so existing callers and tests keep working; when
+    it is absent the relevance check is skipped rather than rejecting everything,
+    because "no title to compare against" is not evidence the video is wrong.
+    """
     units: list[OpinionUnit] = []
-    video_ids = search_videos(client, query, max_videos)
+    videos = search_videos(client, query, max_videos)
     time.sleep(REQUEST_SLEEP)
 
-    for video_id in video_ids:
+    for video in videos:
+        video_id = video["video_id"]
+        if product_title and not video_is_relevant(video["title"], product_title, brand):
+            # Skipped BEFORE fetch_comments, which is the entire point: the
+            # comment call is what the quota is spent on, and a video about a
+            # different subject contributes only noise to f4.
+            print(f"    skipped off-topic video {video_id}: {video['title'][:60]!r}")
+            continue
         for c in fetch_comments(client, video_id, max_comments):
             if is_noise(c["text"]) or not c.get("published_at"):
                 continue
@@ -407,7 +496,9 @@ def collect_youtube(
             print(f"  [{i}/{len(todo)}] {query!r}")
             try:
                 units = collect_for_product(client, product["product_id"], query,
-                                            max_videos_per_product)
+                                            max_videos_per_product,
+                                            product_title=title,
+                                            brand=product.get("brand"))
             except QuotaExceeded as e:
                 exhausted = e
                 break

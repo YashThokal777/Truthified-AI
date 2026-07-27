@@ -10,9 +10,9 @@ from datetime import timezone
 import pytest
 
 from src.collect.youtube_loader import (
-    _cache_dict, _hash_author, _make_unit, build_search_query, collect_for_product,
-    estimate_quota, fetch_comments, is_noise, parse_youtube_timestamp, search_videos,
-    unit_from_cache,
+    _cache_dict, _hash_author, _make_unit, _model_number, build_search_query,
+    collect_for_product, estimate_quota, fetch_comments, is_noise,
+    parse_youtube_timestamp, search_videos, unit_from_cache, video_is_relevant,
 )
 
 
@@ -154,9 +154,19 @@ class FakeExec:
 
 
 class FakeSearchResource:
+    """
+    Accepts either a bare video id or an (id, title) pair, so tests that do not
+    care about titles stay readable while the relevance tests can set one.
+    """
+
     def __init__(self, items): self._items = items
+
     def list(self, **kwargs):
-        return FakeExec({"items": [{"id": {"videoId": v}} for v in self._items]})
+        out = []
+        for v in self._items:
+            vid, title = v if isinstance(v, tuple) else (v, "")
+            out.append({"id": {"videoId": vid}, "snippet": {"title": title}})
+        return FakeExec({"items": out})
 
 
 class FakeCommentThreadsResource:
@@ -186,9 +196,33 @@ class FakeYouTubeClient:
 
 
 class TestSearchAndFetch:
-    def test_search_returns_video_ids(self):
-        client = FakeYouTubeClient(["v1", "v2"], {})
-        assert search_videos(client, "sony xm5 review") == ["v1", "v2"]
+    def test_search_returns_video_ids_and_titles(self):
+        client = FakeYouTubeClient([("v1", "Sony XM5 Review"), "v2"], {})
+        assert search_videos(client, "sony xm5 review") == [
+            {"video_id": "v1", "title": "Sony XM5 Review"},
+            {"video_id": "v2", "title": ""},
+        ]
+
+    def test_search_requests_the_snippet_part(self):
+        """
+        The title must come from the SAME search.list call. Fetching it
+        separately would add a videos.list round trip per product for data that
+        search.list already returns at no extra cost -- search.list is priced
+        per call, not per part.
+        """
+        seen = {}
+
+        class Recording:
+            def search(self):
+                class R:
+                    def list(self, **kwargs):
+                        seen.update(kwargs)
+                        return FakeExec({"items": []})
+                return R()
+
+        search_videos(Recording(), "q")
+        assert "snippet" in seen["part"]
+        assert seen["relevanceLanguage"] == "en"
 
     def test_search_failure_returns_empty(self):
         class Broken:
@@ -367,3 +401,147 @@ class TestDotenvLoading:
         youtube_loader.load_env(env)
         import os
         assert os.environ.get("YOUTUBE_API_KEY") == "key-from-environment"
+
+
+class TestVideoRelevance:
+    """
+    E4a found 34.5% of collected comments do not mention the product, because
+    search.list returns the best match for a query rather than a match. These
+    pin the check that stops comment quota being spent on the wrong video.
+    """
+
+    WYZE = "Wyze Cam Outdoor 1080p HD Wireless Camera"
+    AUPET = "AUPET Cute Wish Cat Ceramic Bowl Set"
+
+    def test_model_number_in_title_is_enough(self):
+        assert video_is_relevant("Reviewing the WH-1000XM5 after a year",
+                                 "Sony WH-1000XM5 Wireless Headphones", "Sony")
+
+    def test_brand_in_title_is_enough(self):
+        assert video_is_relevant("Wyze finally fixed the app", self.WYZE, "Wyze")
+
+    def test_two_distinctive_words_are_enough(self):
+        """Roundups rarely name the brand in the title but do discuss the product."""
+        assert video_is_relevant("Best outdoor security camera picks for 2024",
+                                 self.WYZE, None)
+
+    def test_the_actual_failure_case_is_rejected(self):
+        """
+        'AUPET Cute Wish Cat' returned cat videos. This is the exact shape that
+        put ~1,100 off-topic comments into the corpus.
+        """
+        assert not video_is_relevant("My cat sees a doll for the first time",
+                                     self.AUPET, "AUPET")
+
+    def test_tokusatsu_case_is_rejected(self):
+        assert not video_is_relevant("Every Kamen Rider transformation ranked",
+                                     "MarioRetro Gamecube Adaptor Controllers",
+                                     "MarioRetro")
+
+    def test_one_generic_word_is_not_enough(self):
+        """
+        'wireless' alone must not qualify a video, or the filter passes almost
+        every consumer-electronics video ever made.
+        """
+        assert not video_is_relevant("Wireless charging explained", self.WYZE, None)
+
+    def test_empty_title_is_rejected(self):
+        assert not video_is_relevant("", self.WYZE, "Wyze")
+
+    def test_missing_brand_does_not_crash(self):
+        assert video_is_relevant("Wyze Cam Outdoor review", self.WYZE, None)
+
+
+class TestModelNumber:
+    def test_extracts_hyphenated_model(self):
+        assert _model_number("Sony WH-1000XM5 Headphones") == "WH-1000XM5"
+
+    def test_ignores_pure_words_and_pure_numbers(self):
+        assert _model_number("Premium Leather Case 2 Pack") is None
+
+    def test_none_when_absent(self):
+        assert _model_number("Ceramic Cat Bowl") is None
+
+
+class TestLanguageGate:
+    """
+    The English sentiment model returns a confident-looking `neutral` for
+    Hinglish rather than erroring, and nothing downstream can tell that apart
+    from a real neutral opinion. Collection time is the last point where the
+    distinction still exists.
+    """
+
+    def test_hinglish_is_noise(self):
+        assert is_noise("Mujhe aapka koi bhi video dekhkar bahut jyada khushi hota hai")
+
+    def test_devanagari_is_noise(self):
+        assert is_noise("अच्छी जानकारी भाई मज़ा आ गया मैं कल ही चार्जर लाया")
+
+    def test_english_opinion_survives(self):
+        assert not is_noise(
+            "the battery life is genuinely excellent but the app is buggy")
+
+    def test_short_english_still_filtered_on_length_not_language(self):
+        """
+        MIN_WORDS already rejects this. The language gate must not be the reason,
+        or short genuine opinions in other contexts would be lost to it.
+        """
+        from src.preprocess.language import looks_english
+        assert looks_english("works great")
+        assert is_noise("works great")
+
+
+class TestOffTopicVideosAreSkippedBeforeSpendingQuota:
+    def test_comments_not_fetched_for_irrelevant_video(self, monkeypatch):
+        """
+        The saving is the point: fetch_comments is what costs quota, so the
+        skip has to happen before it, not after.
+        """
+        monkeypatch.setattr("src.collect.youtube_loader.REQUEST_SLEEP", 0)
+        fetched = []
+
+        client = FakeYouTubeClient(
+            [("v1", "My cat sees a doll for the first time")],
+            {"v1": [{"id": "c1", "text": "that cat is adorable honestly wow",
+                     "author_channel_id": "UC1",
+                     "published_at": "2024-03-15T10:23:45Z"}]})
+
+        from src.collect import youtube_loader
+        real_fetch = youtube_loader.fetch_comments
+
+        def spy(client_, video_id, *a, **k):
+            fetched.append(video_id)
+            return real_fetch(client_, video_id, *a, **k)
+
+        monkeypatch.setattr("src.collect.youtube_loader.fetch_comments", spy)
+        units = collect_for_product(client, "P1", "aupet cat bowl review",
+                                    product_title="AUPET Cute Wish Cat Ceramic Bowl",
+                                    brand="AUPET")
+        assert units == []
+        assert fetched == []
+
+    def test_relevant_video_is_still_collected(self, monkeypatch):
+        monkeypatch.setattr("src.collect.youtube_loader.REQUEST_SLEEP", 0)
+        client = FakeYouTubeClient(
+            [("v1", "Wyze Cam Outdoor review after 6 months")],
+            {"v1": [{"id": "c1",
+                     "text": "the night vision on this is genuinely very good",
+                     "author_channel_id": "UC1",
+                     "published_at": "2024-03-15T10:23:45Z"}]})
+        units = collect_for_product(client, "P1", "wyze cam outdoor review",
+                                    product_title="Wyze Cam Outdoor 1080p Camera",
+                                    brand="Wyze")
+        assert len(units) == 1
+
+    def test_no_product_title_skips_the_check_rather_than_rejecting(self, monkeypatch):
+        """
+        Absence of a title is not evidence the video is wrong. Failing closed
+        here would silently zero out every product lacking metadata.
+        """
+        monkeypatch.setattr("src.collect.youtube_loader.REQUEST_SLEEP", 0)
+        client = FakeYouTubeClient(
+            [("v1", "completely unrelated title")],
+            {"v1": [{"id": "c1", "text": "this thing works really well for me",
+                     "author_channel_id": "UC1",
+                     "published_at": "2024-03-15T10:23:45Z"}]})
+        assert len(collect_for_product(client, "P1", "q")) == 1
