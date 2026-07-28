@@ -2,7 +2,7 @@
 
 ## Status (2026-07-28, 03:20)
 
-**224 tests passing. Corpus is real. Second source exists. f4 computes — and the
+**280 tests passing. Corpus is real. Second source exists. f4 computes — and the
 first thing it revealed is that it is mostly measuring noise.**
 
 Run `python -m src.data.audit` for live state; it reads the filesystem.
@@ -52,7 +52,7 @@ f4 with neutral dropped median 0.569   (+0.191)
 
 ### Do this next (on your machine)
 
-**The collection-quality fixes are built (243 tests) but never run against the
+**The collection-quality fixes are built (tested offline) but never run against the
 live API.** `is_noise()` now rejects text the English model cannot read
 (retroactively drops 633 / 19.9% of units already collected), and
 `video_is_relevant()` checks the video title before a comment call is spent —
@@ -76,7 +76,8 @@ python -m src.data.audit             # live state
 python -m src.eval.score_corpus      # trust scores + f4 on real data
 python -m src.eval.diagnose_f4       # how much of f4 is artefact
 python -m src.collect.youtube_loader # resume collection (quota-bound)
-python -m pytest tests/ -q           # 224
+python -m src.eval.diagnose_f3       # does f3 have anything to measure?
+python -m pytest tests/ -q           # 280
 ```
 
 ### Corpus
@@ -100,7 +101,7 @@ a real finding about source coverage, not a collector bug.
 |---|---|---|
 | f1 Authenticity | NOT BUILT (placeholder phi) | — |
 | f2 Credibility | **BUILT** (near-flat, see below) | deterministic |
-| f3 Sponsorship | NOT BUILT | — |
+| f3 Sponsorship | NOT BUILT — **and ~nothing to measure, see below** | — |
 | f4 Agreement | BUILT | deterministic, **input contaminated** |
 | f5 Temporal | BUILT | deterministic |
 | f6 Sufficiency | BUILT | deterministic |
@@ -128,6 +129,40 @@ Whether `K_SHRINK = 5` is right when a source can only ever offer 4 signals is
 worth deciding deliberately. The shrinkage is what makes f2 defensible — an
 unknown author must not look credible — so this is not a bug to fix by lowering
 K_SHRINK until the numbers look better. It is a question about what f2 is for.
+
+**f3 has almost nothing to measure — do not build the Gemini pipeline yet.**
+`python -m src.eval.diagnose_f3` asks the cheap question before the 4–5 h of
+engineering, the API bill, and the 300 hand-labels:
+
+```
+explicit disclosure   14 / 52,000 Amazon units = 0.027%
+                       0 /  3,181 YouTube units
+    <= 2016   0.0761%
+    >  2016   0.0055%     13.8x lower;  70% of the corpus is post-ban
+```
+
+Amazon banned incentivized reviews in **October 2016**. f3's target population
+was removed from the platform by policy years before this corpus was collected.
+That is not a detector failure — there is genuinely almost nothing there.
+
+Three consequences worth putting in the report:
+
+1. Undisclosed sponsorship still exists; what vanished is people *admitting* it.
+   A detector built on disclosure language would measure **honesty, not
+   sponsorship**, and would score a corpus of skilled undisclosed shills as
+   maximally independent — the wrong direction of error for a trust system.
+2. Sponsorship lives in **creator** content, not retail reviews or the audience
+   comments underneath. The YouTube collector deliberately takes comments and
+   not video descriptions (the video is the creator's often-paid opinion; the
+   comments are the audience's). That reasoning is sound, and its consequence is
+   that f3's target population is excluded from this corpus *by design*.
+3. **Entropy weighting already handles this correctly**: near-zero variance
+   earns near-zero weight, so f3 stops mattering rather than silently inflating
+   every score. That is a point in the design's favour, and worth saying so.
+
+So: accept f3 ≈ 1.0 and let the weighting neutralise it (cheap, honest, needs a
+paragraph), or collect video descriptions so f3 has something to bite on (real
+work, changes what the corpus is). Your call.
 
 ### Reddit deferred (July 2026)
 

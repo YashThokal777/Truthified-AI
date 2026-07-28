@@ -12,10 +12,10 @@ it previously read only the Amazon one and was reporting "single source" with
 | Corpus | **55,181 units, 300 products** — 52,000 Amazon + 3,181 YouTube |
 | Scorable products | **254 of 300** (>= `N_MIN` = 20 units) |
 | f4-eligible products | **46 of 300** (>= `N_SRC` = 10 units in 2+ sources) |
-| Factors built | f4, f5, f6 (+ f1 on a placeholder) |
-| Factors not built | f1 detector, f2 credibility, f3 sponsorship |
+| Factors built | f2, f4, f5, f6 (+ f1 on a placeholder) |
+| Factors not built | f1 detector, f3 sponsorship (and f3 has ~nothing to measure — see step 4) |
 | Models with **measured** accuracy | **sentiment (E3a, passed)** |
-| Tests | 224 passing |
+| Tests | 280 passing |
 
 Both of the blockers that dominated this file a day ago are gone. The corpus is
 real, and a second source exists. Two new things replace them, one good and one
@@ -150,7 +150,7 @@ numbers.
 
 **1. Collection-quality fixes -- DONE 2026-07-28, but unverified against the live API.**
 
-Two fixes are implemented and tested offline (243 tests). They change what
+Two fixes are implemented and tested offline. They change what
 future collection puts in the cache; they do not touch f4's definition.
 
    - **Comment language gate.** `is_noise()` now rejects text the English
@@ -198,11 +198,32 @@ report has to explain two collection regimes. Your call -- it is a real cost
 either way, and the alternative is filtering those units at read time and
 saying so.
 
-**4. Download Salminen + Ott + SemEval** -- 20 min, still the cheapest unblock.
+**4. Decide what to do about f3 -- but do NOT build the Gemini pipeline first.**
+`python -m src.eval.diagnose_f3` measured the prevalence f3 exists to detect:
 
-**5. Fake detector** -- 8-12 h. Replaces the placeholder phi.
+```
+explicit disclosure   14 / 52,000 Amazon = 0.027%,   0 / 3,181 YouTube
+    <= 2016  0.0761%      > 2016  0.0055%      13.8x lower
+    70% of the corpus is post-ban
+```
 
-**6. The 60-product annotation** -- 25-30 h, 3 annotators, start in parallel.
+Amazon banned incentivized reviews in October 2016, so f3's target population
+was removed by policy before this corpus existed. Building the specified
+detector (Gemini ordinal + isotonic regression on 300 hand-labels) would spend
+4-5 h, an API bill, and annotation budget to measure a quantity that does not
+vary. Worse, a disclosure-language detector measures *honesty*, not
+sponsorship: a corpus of skilled undisclosed shills would score as maximally
+independent.
+
+Entropy weighting already neutralises a non-varying factor, so the cheap option
+-- accept f3 ~ 1.0, state it in the report -- is defensible. The expensive
+option is collecting video descriptions, which changes what the corpus is.
+
+**5. Download Salminen + Ott + SemEval** -- 20 min, still the cheapest unblock.
+
+**6. Fake detector** -- 8-12 h. Replaces the placeholder phi.
+
+**7. The 60-product annotation** -- 25-30 h, 3 annotators, start in parallel.
 Sheets already generated in `data/annotation/`.
 
 ## Reddit deferred (July 2026) -- unchanged
