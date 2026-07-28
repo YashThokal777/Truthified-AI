@@ -109,16 +109,22 @@ DECEPTIVE_SPAM = Dataset(
     name="Deceptive Opinion Spam Corpus (Ott et al. 2011/2013)",
     verdict="REQUIRED",
     purpose="Cross-domain test set: HUMAN-written deception, different domain.",
-    url="https://myleott.com/op-spam.html",
-    size="~500 KB",
+    # The landing page myleott.com/op-spam.html now 404s; the archive itself is
+    # still served at this direct URL (verified 2026-07-28).
+    url="https://myleott.com/op_spam_v1.4.zip",
+    size="1.1 MB zipped",
     local_path="op_spam_v1.4",
     rows="1,600 hotel reviews (800 deceptive / 800 truthful)",
     fields=["deceptive", "hotel", "polarity", "source", "text"],
-    licence="Research use; cite Ott et al.",
+    licence="CC BY-NC-SA 3.0 (see op_spam_v1.4/LICENSE); cite Ott et al.",
     notes="This is the honesty check on the whole f1 pipeline. Train on "
           "Salminen (machine-generated), test here (human deception, hotels "
           "not electronics). Expect a large drop. REPORT THE DROP -- an "
-          "examiner who spots it unreported is far worse than declaring it.",
+          "examiner who spots it unreported is far worse than declaring it. "
+          "Layout is a 2x2: {positive,negative}_polarity x "
+          "{deceptive_from_MTurk, truthful_from_Web|TripAdvisor}, 400 files "
+          "each, 5 folds. The licence is NON-COMMERCIAL, which is consistent "
+          "with this project's stated academic use -- but it must stay that way.",
     blocks=["E2 cross-domain"],
 )
 
@@ -133,9 +139,15 @@ SEMEVAL_ABSA = Dataset(
     rows="~6,500 annotated sentences",
     fields=["sentence", "aspectTerm", "polarity", "from", "to"],
     licence="Research use; cite Pontiki et al.",
-    notes="Use the LAPTOP split -- restaurants transfer poorly to electronics. "
-          "The `conflict` polarity class will break naive 3-class code: decide "
-          "explicitly to drop it or map it to neutral, and say which.",
+    notes="NEEDS A HUMAN: the train/test splits are hosted on META-SHARE "
+          "(metashare.ilsp.gr:8080) behind account registration and a licence "
+          "agreement, so this one cannot be fetched unattended -- accepting a "
+          "licence requires a person. Only laptops-trial.xml and "
+          "restaurants-trial.xml are directly downloadable, and they are trial "
+          "sets, not the ~6,500-sentence training data. "
+          "Then: use the LAPTOP split -- restaurants transfer poorly to "
+          "electronics. The `conflict` polarity class will break naive 3-class "
+          "code: decide explicitly to drop it or map it to neutral, and say which.",
     blocks=["ABSA", "per-aspect f4"],
 )
 

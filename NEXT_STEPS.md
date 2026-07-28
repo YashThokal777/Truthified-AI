@@ -219,7 +219,13 @@ Entropy weighting already neutralises a non-varying factor, so the cheap option
 -- accept f3 ~ 1.0, state it in the report -- is defensible. The expensive
 option is collecting video descriptions, which changes what the corpus is.
 
-**5. Download Salminen + Ott + SemEval** -- 20 min, still the cheapest unblock.
+**5. SemEval-2014 -- needs you, briefly.** Salminen and Ott are now DOWNLOADED
+and verified (Salminen sha256 matches OSF's published hash; Ott is 1,600 files
+in the expected 2x2). SemEval's train/test splits sit on META-SHARE behind
+account registration and a licence agreement, so it cannot be fetched
+unattended -- accepting a licence needs a person. ~10 min of your time.
+Note the Ott landing page (myleott.com/op-spam.html) now 404s; the archive is
+still served directly and the registry URL has been corrected.
 
 **6. Fake detector** -- 8-12 h. Replaces the placeholder phi.
 
@@ -257,11 +263,11 @@ its API".
 
 **Required, missing:**
 
-| Dataset | Blocks | Where |
+| Dataset | Blocks | Status |
 |---|---|---|
-| Fake Reviews (Salminen) | E1, f1 on real data | [osf.io/tyue9](https://osf.io/tyue9/) |
-| Deceptive Opinion Spam (Ott) | E2 cross-domain | [myleott.com/op-spam](https://myleott.com/op-spam.html) |
-| SemEval-2014 Task 4 | ABSA, per-aspect f4 | [alt.qcri.org](https://alt.qcri.org/semeval2014/task4/) |
+| Fake Reviews (Salminen) | E1, f1 on real data | **present** — 40,432 rows, sha256 verified |
+| Deceptive Opinion Spam (Ott) | E2 cross-domain | **present** — 1,600 files, CC BY-NC-SA 3.0 |
+| SemEval-2014 Task 4 | ABSA, per-aspect f4 | MISSING — META-SHARE registration required |
 
 `raw_meta_Electronics` is now **present** (300 products in `data/meta_cache.jsonl`).
 
