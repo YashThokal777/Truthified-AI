@@ -180,7 +180,8 @@ def estimate_quota(n_products: int, videos_per_product: int = MAX_VIDEOS_PER_PRO
 
 
 def _make_unit(text: str, published_at: str, channel_id: Optional[str],
-              product_id: str, video_id: str, comment_id: str) -> OpinionUnit:
+              product_id: str, video_id: str, comment_id: str,
+              like_count: Optional[int] = None) -> OpinionUnit:
     return OpinionUnit(
         text=text.strip(),
         source="youtube",
@@ -189,6 +190,11 @@ def _make_unit(text: str, published_at: str, channel_id: Optional[str],
         rating=None,  # YouTube comments carry no rating; nothing downstream may depend on one
         product_id=product_id,
         source_url=f"https://www.youtube.com/watch?v={video_id}&lc={comment_id}",
+        # commentThreads already returns this; it was being fetched and dropped.
+        # It is the only c(u) signal obtainable for YouTube without a further
+        # channels.list call, so discarding it left f2 at the prior for the
+        # entire source.
+        like_count=like_count,
     )
 
 
@@ -197,6 +203,7 @@ def _cache_dict(u: OpinionUnit) -> dict:
         "text": u.text, "source": u.source, "timestamp": u.timestamp.isoformat(),
         "author_hash": u.author_hash, "rating": u.rating,
         "product_id": u.product_id, "source_url": u.source_url,
+        "like_count": u.like_count,
     }
 
 
@@ -206,6 +213,10 @@ def unit_from_cache(d: dict) -> OpinionUnit:
         timestamp=datetime.fromisoformat(d["timestamp"]),
         author_hash=d["author_hash"], rating=d.get("rating"),
         product_id=d["product_id"], source_url=d.get("source_url"),
+        # .get(): units cached before 2026-07-28 predate this field and must
+        # still load. They score at the prior, which is correct -- the signal
+        # genuinely was not observed for them.
+        like_count=d.get("like_count"),
     )
 
 
@@ -434,7 +445,8 @@ def collect_for_product(client, product_id: str, query: str,
             if is_noise(c["text"]) or not c.get("published_at"):
                 continue
             units.append(_make_unit(c["text"], c["published_at"], c["author_channel_id"],
-                                    product_id, video_id, c["id"] or ""))
+                                    product_id, video_id, c["id"] or "",
+                                    like_count=c.get("like_count")))
         time.sleep(REQUEST_SLEEP)
     return units
 

@@ -99,7 +99,7 @@ a real finding about source coverage, not a collector bug.
 | component | status | accuracy |
 |---|---|---|
 | f1 Authenticity | NOT BUILT (placeholder phi) | — |
-| f2 Credibility | NOT BUILT | deterministic |
+| f2 Credibility | **BUILT** (near-flat, see below) | deterministic |
 | f3 Sponsorship | NOT BUILT | — |
 | f4 Agreement | BUILT | deterministic, **input contaminated** |
 | f5 Temporal | BUILT | deterministic |
@@ -110,6 +110,24 @@ a real finding about source coverage, not a collector bug.
 
 Resolution has moved up in priority: it is now the root cause of the largest
 single f4 contaminant, not just a nice-to-have for identity matching.
+
+**f2 is built but structurally near-flat, and this is a calibration question for
+you.** `src/intelligence/credibility.py` supplies the `c(u)` that
+`f2_reviewer_credibility` was missing. Adding it moved trust scores from
+min 41.0 / median 55.1 / max 69.4 to **42.9 / 53.1 / 62.9**, and CI width from
+3.4 to 2.5 points.
+
+But Amazon supplies at most 4 signals per unit against `K_SHRINK = 5`, so the
+prior holds >= 5/9 of the weight for *every* unit and c is bounded to
+**[0.278, 0.722] by construction**. Observed range is 0.297-0.618 — f2 is
+already at its structural limit, not held back by missing data. YouTube sits
+exactly at the prior (0.500) because `like_count` is only persisted for units
+collected after 2026-07-28.
+
+Whether `K_SHRINK = 5` is right when a source can only ever offer 4 signals is
+worth deciding deliberately. The shrinkage is what makes f2 defensible — an
+unknown author must not look credible — so this is not a bug to fix by lowering
+K_SHRINK until the numbers look better. It is a question about what f2 is for.
 
 ### Reddit deferred (July 2026)
 

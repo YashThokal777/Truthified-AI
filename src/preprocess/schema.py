@@ -38,6 +38,10 @@ class OpinionUnit:
     source_url: Optional[str] = None  # evidence link for the dashboard
     verified_purchase: Optional[bool] = None  # amazon only
     helpful_vote: Optional[int] = None  # amazon only ("helpful_vote", singular)
+    like_count: Optional[int] = None  # youtube only -- the c(u) signal for that
+    # source. Kept separate from helpful_vote rather than reused: they saturate
+    # at different scales (100 vs 50) and conflating them would silently apply
+    # Amazon's calibration to YouTube.
 
     # --- filled in by src/intelligence/ -------------------------------------
     sentiment_label: Optional[str] = None

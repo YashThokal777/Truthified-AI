@@ -177,6 +177,16 @@ def main(limit: Optional[int] = None) -> int:
     print("\n--- sentiment ---")
     annotate_sentiment(units)
 
+    # Credibility is scored per product, not corpus-wide: the n_reviews signal
+    # counts how often an author appears in THIS product's evidence, which is a
+    # different and more informative quantity than their global history.
+    print("\n--- credibility (f2) ---")
+    from src.intelligence import credibility
+
+    for us in by_product.values():
+        credibility.apply_credibility(us)
+    print(credibility.describe(units))
+
     print("\n--- trust scores ---")
     results = []
     for pid in eligible:
@@ -244,9 +254,18 @@ def main(limit: Optional[int] = None) -> int:
     OUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\n  written to {OUT_PATH.relative_to(DATA_DIR.parent)}")
 
-    print("\n  CAVEAT: f1 is the placeholder phi and f2/f3 are not built, so the")
-    print("  trust scores above are pipeline evidence, not results. f4 is the")
-    print("  number that is new and real.")
+    print("\n  CAVEAT: f1 is the placeholder phi and f3 is not built, so the trust")
+    print("  scores above are pipeline evidence, not results. f4 is the number")
+    print("  that is new and real.")
+    print()
+    print("  f2 is built but structurally near-flat. Amazon supplies at most 4")
+    print("  signals per unit against K_SHRINK=5, so the prior holds >= 5/9 of the")
+    print("  weight for every unit and c is bounded to [0.278, 0.722] by")
+    print("  construction -- observed range 0.297-0.618, i.e. f2 is already at its")
+    print("  structural limit rather than being held back by the data. YouTube")
+    print("  sits exactly at the prior: like_count is only persisted for units")
+    print("  collected after 2026-07-28. Whether K_SHRINK=5 is right when a source")
+    print("  can only ever offer 4 signals is a calibration question worth asking.")
     return 0
 
 

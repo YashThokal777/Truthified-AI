@@ -178,7 +178,7 @@ def audit_components() -> None:
         ("f1 Authenticity", "src/intelligence/fake_detect.py", "XGBoost",
          "NOT BUILT", "none", "E1, E2"),
         ("f2 Credibility", "src/intelligence/credibility.py", "rubric",
-         "NOT BUILT", "n/a - deterministic", "-"),
+         "BUILT", "n/a - deterministic", "-"),
         ("f3 Sponsorship", "src/intelligence/sponsorship.py", "regex+LLM",
          "NOT BUILT", "none", "gold subset"),
         ("f4 Agreement", "src/trust/factors.py", "JSD",
