@@ -167,6 +167,26 @@ def _squash(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", s.lower())
 
 
+def _token_spans(text: str) -> set[str]:
+    """
+    Squashed forms of every run of up to 3 consecutive words.
+
+    This is the token-boundary counterpart to _squash: 'Omni-Mount TV Wall Mount'
+    yields 'omni', 'omnimount', 'omnimounttv', 'mount', ... so a brand written
+    with any separator still matches, while a brand that merely happens to fall
+    inside a longer word does not. Three words because that is as long as brand
+    names run ('Bajaj Electricals', 'Hindware Snowcrest').
+    """
+    toks = re.findall(r"[a-z0-9]+", text.lower())
+    spans: set[str] = set()
+    for i in range(len(toks)):
+        acc = ""
+        for j in range(i, min(i + 3, len(toks))):
+            acc += toks[j]
+            spans.add(acc)
+    return spans
+
+
 def _model_number(title: str) -> Optional[str]:
     """
     First token mixing letters and digits, e.g. 'WH-1000XM5', 'SF-710'.
@@ -507,6 +527,19 @@ def video_is_relevant(video_title: str, product_title: str,
     and merely gains the squashed form as an additional way to hit, so this
     change can only ever make the check MORE permissive -- the safe direction
     for a filter whose false rejects are the expensive ones.
+
+    THE BRAND CHECK MATCHES TOKEN SPANS, NOT RAW SUBSTRINGS (fixed 2026-08-02).
+    Searching the squashed title for a squashed brand is the same mistake
+    matcher.brand_of documents and guards against, and it arrived here
+    unguarded: 'Best DSLR Camera under 50000' squashes to '...dslrcamera...',
+    which contains **RCA**, so every RCA product accepted camera videos. Short
+    brands -- RCA, LG, TCL, Mi -- make that routine rather than exotic, and each
+    false accept spends 1 unit of search quota plus a comment fetch on a video
+    about something else. The span form still matches 'Omni-Mount', which is the
+    case the squash was introduced for. The MODEL check keeps the plain
+    substring test: _model_number only ever returns a token of 3+ characters
+    mixing letters and digits, which does not collide by accident the way a
+    three-letter brand does.
     """
     if not video_title:
         return False
@@ -516,7 +549,7 @@ def video_is_relevant(video_title: str, product_title: str,
     model = _model_number(product_title)
     if model and _squash(model) in vt_squashed:
         return True
-    if brand and _squash(brand.split()[0]) in vt_squashed:
+    if brand and _squash(brand.split()[0]) in _token_spans(video_title):
         return True
 
     words = {w for w in re.findall(r"[a-z0-9]+", product_title.lower())
@@ -613,7 +646,16 @@ def collect_youtube(
     # already asked about" is persistent state, not per-run state.
     attempted = load_progress() if use_cache else set()
     existing = load_from_cache() if (use_cache and YOUTUBE_CACHE.exists()) else []
-    todo = [p for p in products if p["product_id"] not in attempted]
+    # A product with no title is not searchable -- build_search_query has
+    # nothing to work from -- so it is filtered out HERE rather than skipped in
+    # the loop below. Skipped in the loop, it consumed one of the
+    # `limit_products` slots and was never recorded as attempted, so `--limit 5`
+    # could spend zero quota and the next run would do the same thing again,
+    # indefinitely. This is the same failure the limit_products comment below
+    # describes, reached by a different route.
+    todo = [p for p in products
+            if p["product_id"] not in attempted
+            and (p.get("canonical_title") or "").strip()]
 
     # `limit_products` bounds how many NEW products this run attempts, so it is
     # applied AFTER the resume filter, not before it.

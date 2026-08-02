@@ -122,8 +122,15 @@ def accessory_markers(text: str) -> set[str]:
 # '1200 mm' on a ceiling fan and '1.5 L' on a kettle are specifications shared
 # by every competing product, so treating them as identity would match a Bajaj
 # fan to an Atomberg one.
+#
+# A HYPHEN separates the number from its unit as legitimately as a space does,
+# and model_number tokenises on whitespace so the hyphen survives into the token
+# it tests. Measured 2026-08-02: '32-Inch' was not recognised as a spec, so
+# 'OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger' reported a
+# STRONG model of '32inch' -- a screen-size range shared with every other mount,
+# read as this product's identity.
 _SPEC_TOKEN = re.compile(
-    r"^\d+(\.\d+)?\s*(mm|cm|m|l|ml|g|kg|w|kw|v|hz|khz|mhz|ghz|gb|tb|mb|"
+    r"^\d+(\.\d+)?[\s-]*(mm|cm|m|l|ml|g|kg|w|kw|v|hz|khz|mhz|ghz|gb|tb|mb|"
     r"inch|in|ft|mah|wh|rpm|cmh|k)$",
     re.IGNORECASE,
 )
@@ -327,13 +334,6 @@ def similarity(a: str, b: str, known_brands: Sequence[str] = ()) -> float:
 
     base = W_TRIGRAM * trigram_containment(a, b) + W_TOKEN * token_overlap(a, b)
 
-    # An accessory FOR a product is not that product. The test is "b names an
-    # accessory and a names none at all", not "b has a marker a lacks" -- a case
-    # listing routinely piles up several ('Case ... with Keychain'), and
-    # differencing the sets made a case-for-a-case fail to match itself.
-    if accessory_markers(b) and not accessory_markers(a):
-        return min(base, ACCESSORY_CEILING)
-
     # Brand is resolved BEFORE the model rules and feeds them. Two different
     # brands reusing a number ('Buds 3') is common, and letting a model match
     # override a brand mismatch would resolve a Realme query to a Redmi product.
@@ -346,6 +346,39 @@ def similarity(a: str, b: str, known_brands: Sequence[str] = ()) -> float:
             brands_agree = True
 
     ma, mb = model_number(a), model_number(b)
+
+    # An accessory FOR a product is not that product. The test is "b names an
+    # accessory and a names none at all", not "b has a marker a lacks" -- a case
+    # listing routinely piles up several ('Case ... with Keychain'), and
+    # differencing the sets made a case-for-a-case fail to match itself.
+    #
+    # RESOLVED AFTER BRAND AND MODEL, not before (fixed 2026-08-02). The markers
+    # include mount, stand, dock and holder, which are head nouns of real
+    # catalogue products and not only of accessories, and running the cap first
+    # meant nothing could overturn it. Measured: "omnimount ocsba" -- the exact
+    # brand and the exact product code, and nothing else -- scored 0.50 against
+    # 'OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger' and
+    # resolve_query returned NO candidates at all, because a mount is inevitably
+    # "an accessory a query for it does not name". The product was reachable
+    # only by typing its category noun.
+    #
+    # The exemption is deliberately narrow: the query must name THIS LISTING'S
+    # OWN brand, and the model evidence must be either absent from both sides or
+    # strong and agreeing. An accessory listing carries the accessory maker's
+    # brand ('Maxjoy for AirPods Pro 2 Case'), so a user who names that brand is
+    # asking for the accessory, while a user asking for the device names the
+    # device maker and is still capped. Agreement on a WEAK token is not enough
+    # -- 'boat rockerz 510' against a hypothetical 'boAt Rockerz 510 Carry Case'
+    # agrees on brand and on the bare 510, and that is a genuine accessory which
+    # must stay capped.
+    if accessory_markers(b) and not accessory_markers(a):
+        models_absent = ma is None and mb is None
+        models_confirm = bool(
+            ma and mb and ma.strong and mb.strong and _models_agree(ma, mb, a, b)
+        )
+        if not (brands_agree and (models_absent or models_confirm)):
+            return min(base, ACCESSORY_CEILING)
+
     if ma and mb:
         if not _models_agree(ma, mb, a, b):
             # The veto, and it applies to WEAK tokens too: 'Rockerz 450' and

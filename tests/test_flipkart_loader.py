@@ -76,12 +76,33 @@ class TestFieldHandling:
     def test_rating_parsing_rejects_out_of_scale(self, raw, expected):
         assert _parse_rating(raw) == expected
 
+    def test_clean_keeps_a_real_question_mark(self):
+        """REGRESSION. Stripping every '?' also flattened genuine interrogatives,
+        and a question is a different speech act from an assertion -- which is
+        what the sentiment model is reading."""
+        assert _clean("Is this good for gaming? Battery lasts") == \
+            "Is this good for gaming? Battery lasts"
+
+    def test_clean_strips_a_standalone_question_mark(self):
+        """A '?' with a space in front of it replaced a character, it is not
+        punctuation on the preceding word."""
+        assert _clean("nice product ?") == "nice product"
+
     def test_identical_texts_get_different_authors(self):
         """Flipkart gives no author. Collapsing two identical reviews onto one
         synthetic author would invent an author who wrote the same thing twice --
         the exact pattern the fabrication detector hunts for."""
-        a = _synthetic_author("IN-X", "same text", 1)
-        b = _synthetic_author("IN-X", "same text", 2)
+        a = _synthetic_author("IN-X", "same text", 1, "train")
+        b = _synthetic_author("IN-X", "same text", 2, "train")
+        assert a != b
+
+    def test_authors_do_not_collide_across_splits(self):
+        """REGRESSION. `index` restarts at 0 per split, so identical text at the
+        same offset in train and test hashed to one author. db.load.row_id keys
+        timestamp-less rows on (product_id, author_hash), so that collision also
+        made the second review a duplicate primary key and dropped it."""
+        a = _synthetic_author("IN-X", "same text", 7, "train")
+        b = _synthetic_author("IN-X", "same text", 7, "test")
         assert a != b
 
     def test_cache_roundtrip_keeps_timestamp_none(self):

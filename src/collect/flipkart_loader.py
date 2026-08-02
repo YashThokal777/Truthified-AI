@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -107,7 +108,7 @@ def resolve_product_id(listing_name: str) -> Optional[str]:
     return None
 
 
-def _synthetic_author(product_id: str, text: str, index: int) -> str:
+def _synthetic_author(product_id: str, text: str, index: int, split: str) -> str:
     """
     A distinct author_hash per review, since Flipkart gives us no author.
 
@@ -116,16 +117,35 @@ def _synthetic_author(product_id: str, text: str, index: int) -> str:
     author who wrote the same thing twice, which is precisely the pattern the
     fabrication detector looks for. Fabricating that signal would be worse than
     having no author signal at all.
+
+    The SPLIT is in the digest for the same reason. `index` restarts at 0 for
+    every split, so identical text at the same offset in train and in test
+    produced one hash for two reviews -- the one thing this function exists to
+    prevent, and it collides silently. It reaches further than f2, too:
+    db.load.row_id keys timestamp-less rows on (product_id, author_hash), so a
+    collision here is a primary-key collision there and the second review is
+    dropped on insert rather than counted.
     """
-    seed = f"flipkart|{product_id}|{index}|{text}"
+    seed = f"flipkart|{split}|{product_id}|{index}|{text}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 
+# Mojibake '?' vs a real question mark. The scrape left literal '?' where
+# non-ASCII characters (emoji, Devanagari) failed to encode, and those are noise
+# that would survive into the model input. Stripping EVERY '?' also deleted
+# genuine interrogatives, though -- "Is this good for gaming?" became a flat
+# statement -- and a question is a different speech act from an assertion, which
+# is exactly what the sentiment model is reading. Position separates the two:
+# mojibake replaces a character that stood on its own or ran in a sequence,
+# whereas a real question mark is punctuation clinging to the end of a word.
+_QUESTION_RUN = re.compile(r"\?{2,}")
+_ORPHAN_QUESTION = re.compile(r"(?<!\w)\?")
+
+
 def _clean(text: str) -> str:
-    # The scrape left runs of literal '?' where non-ASCII characters (emoji,
-    # Devanagari) failed to encode. They are not punctuation and would survive
-    # into the model input as noise.
-    return " ".join(str(text).replace("?", " ").split())
+    s = _QUESTION_RUN.sub(" ", str(text))
+    s = _ORPHAN_QUESTION.sub(" ", s)
+    return " ".join(s.split())
 
 
 def _parse_rating(value) -> Optional[float]:
@@ -199,7 +219,7 @@ def collect_flipkart(use_cache: bool = True) -> list[OpinionUnit]:
                 text=text,
                 source="flipkart",
                 timestamp=None,
-                author_hash=_synthetic_author(product_id, text, i),
+                author_hash=_synthetic_author(product_id, text, i, split),
                 rating=_parse_rating(row.get("Rate")),
                 product_id=product_id,
             ))

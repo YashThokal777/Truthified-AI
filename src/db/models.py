@@ -16,7 +16,12 @@ never at risk.
 MIGRATION NOTE: `opinion_units` has changed shape and the analysis columns have
 moved. This is not an in-place upgrade. Either drop and reload (the data is
 re-derivable from data/raw_cache.jsonl in minutes) or write an Alembic migration.
-Run `python -m src.db.migrate_v2` for the guided path.
+
+Narrower, in-place column changes since that split live in `_MIGRATIONS` and are
+applied by init_db(). There is no Alembic here, so anything create_all() cannot
+do to an existing table has to be written there explicitly -- create_all() only
+ever CREATEs, and its silence about a table that already exists is what makes a
+model/schema divergence survive unnoticed.
 """
 
 import os
@@ -34,6 +39,8 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     func,
+    inspect,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
@@ -257,8 +264,40 @@ class AnnotationRecord(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+# In-place column changes that create_all() CANNOT make. create_all() issues
+# CREATE TABLE IF NOT EXISTS and nothing else: on a database that already has
+# the table it is a silent no-op, so a column whose nullability changed in the
+# model stays as it was on disk. Each statement here must be idempotent, because
+# it runs on every init_db().
+_MIGRATIONS = (
+    # 2026-07-30, when Flipkart became a source: opinion_units.timestamp became
+    # nullable (see the column comment). Any database created before that date
+    # still has NOT NULL on it and rejects every Flipkart row, with the model
+    # and the schema disagreeing and only the schema being enforced. DROP NOT
+    # NULL on an already-nullable column is accepted and does nothing, so this
+    # is safe to re-run. "timestamp" is quoted because it is a type name.
+    'ALTER TABLE opinion_units ALTER COLUMN "timestamp" DROP NOT NULL',
+)
+
+
+def apply_migrations():
+    """
+    Bring an EXISTING database in line with the models above.
+
+    Skipped entirely when the table is absent -- create_all() has just built it
+    from the current models, so there is nothing to migrate and issuing ALTER
+    would only be an error waiting to happen on a fresh install.
+    """
+    if not inspect(engine).has_table("opinion_units"):
+        return
+    with engine.begin() as conn:
+        for stmt in _MIGRATIONS:
+            conn.execute(text(stmt))
+
+
 def init_db():
     Base.metadata.create_all(engine)
+    apply_migrations()
 
 
 def save_trust_score(session, product_id: str, result: dict) -> TrustScoreRecord:

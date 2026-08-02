@@ -27,7 +27,7 @@ from src.trust.constants import SIM_GREY_LOW, SIM_MATCH
 
 BRANDS = ["boAt", "JBL", "Sony", "Samsung", "OnePlus", "Realme", "Redmi", "Noise",
           "Boult", "Mivi", "pTron", "Zebronics", "Canon", "Google", "RCA", "Maxjoy",
-          "Pigeon", "Bajaj", "Crompton", "Atomberg", "Hindware"]
+          "Pigeon", "Bajaj", "Crompton", "Atomberg", "Hindware", "OmniMount"]
 
 CATALOGUE = [
     {"product_id": "IN-BOAT-AIRDOPES141", "brand": "boAt",
@@ -53,6 +53,12 @@ CATALOGUE = [
     {"product_id": "US-CASE-AIRPODS", "brand": "Maxjoy",
      "canonical_title": "Maxjoy for AirPods Pro 2 Case Leather, Airpods Pro Leather "
                         "Case Cover with Keychain Compatible with Apple Airpods Pro"},
+    # A product whose own head noun is an accessory marker. The catalogue is full
+    # of these -- mounts, stands, docks -- and they are the product, not an
+    # accessory for one.
+    {"product_id": "US-OMNIMOUNT-OCSBA", "brand": "OmniMount",
+     "canonical_title": "OmniMount OCSBA Universal Sound Bar Mount for 32-Inch "
+                        "or Larger"},
 ]
 
 
@@ -179,6 +185,33 @@ class TestAccessoryRule:
                        "Maxjoy for AirPods Pro 2 Case Leather with Keychain", BRANDS)
         assert s > ACCESSORY_CEILING
 
+    def test_a_product_that_is_itself_a_mount_still_resolves(self):
+        """REGRESSION. The cap ran before brand and model, so nothing could
+        overturn it, and 'mount'/'stand'/'dock' are head nouns of real products.
+        Naming the exact brand and product code scored 0.50 and returned no
+        candidates at all -- the item was reachable only by typing its category
+        noun."""
+        s = similarity("omnimount ocsba",
+                       "OmniMount OCSBA Universal Sound Bar Mount for 32-Inch "
+                       "or Larger", BRANDS)
+        assert s >= SIM_MATCH
+
+    def test_exemption_does_not_cover_a_same_brand_accessory(self):
+        """The exemption turns on the query naming the LISTING's brand, and a
+        shared bare generation number is not enough to overturn the cap: a boAt
+        carry case for the boAt Rockerz 510 is still not the headphones."""
+        s = similarity("boat rockerz 510", "boAt Rockerz 510 Carry Case Pouch",
+                       BRANDS)
+        assert s <= ACCESSORY_CEILING
+
+    def test_measurement_with_a_hyphen_is_not_a_model_number(self):
+        """'32-Inch' is a size range every mount shares. model_number tokenises
+        on whitespace, so the hyphen survived into the token and the spec test
+        -- which only allowed a space before the unit -- missed it."""
+        m = model_number("OmniMount OCSBA Universal Sound Bar Mount for 32-Inch "
+                         "or Larger")
+        assert m is None or m.value != "32inch"
+
 
 class TestResolveQuery:
     @pytest.mark.parametrize("query,expected", [
@@ -190,6 +223,7 @@ class TestResolveQuery:
         ("jbl go 3", "IN-JBL-GO3"),
         ("canon eos 3000d", "IN-CANON-EOS3000D"),
         ("nest mini", "IN-GOOGLE-NESTMINI2"),
+        ("omnimount ocsba", "US-OMNIMOUNT-OCSBA"),
     ])
     def test_resolves_typed_names(self, query, expected):
         assert resolve_query(query, CATALOGUE, BRANDS).product_id == expected

@@ -657,6 +657,38 @@ class TestRelevanceIgnoresSeparators:
                                  "Logitech C920 HD Pro Webcam", "Logitech")
 
 
+class TestBrandMatchRespectsWordBoundaries:
+    """
+    REGRESSION. Ignoring separators was applied to the BRAND as a raw substring
+    search, which is the failure matcher.brand_of already documents and guards
+    against: a short brand hidden inside an unrelated word accepts every video.
+    Each false accept spends search quota plus a comment fetch on a video about
+    something else.
+    """
+
+    def test_short_brand_does_not_match_inside_a_word(self):
+        """'Best DSLR Camera' squashes to '...dslrcamera...', which contains
+        'rca'. Every RCA product accepted camera videos."""
+        assert not video_is_relevant(
+            "Best DSLR Camera under 50000 - Canon vs Nikon",
+            "RCA 32 Class HD LED TV", "RCA")
+
+    def test_two_letter_brand_does_not_match_inside_a_word(self):
+        assert not video_is_relevant("The best flagship phones of 2024",
+                                     "LG Refrigerator 260 L Double Door", "LG")
+
+    def test_separator_insensitivity_survives(self):
+        """The span form is what keeps the Omni-Mount fix working -- 'omni' and
+        'mount' are consecutive tokens, so they join back into the brand."""
+        assert video_is_relevant(
+            "Amazing Omni-Mount TV Wall Mount Full Motion Articulation",
+            "OmniMount OCSBA Universal Sound Bar Mount", "OmniMount")
+
+    def test_brand_still_matches_when_it_is_a_plain_word(self):
+        assert video_is_relevant("boAt Rockerz 450 long term review",
+                                 "boAt Rockerz 450 Headphones", "boAt")
+
+
 class TestLanguageGate:
     """
     The English sentiment model returns a confident-looking `neutral` for

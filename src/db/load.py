@@ -21,9 +21,9 @@ def row_id(unit: OpinionUnit) -> str:
     # cannot call .isoformat() unguarded -- it raised AttributeError for every
     # Flipkart unit. Note the consequence for uq_opinion_unit_identity: Postgres
     # treats NULLs as DISTINCT in a unique constraint, so that constraint cannot
-    # deduplicate timestamp-less rows. It does not need to. Flipkart author
-    # hashes are synthesised per review and are already unique, and exact
-    # duplicate TEXT is caught by the text_hash check below.
+    # deduplicate timestamp-less rows -- which is exactly why the INSERT below
+    # arbitrates on the primary key instead. This id is deterministic, so it is
+    # the only conflict target that fires for every source.
     stamp = unit.timestamp.isoformat() if unit.timestamp is not None else "no-timestamp"
     key = f"{unit.product_id}|{unit.author_hash}|{stamp}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -64,7 +64,18 @@ def load_opinion_units(units: list[OpinionUnit]) -> None:
                 "helpful_vote": unit.helpful_vote,
             }
             stmt = pg_insert(OpinionUnitRecord).values(**row)
-            stmt = stmt.on_conflict_do_nothing(constraint="uq_opinion_unit_identity")
+            # ARBITRATE ON THE PRIMARY KEY, not on uq_opinion_unit_identity.
+            # ON CONFLICT ignores only the index it is told to arbitrate on; a
+            # violation of any OTHER unique index still raises. The identity
+            # constraint covers (product_id, author_hash, timestamp) and Postgres
+            # treats NULL as distinct there, so for a timestamp-less source
+            # (Flipkart) it never fires -- the repeat row was instead caught by
+            # the primary key and raised UniqueViolation. commit() is outside
+            # this loop, so that aborted the whole batch and re-running the
+            # loader could not succeed. `id` is derived from the same fields
+            # with a literal standing in for the missing timestamp, so it is the
+            # one target that is guaranteed to fire for every source.
+            stmt = stmt.on_conflict_do_nothing(index_elements=["id"])
             inserted += session.execute(stmt).rowcount
         session.commit()
 
