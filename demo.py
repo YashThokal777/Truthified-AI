@@ -2,18 +2,26 @@
 End-to-end CLI demo for Truthified AI.
 
 Usage:
-    python demo.py                        # most-reviewed product in the DB
-    python demo.py --product B0XXXXXXXX   # a specific Amazon parent_asin
-    python demo.py --all                  # every product, including refusals
+    python demo.py                             # most-reviewed product in the DB
+    python demo.py --name "boat airdopes 141"  # by typed product name
+    python demo.py --product B0XXXXXXXX        # by explicit product id
+    python demo.py --all                       # every product, including refusals
+
+`--name` goes through src/resolve/. An ambiguous name prints its candidates and
+exits rather than guessing -- assessing the wrong product confidently is a worse
+demo failure than assessing none.
 """
 
 import argparse
+import json
 from collections import Counter
+from pathlib import Path
 
 from sqlalchemy import func
 
 from src.db.models import OpinionUnitRecord, SessionLocal, UnitAnalysisRecord
 from src.preprocess.schema import OpinionUnit
+from src.resolve import resolve_query
 from src.trust.score import compute_trust_score, explain
 
 
@@ -109,9 +117,51 @@ def assess(session, product_id: str) -> None:
     print("=" * 62)
 
 
+def _load_catalogue() -> list[dict]:
+    """Product metadata, for resolving typed names to ids."""
+    path = Path(__file__).resolve().parent / "data" / "meta_cache.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.open(encoding="utf-8") if l.strip()]
+
+
+def _resolve_or_exit(name: str) -> str:
+    """
+    Turn a typed product name into a product_id, or explain why not.
+
+    An ambiguous or unrecognised name prints the candidates and stops. It does
+    NOT fall through to a best guess: the whole point of the resolver's
+    ambiguity margin is that showing a confident assessment of the wrong product
+    is worse than showing none.
+    """
+    catalogue = _load_catalogue()
+    if not catalogue:
+        raise SystemExit("No data/meta_cache.jsonl -- cannot resolve names. "
+                         "Use --product with an explicit id.")
+
+    result = resolve_query(name, catalogue)
+    if result.resolved:
+        title = next((p["canonical_title"] for p in catalogue
+                      if p["product_id"] == result.product_id), "")
+        print(f'Resolved "{name}" -> {result.product_id}  ({result.method}, '
+              f'{result.score:.2f})\n  {title}\n')
+        return result.product_id
+
+    print(f'Could not resolve "{name}" to a single product.')
+    if result.candidates:
+        print("Closest candidates:")
+        for c in result.candidates:
+            print(f"  {c.product_id:24} {c.score:.2f} [{c.method}]  {c.title[:52]}")
+        print("\nNarrow the name, or pass --product <id> directly.")
+    else:
+        print("Nothing in the catalogue is close to that name.")
+    raise SystemExit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Truthified AI trust assessment demo")
-    parser.add_argument("--product", help="Amazon parent_asin to assess")
+    parser.add_argument("--product", help="product id to assess (e.g. B0XXXXXXXX)")
+    parser.add_argument("--name", help='product NAME, e.g. --name "boat airdopes 141"')
     parser.add_argument("--all", action="store_true", help="assess every product")
     args = parser.parse_args()
 
@@ -138,7 +188,10 @@ def main():
             print(f"\n{scored} scored, {refused} refused, {len(counts)} products total.")
             return
 
-        assess(session, args.product or counts[0][0])
+        if args.name:
+            assess(session, _resolve_or_exit(args.name))
+        else:
+            assess(session, args.product or counts[0][0])
     finally:
         session.close()
 

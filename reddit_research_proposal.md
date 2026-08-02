@@ -100,9 +100,14 @@ finding, not suppressed).
 
 **Compliance.** This request is submitted precisely because the project's
 own requirements documentation states a "no unapproved/live scraping"
-policy; Reddit data is used only through the officially sanctioned program
-and its API, in accordance with the Responsible Builder Policy, Reddit's
-Developer Terms, and Data API Terms.
+policy. Systematic Reddit data collection is used only through the
+officially sanctioned program and its API, in accordance with the
+Responsible Builder Policy, Reddit's Developer Terms, and Data API Terms.
+While this request is under review, a small supplementary sample (five
+products) is gathered manually — a person reading public threads and
+recording opinions by hand, not an automated or scraped process — and is
+disclosed in the project's own methodology as a manually-curated sample
+distinct from the systematic, API-collected corpus.
 
 ## Point of contact
 grasstyash5@gmail.com

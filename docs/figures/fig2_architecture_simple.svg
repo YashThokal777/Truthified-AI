@@ -1,0 +1,140 @@
+<svg viewBox="0 0 800 700" xmlns="http://www.w3.org/2000/svg" font-family="Georgia, 'Times New Roman', serif" role="img">
+<title>Truthified AI — system architecture in four layers</title>
+<desc>Four stacked layers. External sources are Amazon, YouTube and Reddit. The data layer collects, cleans and stores opinion units in PostgreSQL and their embeddings in ChromaDB. The intelligence layer runs five analysers and the trust score engine. The application layer serves a dashboard, a retrieval-augmented assistant and a recommender.</desc>
+
+<defs>
+  <marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#3d5560"/>
+  </marker>
+  <marker id="md" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7794a1"/>
+  </marker>
+</defs>
+
+<style>
+  .layer { fill:#eef3f5; stroke:#a8bcc5; stroke-width:1.4; }
+  .lname { font-size:12px; fill:#5d757f; letter-spacing:1.6px; font-weight:bold; }
+  .b     { fill:#ffffff; stroke:#3d5560; stroke-width:1.5; }
+  .hi    { fill:#fdf3e3; stroke:#b06a1e; stroke-width:2.2; }
+  .db    { fill:#f4f8f6; stroke:#4f8271; stroke-width:1.6; }
+  .T     { font-size:16px; fill:#16262e; font-weight:bold; }
+  .M     { font-size:14px; fill:#16262e; }
+  .s     { font-size:11.5px; fill:#5d757f; }
+  .sg    { font-size:11.5px; fill:#3f6b5b; }
+  .sw    { font-size:12px; fill:#8a4f12; }
+  .l     { stroke:#3d5560; stroke-width:1.8; fill:none; marker-end:url(#m); }
+  .lp    { stroke:#3d5560; stroke-width:1.8; fill:none; }
+  .ld    { stroke:#7794a1; stroke-width:1.4; fill:none; marker-end:url(#md); stroke-dasharray:5 4; }
+</style>
+
+<!-- ===== EXTERNAL SOURCES ===== -->
+<text class="lname" x="24" y="30">EXTERNAL SOURCES</text>
+<rect class="b" x="24" y="40" width="230" height="46" rx="4"/>
+<text class="M" x="139" y="60" text-anchor="middle">Amazon Reviews</text>
+<text class="s" x="139" y="77" text-anchor="middle">public dataset</text>
+
+<rect class="b" x="278" y="40" width="230" height="46" rx="4"/>
+<text class="M" x="393" y="60" text-anchor="middle">YouTube Data API</text>
+<text class="s" x="393" y="77" text-anchor="middle">video comments</text>
+
+<rect class="b" x="532" y="40" width="230" height="46" rx="4"/>
+<text class="M" x="647" y="60" text-anchor="middle">Reddit API</text>
+<text class="s" x="647" y="77" text-anchor="middle">forum threads</text>
+
+<path class="lp" d="M139,86 L139,102"/><path class="lp" d="M393,86 L393,102"/>
+<path class="lp" d="M647,86 L647,102"/><path class="lp" d="M139,102 L647,102"/>
+<path class="l"  d="M393,102 L393,120"/>
+
+<!-- ===== DATA LAYER ===== -->
+<rect class="layer" x="24" y="122" width="752" height="146" rx="5"/>
+<text class="lname" x="40" y="144">DATA LAYER</text>
+
+<rect class="b" x="40" y="156" width="330" height="46" rx="4"/>
+<text class="M" x="205" y="176" text-anchor="middle">Collectors</text>
+<text class="s" x="205" y="193" text-anchor="middle">fetch · match product · clean · deduplicate</text>
+
+<path class="l" d="M205,202 L205,222"/>
+
+<rect class="db" x="40" y="224" width="158" height="34" rx="4"/>
+<text class="sg" x="119" y="238" text-anchor="middle">PostgreSQL</text>
+<text class="sg" x="119" y="252" text-anchor="middle">reviews and scores</text>
+
+<rect class="db" x="212" y="224" width="158" height="34" rx="4"/>
+<text class="sg" x="291" y="238" text-anchor="middle">ChromaDB</text>
+<text class="sg" x="291" y="252" text-anchor="middle">text for searching</text>
+
+<rect class="hi" x="410" y="156" width="350" height="102" rx="4"/>
+<text class="sw" x="585" y="176" text-anchor="middle">Everything becomes one common record:</text>
+<text class="T"  x="585" y="200" text-anchor="middle">the opinion unit</text>
+<text class="sw" x="585" y="222" text-anchor="middle">what was said · where · when · by whom</text>
+<text class="s"  x="585" y="243" text-anchor="middle">one shared format, so a shop review and a</text>
+<text class="s"  x="585" y="256" text-anchor="middle">forum comment can be compared at all</text>
+
+<path class="l" d="M205,268 L205,290"/>
+
+<!-- ===== INTELLIGENCE LAYER ===== -->
+<rect class="layer" x="24" y="292" width="752" height="196" rx="5"/>
+<text class="lname" x="40" y="314">INTELLIGENCE LAYER</text>
+
+<rect class="b" x="40" y="326" width="140" height="42" rx="4"/>
+<text class="s" x="110" y="343" text-anchor="middle">Sentiment</text>
+<text class="s" x="110" y="358" text-anchor="middle">BERT</text>
+
+<rect class="b" x="190" y="326" width="140" height="42" rx="4"/>
+<text class="s" x="260" y="343" text-anchor="middle">Aspects</text>
+<text class="s" x="260" y="358" text-anchor="middle">BERT</text>
+
+<rect class="b" x="340" y="326" width="140" height="42" rx="4"/>
+<text class="s" x="410" y="343" text-anchor="middle">Fake review</text>
+<text class="s" x="410" y="358" text-anchor="middle">XGBoost</text>
+
+<rect class="b" x="490" y="326" width="130" height="42" rx="4"/>
+<text class="s" x="555" y="343" text-anchor="middle">Sponsorship</text>
+<text class="s" x="555" y="358" text-anchor="middle">rules + LLM</text>
+
+<rect class="b" x="630" y="326" width="130" height="42" rx="4"/>
+<text class="s" x="695" y="343" text-anchor="middle">Author</text>
+<text class="s" x="695" y="358" text-anchor="middle">account history</text>
+
+<path class="lp" d="M110,368 L110,382"/><path class="lp" d="M260,368 L260,382"/>
+<path class="lp" d="M410,368 L410,382"/><path class="lp" d="M555,368 L555,382"/>
+<path class="lp" d="M695,368 L695,382"/><path class="lp" d="M110,382 L695,382"/>
+<path class="l"  d="M400,382 L400,398"/>
+
+<rect class="hi" x="150" y="400" width="500" height="74" rx="4"/>
+<text class="T"  x="400" y="424" text-anchor="middle">Trust Score Engine</text>
+<text class="sw" x="400" y="445" text-anchor="middle">turns the five checks into six factors, weighs them,</text>
+<text class="sw" x="400" y="462" text-anchor="middle">and reports one score with a margin of error</text>
+
+<path class="l" d="M400,488 L400,512"/>
+
+<!-- ===== APPLICATION LAYER ===== -->
+<rect class="layer" x="24" y="514" width="752" height="118" rx="5"/>
+<text class="lname" x="40" y="536">APPLICATION</text>
+
+<rect class="b" x="40" y="548" width="228" height="66" rx="4"/>
+<text class="M" x="154" y="570" text-anchor="middle">Web Dashboard</text>
+<text class="s" x="154" y="589" text-anchor="middle">the score, why it is that</text>
+<text class="s" x="154" y="604" text-anchor="middle">number, and the evidence</text>
+
+<rect class="b" x="286" y="548" width="228" height="66" rx="4"/>
+<text class="M" x="400" y="570" text-anchor="middle">Chat Assistant</text>
+<text class="s" x="400" y="589" text-anchor="middle">answers using believable</text>
+<text class="s" x="400" y="604" text-anchor="middle">reviews only · searches ChromaDB</text>
+
+<rect class="b" x="532" y="548" width="228" height="66" rx="4"/>
+<text class="M" x="646" y="570" text-anchor="middle">Recommender</text>
+<text class="s" x="646" y="589" text-anchor="middle">better alternatives by</text>
+<text class="s" x="646" y="604" text-anchor="middle">category, budget and trust</text>
+
+<path class="lp" d="M400,512 L154,512"/><path class="lp" d="M400,512 L646,512"/>
+<path class="l"  d="M154,512 L154,546"/><path class="l"  d="M646,512 L646,546"/>
+
+<!-- chat assistant reads the vector store -->
+
+
+<!-- footer -->
+<rect class="hi" x="24" y="650" width="752" height="38" rx="4"/>
+<text class="sw" x="400" y="666" text-anchor="middle">Three sources go in, one common record is built, five checks run on every review,</text>
+<text class="sw" x="400" y="681" text-anchor="middle">and six factors combine into a single score the user can question.</text>
+</svg>

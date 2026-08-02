@@ -8,13 +8,14 @@ docs/trust_score_spec.md so a refactor cannot silently change the maths.
 Run:  python -m pytest tests/ -v
 """
 
+import math
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from src.preprocess.schema import OpinionUnit
 from src.trust import factors as F
-from src.trust.constants import LAMBDA, N_MIN
+from src.trust.constants import D0, LAMBDA, N_MIN
 from src.trust.score import compute_trust_score, placeholder_fabrication_probability
 from src.trust.weights import DEFAULT_WEIGHTS, fit_weights, renormalise
 
@@ -48,8 +49,11 @@ class TestSchemaContract:
                         author_hash="a", rating=None, product_id="p")
 
     def test_rejects_unknown_source(self):
+        # Was "flipkart" until 2026-07-30, when Flipkart became a real source and
+        # this test started asserting the opposite of the truth. Uses a platform
+        # the project has no collector for, so it cannot rot the same way.
         with pytest.raises(ValueError, match="source must be one of"):
-            OpinionUnit(text="t", source="flipkart", timestamp=BASE,
+            OpinionUnit(text="t", source="tiktok", timestamp=BASE,
                         author_hash="a", rating=None, product_id="p")
 
     def test_rating_is_optional(self):
@@ -213,6 +217,108 @@ class TestF4CrossPlatformAgreement:
                  + [make_unit("reddit", phi=0.0, day=d) for d in range(3)])
         assert F.f4_cross_platform_agreement(units) is None  # reddit has < N_SRC
 
+
+# ============================================================ f4 neutral basis
+class TestF4NeutralIsAbstention:
+    """
+    f4 is computed on the TWO-BIN direction distribution: neutral mass abstains
+    rather than counting as a third position. Measured on 46 products, the two
+    sources' neutral rates correlate -0.032 -- it is a platform level offset
+    (amazon 0.159, youtube 0.478), not a product property.
+    """
+
+    def test_abstention_is_not_contradiction(self):
+        """
+        THE regression test, and the whole argument in one case. Both sources
+        agree the product is good; one source is simply far more talkative about
+        it. Three-bin scores that as substantial disagreement. It is not
+        disagreement -- neither source contradicts the other.
+        """
+        decisive = {"positive": 0.90, "neutral": 0.05, "negative": 0.05}
+        reticent = {"positive": 0.27, "neutral": 0.70, "negative": 0.03}
+        units = ([make_unit("amazon", phi=0.0, day=d, scores=decisive) for d in range(15)]
+                 + [make_unit("youtube", phi=0.0, day=d, scores=reticent) for d in range(40)])
+
+        three_bin = F.source_sentiment_distributions(units)
+        pooled_three = math.exp(
+            -F.jensen_shannon_distance(three_bin["amazon"], three_bin["youtube"]) / D0)
+        assert pooled_three < 0.55, "three-bin should have called this disagreement"
+
+        assert F.f4_cross_platform_agreement(units) > 0.75
+
+    def test_opposite_verdicts_are_still_penalised(self):
+        """Two-bin must not launder genuine contradiction into agreement."""
+        rosy = {"positive": 0.85, "neutral": 0.10, "negative": 0.05}
+        grim = {"positive": 0.10, "neutral": 0.10, "negative": 0.80}
+        units = ([make_unit("amazon", phi=0.0, day=d, scores=rosy) for d in range(15)]
+                 + [make_unit("youtube", phi=0.0, day=d, scores=grim) for d in range(15)])
+        assert F.f4_cross_platform_agreement(units) < 0.3
+
+    def test_neutral_mass_abstains_it_does_not_get_a_full_vote(self):
+        """
+        The reason this is marginalisation and not "renormalise each unit".
+        Per-unit renormalisation would give a 96%-neutral unit the same say as a
+        confident one; aggregating first gives it 4% of a say.
+        """
+        confident_pos = {"positive": 0.96, "neutral": 0.02, "negative": 0.02}
+        faint_neg = {"positive": 0.01, "neutral": 0.96, "negative": 0.03}
+
+        # Fourteen confident positives and one unit that leans negative, faintly.
+        units = [make_unit("amazon", phi=0.0, day=d, scores=confident_pos)
+                 for d in range(14)]
+        units += [make_unit("amazon", phi=0.0, day=99, scores=faint_neg)]
+        d = F.source_direction_distributions(units)["amazon"]
+        assert d[0] > 0.9, "a near-fully-neutral unit must not swing the direction"
+
+    def test_gate_counts_directional_units_not_raw_units(self):
+        """
+        A source with plenty of units but almost no expressed valence must not
+        clear a gate that exists to guarantee enough evidence. 30 units that are
+        95% neutral supply 1.5 units of direction.
+        """
+        decisive = {"positive": 0.90, "neutral": 0.05, "negative": 0.05}
+        all_neutral = {"positive": 0.025, "neutral": 0.95, "negative": 0.025}
+        units = ([make_unit("amazon", phi=0.0, day=d, scores=decisive) for d in range(30)]
+                 + [make_unit("youtube", phi=0.0, day=d, scores=all_neutral)
+                    for d in range(30)])
+
+        # The three-bin view still admits youtube -- 30 units is 30 units.
+        assert "youtube" in F.source_sentiment_distributions(units)
+        # The direction view does not: 30 x 0.05 = 1.5 effective units.
+        assert "youtube" not in F.source_direction_distributions(units)
+        assert F.f4_cross_platform_agreement(units) is None
+
+    def test_reporting_view_keeps_the_neutral_bin(self):
+        """
+        Two-bin is the basis f4 is computed on, NOT a claim that neutral is
+        uninteresting. A reader still needs to see it, so the three-bin
+        distributions remain available and unchanged.
+        """
+        scores = {"positive": 0.5, "neutral": 0.4, "negative": 0.1}
+        units = [make_unit("amazon", phi=0.0, day=d, scores=scores) for d in range(15)]
+        dist = F.source_sentiment_distributions(units)["amazon"]
+        assert len(dist) == 3
+        assert dist[1] == pytest.approx(0.4, abs=1e-9)
+
+    def test_platform_neutral_offset_no_longer_adds_a_divergence_floor(self):
+        """
+        The artefact, stated directly: two sources with IDENTICAL verdicts but
+        different chattiness must score the same as two sources with identical
+        everything. Under three-bin they did not.
+        """
+        base = {"positive": 0.80, "neutral": 0.10, "negative": 0.10}    # 8:1
+        chatty = {"positive": 0.40, "neutral": 0.55, "negative": 0.05}  # 8:1, half as
+                                                                        # much of it
+        matched = ([make_unit("amazon", phi=0.0, day=d, scores=base) for d in range(15)]
+                   + [make_unit("youtube", phi=0.0, day=d, scores=base) for d in range(15)])
+        offset = ([make_unit("amazon", phi=0.0, day=d, scores=base) for d in range(15)]
+                  + [make_unit("youtube", phi=0.0, day=d, scores=chatty) for d in range(30)])
+
+        assert F.f4_cross_platform_agreement(matched) == pytest.approx(1.0, abs=1e-6)
+        assert F.f4_cross_platform_agreement(offset) == pytest.approx(1.0, abs=1e-6)
+
+
+class TestF4Continued:
     def test_js_distance_beats_raw_jsd_for_spread(self):
         """The reason f4 uses sqrt(JSD) with exponential decay, pinned as a test."""
         P, Q = (0.70, 0.20, 0.10), (0.40, 0.30, 0.30)
@@ -247,6 +353,114 @@ class TestF5TemporalConsistency:
     def test_burstiness_bounds(self):
         regular = [BASE + timedelta(days=2 * i) for i in range(30)]
         assert F.burstiness(regular) == pytest.approx(-1.0, abs=1e-6)
+
+
+# ============================================================ f5 basis
+class TestF5PerSourceBasis:
+    """
+    f5 must be computed per source and combined, never on the pooled timestamp
+    stream. diagnose_f5 measured pooled burstiness exceeding the mean of its own
+    sources in 39/46 products -- an artefact of Amazon and YouTube occupying
+    different windows. These pin the fix so pooling cannot come back.
+    """
+
+    def test_non_overlapping_windows_do_not_manufacture_burstiness(self):
+        """
+        THE regression test. Two sources, each perfectly regular internally, but
+        separated by a multi-year gap -- exactly the corpus's shape. Pooled, the
+        gap reads as a campaign; per-source, there is nothing to penalise.
+        """
+        amazon = [make_unit("amazon", phi=0.0, day=d * 7) for d in range(30)]
+        youtube = [make_unit("youtube", phi=0.0, day=1500 + d * 7) for d in range(30)]
+
+        # What the old pooled basis would have seen.
+        pooled_stamps = [u.timestamp for u in amazon + youtube]
+        assert F.burstiness(pooled_stamps) > 0.5, "gap should look bursty when pooled"
+
+        # What the fixed basis reports.
+        assert F.f5_temporal_consistency(amazon + youtube) > 0.95
+
+    def test_matches_single_source_when_only_one_source(self):
+        """No pooling is possible with one source, so the value must not move."""
+        units = [make_unit("amazon", phi=0.0, day=d * 2) for d in range(30)]
+        assert F.f5_temporal_consistency(units) == pytest.approx(
+            1.0 - F._f5_penalty(units), abs=1e-12
+        )
+
+    def test_campaign_in_one_source_is_still_penalised(self):
+        """The fix must not launder a real campaign into a clean second source."""
+        clumped = [make_unit("amazon", phi=0.0, day=10) for _ in range(30)]
+        for i, u in enumerate(clumped):
+            u.author_hash = f"burst-{i}"
+        spread = [make_unit("amazon", phi=0.0, day=d * 12) for d in range(10)]
+        clean_youtube = [make_unit("youtube", phi=0.0, day=d * 7) for d in range(15)]
+
+        amazon_only = F.f5_temporal_consistency(clumped + spread)
+        with_youtube = F.f5_temporal_consistency(clumped + spread + clean_youtube)
+        assert amazon_only < 0.6
+        assert with_youtube < 0.8, "a clean second source must not erase a campaign"
+
+    def test_thin_source_is_gated_out(self):
+        """
+        Below F5_SRC_MIN a per-source burstiness estimate is noise. A 6-comment
+        bursty tail must not move f5 for a product with 40 clean Amazon reviews.
+        """
+        amazon = [make_unit("amazon", phi=0.0, day=d * 3) for d in range(40)]
+        thin_bursty = [make_unit("youtube", phi=0.0, day=900) for _ in range(6)]
+        for i, u in enumerate(thin_bursty):
+            u.author_hash = f"yt-{i}"
+        assert F.f5_temporal_consistency(amazon + thin_bursty) == pytest.approx(
+            F.f5_temporal_consistency(amazon), abs=1e-12
+        )
+
+    def test_combination_is_weighted_by_evidence_mass(self):
+        """
+        A qualifying but small bursty source must move f5 by less than a plain
+        mean would. Plain mean would put it halfway; evidence weighting puts it
+        near the large clean source.
+        """
+        amazon = [make_unit("amazon", phi=0.0, day=d * 3) for d in range(200)]
+        yt_bursty = [make_unit("youtube", phi=0.0, day=900 + (d // 9)) for d in range(12)]
+        for i, u in enumerate(yt_bursty):
+            u.author_hash = f"yt-{i}"
+
+        combined = F.f5_temporal_consistency(amazon + yt_bursty)
+        amazon_alone = F.f5_temporal_consistency(amazon)
+        yt_alone = F.f5_temporal_consistency(yt_bursty)
+        assert yt_alone < amazon_alone
+        plain_mean = (amazon_alone + yt_alone) / 2
+        assert combined > plain_mean
+        assert combined < amazon_alone  # it still counts for something
+
+    def test_more_sources_cannot_mechanically_lower_f5(self):
+        """
+        The reason the combination is not max(). Adding an equally clean source
+        must not push f5 down -- a product should not score worse for being
+        better covered.
+        """
+        amazon = [make_unit("amazon", phi=0.0, day=d * 5) for d in range(30)]
+        youtube = [make_unit("youtube", phi=0.0, day=d * 5) for d in range(30)]
+        reddit = [make_unit("reddit", phi=0.0, day=d * 5) for d in range(30)]
+        one = F.f5_temporal_consistency(amazon)
+        three = F.f5_temporal_consistency(amazon + youtube + reddit)
+        assert three == pytest.approx(one, abs=1e-9)
+
+    def test_none_when_no_source_qualifies(self):
+        """
+        8 + 8 units used to yield a pooled number. That number was the artefact,
+        so None is the honest replacement, not a regression.
+        """
+        units = ([make_unit("amazon", phi=0.0, day=d) for d in range(8)]
+                 + [make_unit("youtube", phi=0.0, day=900 + d) for d in range(8)])
+        assert F.f5_temporal_consistency(units) is None
+
+    def test_units_without_timestamps_are_ignored(self):
+        units = [make_unit("amazon", phi=0.0, day=d * 2) for d in range(30)]
+        stamped = F.f5_temporal_consistency(units)
+        for u in units[:3]:
+            u.timestamp = None
+        assert F.f5_temporal_consistency(units) is not None
+        assert F.f5_temporal_consistency(units) != pytest.approx(stamped, abs=1e-12)
 
 
 # ============================================================ f6

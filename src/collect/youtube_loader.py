@@ -22,6 +22,30 @@ QUOTA -- the real constraint on this source
     corpus needs several days, or a quota increase request. `quota_estimate()`
     below prints the arithmetic before you spend anything.
 
+    THERE IS A SECOND, SEPARATE CEILING (measured 2026-07-28). Search is metered
+    twice: it draws on the 10,000-unit budget AND on its own per-day metric.
+    Observed when the day's searches ran out:
+
+        HTTP 429  reason: rateLimitExceeded
+        "Quota exceeded for quota metric 'Search Queries' and
+         limit 'Search Queries per day'"
+
+    At that moment videos.list (1 unit) still succeeded, which is the proof the
+    two are independent -- the unit budget had room and search alone was blocked.
+
+    So `search.list` calls per day, not units per day, is what actually bounds
+    a collection run, and estimate_quota() reports both. They happen to be close
+    (100 searches x 100 units = the whole 10,000 budget), which is exactly why
+    this went unnoticed: the unit arithmetic predicted ~98 products/day and the
+    true limiter predicts a similar number for a different reason. It matters
+    because the two stop being equivalent the moment anything else spends units,
+    or a quota increase is granted on one metric and not the other.
+
+    NOTE the reason string is `rateLimitExceeded`, which elsewhere means a
+    SHORT-TERM limit that clears in seconds. Here it carries a per-day limit and
+    does not clear until midnight Pacific. Classify on the message, not the
+    reason code -- see _raise_if_quota().
+
 TIMESTAMPS
     YouTube gives ISO 8601 strings ("2024-03-15T10:23:45Z"), not epoch numbers.
     Do not copy the /1000 or plain fromtimestamp() pattern from the other two
@@ -57,6 +81,12 @@ DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
 API_BASE = "https://www.googleapis.com/youtube/v3"
 DAILY_QUOTA = 10_000
+# The separate 'Search Queries per day' ceiling. 100 is inferred, not read from
+# the API: it is the largest value consistent with 10,000 units/day at 100 units
+# per search, and the console does not expose the remaining count. If a quota
+# increase is granted, raise this -- and note it can move independently of
+# DAILY_QUOTA, which is the whole reason it is a separate constant.
+DAILY_SEARCH_QUERIES = 100
 COST_SEARCH = 100
 COST_VIDEOS_LIST = 1
 COST_COMMENT_THREADS = 1
@@ -114,12 +144,50 @@ def is_noise(text: str) -> bool:
     return not looks_english(stripped)
 
 
+# A measurement is not a model number. '32-Inch', '700MB', '3ft', '3Pack' all
+# mix letters and digits and would otherwise be returned as the model code --
+# see _model_number for why that is worse than returning nothing.
+_SPEC_TOKEN_RE = re.compile(
+    r"^\d+(?:\.\d+)?-?"
+    r"(?:inch|in|ft|feet|foot|cm|mm|gb|tb|mb|kb|hz|khz|mhz|ghz|ml|oz|lbs?|kg"
+    r"|pack|pcs|pc|piece|pk|w|v|a|x)?$",
+    re.IGNORECASE,
+)
+
+
+def _squash(s: str) -> str:
+    """
+    Lowercase and drop every non-alphanumeric character.
+
+    'Omni-Mount' and 'OmniMount' are the same brand; 'WH-1000XM5' and
+    'WH1000XM5' are the same model. Comparing raw lowercase substrings makes
+    them different, and the failure is silent and one-directional -- see
+    video_is_relevant.
+    """
+    return re.sub(r"[^a-z0-9]+", "", s.lower())
+
+
 def _model_number(title: str) -> Optional[str]:
-    """First token mixing letters and digits, e.g. 'WH-1000XM5', 'SF-710'."""
+    """
+    First token mixing letters and digits, e.g. 'WH-1000XM5', 'SF-710'.
+
+    Size and capacity specs are skipped. Measured 2026-07-28: for 'OmniMount
+    OCSBA Universal Sound Bar Mount for 32-Inch or Larger' this returned
+    '32-Inch', because the real code (OCSBA) is pure alpha and the heuristic
+    cannot see it. Returning a measurement is strictly worse than returning
+    None: None falls through to the brand and word checks, whereas a wrong
+    "model number" is the strongest signal in video_is_relevant and simply
+    never matches, so the product loses its entire second source.
+    """
     for t in re.split(r"[\s,]+", title):
         t = t.strip("()[]")
-        if len(t) >= 3 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t):
-            return t
+        if len(t) < 3:
+            continue
+        if not (any(c.isdigit() for c in t) and any(c.isalpha() for c in t)):
+            continue
+        if _SPEC_TOKEN_RE.match(t):
+            continue
+        return t
     return None
 
 
@@ -148,10 +216,17 @@ def build_search_query(title: str, brand: Optional[str] = None) -> str:
     if model and model not in parts:
         parts.append(model)
 
+    # The length guard drops stray single letters, but a lone DIGIT is a model
+    # designator and dropping it searches for the wrong product. Measured
+    # 2026-07-30: 'JBL Go 3 Portable Bluetooth Speaker' went out as
+    # 'JBL Go Portable review' -- the generation was gone, the query matched Go
+    # 2 and Go 4 videos too, and it returned the fewest units of any product in
+    # the India set. Indian catalogues are full of these (Redmi Buds 5, Realme
+    # Buds 3, Nord Buds 2), so the digit is kept.
     seen, out = set(), []
     for p in parts:
         low = p.lower()
-        if low not in seen and len(p) > 1:
+        if low not in seen and (len(p) > 1 or p.isdigit()):
             seen.add(low)
             out.append(p)
     return " ".join(out[:5]) + " " + REVIEW_QUERY_SUFFIX
@@ -163,19 +238,36 @@ def estimate_quota(n_products: int, videos_per_product: int = MAX_VIDEOS_PER_PRO
 
     Batching videos.list up to 50 ids per call is what keeps that line cheap;
     the naive one-call-per-video approach would 50x it for no benefit.
+
+    TWO ceilings, not one (see the module docstring). Units per day is the
+    documented one; 'Search Queries per day' is the one that actually fired on
+    2026-07-28, while the unit budget still had room. Since exactly one
+    search.list call is made per product, searches/day IS products/day, and
+    `days_needed` takes the worse of the two rather than trusting the unit
+    arithmetic alone.
     """
     search_cost = n_products * COST_SEARCH
     n_videos = n_products * videos_per_product
     videos_list_cost = -(-n_videos // 50) * COST_VIDEOS_LIST  # ceil division, batched
     comments_cost = n_videos * COST_COMMENT_THREADS  # 1 page each, optimistic
     total = search_cost + videos_list_cost + comments_cost
-    days = -(-total // DAILY_QUOTA)  # ceil division
+
+    days_by_units = -(-total // DAILY_QUOTA)  # ceil division
+    days_by_search = -(-n_products // max(1, DAILY_SEARCH_QUERIES))
+    per_day_by_units = DAILY_QUOTA // max(
+        1, (COST_SEARCH + COST_VIDEOS_LIST + COST_COMMENT_THREADS))
+
     return {
         "products": n_products, "search_units": search_cost,
         "videos_list_units": videos_list_cost, "comment_units": comments_cost,
         "total_units": total, "daily_quota": DAILY_QUOTA,
-        "days_needed": max(1, days),
-        "products_per_day": DAILY_QUOTA // max(1, (COST_SEARCH + COST_VIDEOS_LIST + COST_COMMENT_THREADS)),
+        "search_calls": n_products, "daily_search_queries": DAILY_SEARCH_QUERIES,
+        "days_by_units": max(1, days_by_units),
+        "days_by_search": max(1, days_by_search),
+        "days_needed": max(1, days_by_units, days_by_search),
+        "products_per_day": min(per_day_by_units, DAILY_SEARCH_QUERIES),
+        "binding_limit": ("search_queries_per_day"
+                          if days_by_search >= days_by_units else "units_per_day"),
     }
 
 
@@ -241,16 +333,48 @@ class QuotaExceeded(RuntimeError):
     """
 
 
-# Google reports quota exhaustion as a 403 with one of these reasons.
-_QUOTA_MARKERS = ("quotaexceeded", "dailylimitexceeded", "ratelimitexceeded")
+class RateLimited(RuntimeError):
+    """
+    A SHORT-TERM rate limit, which clears on its own in seconds or minutes.
+
+    Kept distinct from QuotaExceeded because the right response is opposite:
+    this one means wait a moment, that one means come back tomorrow. Conflating
+    them costs a whole quota day -- the run stops, prints "re-run tomorrow", and
+    the ~10,000 units still available that day go unspent.
+    """
+
+
+# Google reports daily exhaustion as 403 quotaExceeded / dailyLimitExceeded,
+# but the per-day SEARCH ceiling arrives as 429 rateLimitExceeded -- the same
+# reason code used for genuinely transient limits. The reason code alone
+# therefore cannot tell "come back tomorrow" from "wait ten seconds"; only the
+# message can, via the name of the limit that was hit.
+_DAILY_MARKERS = ("quotaexceeded", "dailylimitexceeded")
+_TRANSIENT_MARKER = "ratelimitexceeded"
+_PER_DAY_PHRASES = ("per day", "perday", "daily limit")
+
+_RESET_NOTE = ("Progress is saved -- re-run after the quota resets "
+               "(midnight Pacific) to continue from here.")
 
 
 def _raise_if_quota(exc: Exception) -> None:
     blob = str(exc).lower()
-    if any(m in blob for m in _QUOTA_MARKERS):
-        raise QuotaExceeded(
-            "YouTube daily quota exhausted. Progress is saved -- re-run after "
-            "the quota resets (midnight Pacific) to continue from here."
+
+    if any(m in blob for m in _DAILY_MARKERS):
+        raise QuotaExceeded(f"YouTube daily quota exhausted. {_RESET_NOTE}") from exc
+
+    if _TRANSIENT_MARKER in blob:
+        if any(p in blob for p in _PER_DAY_PHRASES):
+            which = ("daily SEARCH allowance ('Search Queries per day')"
+                     if "search queries" in blob else "a daily quota")
+            raise QuotaExceeded(
+                f"YouTube {which} exhausted. Note this arrived as "
+                f"rateLimitExceeded, which normally means a transient limit; "
+                f"the message is what identifies it as per-day. {_RESET_NOTE}"
+            ) from exc
+        raise RateLimited(
+            "YouTube short-term rate limit hit. This is NOT the daily quota and "
+            "clears within a minute -- re-run now rather than tomorrow."
         ) from exc
 
 
@@ -368,20 +492,36 @@ def video_is_relevant(video_title: str, product_title: str,
     webcams") that do discuss the product. The asymmetry is intentional: a
     false accept costs one video of mixed-relevance comments, a false reject
     costs the entire product's second source and drops it out of f4 entirely.
+
+    SEPARATORS ARE IGNORED IN THE MATCH (fixed 2026-07-28, from the first live
+    run). Creators punctuate brand names however they like. The spot-check's
+    single rejection was:
+
+        product  OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger
+        video    "Amazing Omni-Mount TV Wall Mount Full Motion Articulation"
+
+    -- a video about exactly this brand, rejected because 'omnimount' is not a
+    substring of 'omni-mount'. All three checks failed at once, and two of them
+    for reasons that had nothing to do with relevance. Matching on the squashed
+    form fixes brand and model; the word rule keeps its original substring test
+    and merely gains the squashed form as an additional way to hit, so this
+    change can only ever make the check MORE permissive -- the safe direction
+    for a filter whose false rejects are the expensive ones.
     """
     if not video_title:
         return False
     vt = video_title.lower()
+    vt_squashed = _squash(video_title)
 
     model = _model_number(product_title)
-    if model and model.lower() in vt:
+    if model and _squash(model) in vt_squashed:
         return True
-    if brand and brand.split()[0].lower() in vt:
+    if brand and _squash(brand.split()[0]) in vt_squashed:
         return True
 
     words = {w for w in re.findall(r"[a-z0-9]+", product_title.lower())
              if len(w) >= 4 and w not in _GENERIC_TITLE_WORDS}
-    return sum(1 for w in words if w in vt) >= 2
+    return sum(1 for w in words if w in vt or w in vt_squashed) >= 2
 
 
 def fetch_comments(client, video_id: str, max_comments: int = MAX_COMMENTS_PER_VIDEO) -> list[dict]:
@@ -468,8 +608,6 @@ def collect_youtube(
     max_videos_per_product: int = MAX_VIDEOS_PER_PRODUCT,
 ) -> list[OpinionUnit]:
     products = products or load_products()
-    if limit_products:
-        products = products[:limit_products]
 
     # Resume: quota forces this collection to span several days, so "what have I
     # already asked about" is persistent state, not per-run state.
@@ -477,26 +615,45 @@ def collect_youtube(
     existing = load_from_cache() if (use_cache and YOUTUBE_CACHE.exists()) else []
     todo = [p for p in products if p["product_id"] not in attempted]
 
+    # `limit_products` bounds how many NEW products this run attempts, so it is
+    # applied AFTER the resume filter, not before it.
+    #
+    # Slicing `products` first is wrong on every run but the first, and silently:
+    # with 107 products already attempted and the E5 ordering putting the same
+    # ones in front, `--limit 5` sliced five already-attempted products, found
+    # nothing to do, and reported "Cache hit" without touching the API. That is
+    # the exact opposite of what the flag is for -- it exists to spend a SMALL
+    # amount of quota, and it was spending none.
+    if limit_products:
+        todo = todo[:limit_products]
+
     if not todo:
         print(f"Cache hit: all {len(products)} products already attempted, "
               f"{len(existing)} units in {YOUTUBE_CACHE.name}")
         wanted = {p["product_id"] for p in products}
         return [u for u in existing if u.product_id in wanted]
 
+    limited = " (limited)" if limit_products else ""
+
     est = estimate_quota(len(todo), max_videos_per_product)
     if attempted:
+        remaining = len(products) - len(attempted)
         print(f"Resuming: {len(attempted)} product(s) already attempted, "
-              f"{len(todo)} to go.")
-    print(f"Quota estimate: {est['total_units']} units for {len(todo)} products "
-          f"(~{est['days_needed']} day(s) at {DAILY_QUOTA}/day, "
-          f"~{est['products_per_day']} products/day sustainable)")
+              f"{remaining} to go; attempting {len(todo)} this run{limited}.")
+    print(f"Quota estimate: {est['total_units']} units and {est['search_calls']} "
+          f"search call(s) for {len(todo)} products")
+    print(f"  units/day {DAILY_QUOTA} -> {est['days_by_units']} day(s); "
+          f"searches/day {DAILY_SEARCH_QUERIES} -> {est['days_by_search']} day(s); "
+          f"binding: {est['binding_limit']}")
+    print(f"  ~{est['products_per_day']} products/day sustainable, "
+          f"~{est['days_needed']} day(s) total")
 
     client = get_youtube_client()
     seen_text = {_dedup_key(u.text) for u in existing}
     new_units: list[OpinionUnit] = []
     duplicates = 0
     found_for = 0
-    exhausted: QuotaExceeded | None = None
+    exhausted: QuotaExceeded | RateLimited | None = None
 
     YOUTUBE_CACHE.parent.mkdir(parents=True, exist_ok=True)
     with YOUTUBE_CACHE.open("a", encoding="utf-8") as sink:
@@ -511,7 +668,10 @@ def collect_youtube(
                                             max_videos_per_product,
                                             product_title=title,
                                             brand=product.get("brand"))
-            except QuotaExceeded as e:
+            except (QuotaExceeded, RateLimited) as e:
+                # Both stop the run, but for opposite reasons -- the closing
+                # message below is what tells them apart, so a transient limit
+                # does not get mistaken for a spent quota day.
                 exhausted = e
                 break
 
@@ -544,7 +704,9 @@ def collect_youtube(
     if exhausted is not None:
         remaining = len(products) - len(attempted)
         print(f"\n[!] STOPPED: {exhausted}")
-        print(f"    {remaining} product(s) still to do. Re-run tomorrow.")
+        when = ("Re-run now -- this is a transient limit, not the daily quota."
+                if isinstance(exhausted, RateLimited) else "Re-run tomorrow.")
+        print(f"    {remaining} product(s) still to do. {when}")
 
     wanted = {p["product_id"] for p in products}
     return [u for u in all_units if u.product_id in wanted]

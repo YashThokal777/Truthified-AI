@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
-VALID_SOURCES = ("amazon", "reddit", "youtube")
+# "flipkart" is a marketplace exactly like "amazon" and is kept distinct from it
+# rather than folded in: the corpus is amazon.COM (US), so labelling Indian
+# Flipkart reviews "amazon" would misreport both the platform and the market.
+# Keeping it separate is also what lets f4 compare them -- a cross-platform
+# divergence needs two platform labels.
+VALID_SOURCES = ("amazon", "flipkart", "reddit", "youtube")
 
 
 @dataclass

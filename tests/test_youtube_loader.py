@@ -122,6 +122,20 @@ class TestQuotaEstimate:
         est = estimate_quota(1)
         assert 50 <= est["products_per_day"] <= 100
 
+    def test_search_calls_are_counted_as_their_own_ceiling(self):
+        """
+        Search is metered twice -- against the 10,000-unit budget AND against
+        'Search Queries per day'. On 2026-07-28 the search ceiling fired while
+        videos.list (1 unit) still succeeded, proving the two are independent.
+        One search.list call is made per product, so searches/day is products/day.
+        """
+        from src.collect.youtube_loader import DAILY_SEARCH_QUERIES
+        est = estimate_quota(250, videos_per_product=2)
+        assert est["search_calls"] == 250
+        assert est["days_by_search"] == -(-250 // DAILY_SEARCH_QUERIES)
+        assert est["days_needed"] >= est["days_by_search"]
+        assert est["products_per_day"] <= DAILY_SEARCH_QUERIES
+
 
 class TestUnitConstruction:
     def test_youtube_units_have_no_rating(self):
@@ -318,6 +332,82 @@ class TestQuotaExhaustion:
         client = FakeYouTubeClient([], {}, error_videos={"v1": RuntimeError("videoNotFound")})
         assert yl.fetch_comments(client, "v1") == []
 
+
+class TestQuotaClassification:
+    """
+    'rateLimitExceeded' carries BOTH a per-day search ceiling and genuinely
+    transient limits, so the reason code alone cannot say whether to come back
+    tomorrow or wait ten seconds. Only the message can. Getting this wrong in
+    the pessimistic direction throws away a quota day; in the optimistic
+    direction it hammers a limit that will not clear.
+    """
+
+    # Verbatim shape of the real 429 observed on 2026-07-28.
+    SEARCH_PER_DAY = RuntimeError(
+        "<HttpError 429 when requesting https://youtube.googleapis.com/youtube/v3/"
+        "search returned \"Quota exceeded for quota metric 'Search Queries' and "
+        "limit 'Search Queries per day' of service 'youtube.googleapis.com'\". "
+        "Details: \"[{'message': \"Quota exceeded\", 'domain': 'global', "
+        "'reason': 'rateLimitExceeded'}]\">"
+    )
+    TRANSIENT = RuntimeError(
+        "<HttpError 403 when requesting ... returned \"Rate Limit Exceeded\". "
+        "Details: \"[{'domain': 'youtube.quota', 'reason': 'rateLimitExceeded', "
+        "'message': 'Rate Limit Exceeded'}]\">"
+    )
+    CLASSIC_DAILY = RuntimeError(
+        "<HttpError 403 ... 'reason': 'quotaExceeded', 'message': "
+        "'The request cannot be completed because you have exceeded your quota.'>"
+    )
+
+    def test_search_per_day_is_a_daily_quota_despite_the_reason_code(self):
+        import src.collect.youtube_loader as yl
+        with pytest.raises(yl.QuotaExceeded, match="Search Queries per day"):
+            yl._raise_if_quota(self.SEARCH_PER_DAY)
+
+    def test_transient_rate_limit_is_not_a_spent_quota_day(self):
+        """
+        Regression: this used to raise QuotaExceeded and print 're-run
+        tomorrow', abandoning ~10,000 units that were still available.
+        """
+        import src.collect.youtube_loader as yl
+        with pytest.raises(yl.RateLimited):
+            yl._raise_if_quota(self.TRANSIENT)
+        assert not issubclass(yl.RateLimited, yl.QuotaExceeded)
+
+    def test_classic_daily_quota_still_recognised(self):
+        import src.collect.youtube_loader as yl
+        with pytest.raises(yl.QuotaExceeded):
+            yl._raise_if_quota(self.CLASSIC_DAILY)
+
+    def test_unrelated_error_passes_through(self):
+        import src.collect.youtube_loader as yl
+        yl._raise_if_quota(RuntimeError("videoNotFound"))  # must not raise
+
+    def test_transient_limit_stops_the_run_without_losing_units(
+            self, monkeypatch, tmp_path):
+        """A RateLimited escaping collect_for_product must not crash the run."""
+        import src.collect.youtube_loader as yl
+        monkeypatch.setattr(yl, "REQUEST_SLEEP", 0)
+        monkeypatch.setattr(yl, "YOUTUBE_CACHE", tmp_path / "youtube_cache.jsonl")
+        monkeypatch.setattr(yl, "YOUTUBE_PROGRESS", tmp_path / "youtube_progress.json")
+        monkeypatch.setattr(yl, "get_youtube_client", lambda: None)
+
+        def fake_collect(client, product_id, query, *a, **k):
+            if product_id == "P2":
+                raise yl.RateLimited("transient")
+            return [yl._make_unit("the battery genuinely lasts all day for me",
+                                  "2024-03-15T10:23:45Z", "UC1", product_id, "v1", "c1")]
+
+        monkeypatch.setattr(yl, "collect_for_product", fake_collect)
+        products = [{"product_id": f"P{i}", "canonical_title": f"T{i}", "brand": "B"}
+                    for i in range(1, 4)]
+
+        yl.collect_youtube(products)  # must not propagate
+        # P1's unit survives; P2 is NOT marked attempted, so it is retried.
+        assert len(yl.load_from_cache(tmp_path / "youtube_cache.jsonl")) == 1
+        assert yl.load_progress(tmp_path / "youtube_progress.json") == {"P1"}
+
     def test_quota_stop_preserves_units_collected_before_it(self, monkeypatch, tmp_path):
         """The whole point: day one's work survives hitting the ceiling."""
         import src.collect.youtube_loader as yl
@@ -364,6 +454,39 @@ class TestQuotaExhaustion:
         yl.collect_youtube(products)
         yl.collect_youtube(products)
         assert asked == ["P1"], f"re-spent 100 quota units on a finished product: {asked}"
+
+    def test_limit_applies_to_remaining_products_not_the_whole_list(
+            self, monkeypatch, tmp_path):
+        """
+        Regression: `limit_products` sliced `products` BEFORE the resume filter,
+        so on any run after the first it sliced products that were already
+        attempted, found nothing to do, and printed "Cache hit" without spending
+        a single quota unit. `--limit 5` against 107 already-attempted products
+        collected nothing at all -- the exact opposite of the flag's purpose,
+        and silent.
+        """
+        import src.collect.youtube_loader as yl
+        monkeypatch.setattr(yl, "REQUEST_SLEEP", 0)
+        monkeypatch.setattr(yl, "YOUTUBE_CACHE", tmp_path / "youtube_cache.jsonl")
+        monkeypatch.setattr(yl, "YOUTUBE_PROGRESS", tmp_path / "youtube_progress.json")
+        monkeypatch.setattr(yl, "get_youtube_client", lambda: None)
+
+        asked: list[str] = []
+
+        def fake_collect(client, product_id, query, *a, **k):
+            asked.append(product_id)
+            return []
+
+        monkeypatch.setattr(yl, "collect_for_product", fake_collect)
+        products = [{"product_id": f"P{i}", "canonical_title": f"Thing {i}",
+                     "brand": "B"} for i in range(6)]
+
+        yl.collect_youtube(products, limit_products=2)
+        assert asked == ["P0", "P1"]
+
+        # The second run must move ON, not re-slice the same two.
+        yl.collect_youtube(products, limit_products=2)
+        assert asked == ["P0", "P1", "P2", "P3"]
 
     def test_zero_coverage_product_is_recorded(self, monkeypatch, tmp_path):
         """'No YouTube discussion' is a finding and must not be re-queried."""
@@ -461,6 +584,77 @@ class TestModelNumber:
 
     def test_none_when_absent(self):
         assert _model_number("Ceramic Cat Bowl") is None
+
+    def test_size_specs_are_not_model_numbers(self):
+        """
+        Regression from the first live run. '32-Inch' mixes letters and digits
+        and was being returned as the model code for the OmniMount sound bar
+        mount, whose real code (OCSBA) is pure alpha and invisible to the
+        heuristic. Returning None is strictly better than returning a
+        measurement: None falls through to the brand and word checks, whereas a
+        wrong "model number" is the strongest signal in video_is_relevant and
+        never matches anything.
+        """
+        assert _model_number(
+            "OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger") is None
+        assert _model_number("Verbatim CD-R Blank Discs 700MB 80-Minutes") != "700MB"
+        assert _model_number("3Pack 3ft iPhone Charger Cable") is None
+
+    def test_real_models_survive_the_spec_filter(self):
+        """The spec filter must not eat genuine codes that start with digits."""
+        assert _model_number("Planet Audio P9759B Single Din") == "P9759B"
+        assert _model_number("LG AN-MR21GC Magic Remote") == "AN-MR21GC"
+
+
+class TestRelevanceIgnoresSeparators:
+    """
+    Creators punctuate brand names however they like. Matching raw lowercase
+    substrings makes 'Omni-Mount' and 'OmniMount' different brands, and the
+    failure is silent and one-directional.
+    """
+
+    OMNIMOUNT = "OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger"
+
+    def test_the_case_the_live_run_rejected(self):
+        """
+        THE regression test. The spot-check's only rejection was this video,
+        which is about exactly this brand. All three checks failed at once and
+        two of them for reasons unrelated to relevance.
+        """
+        assert video_is_relevant(
+            "Amazing Omni-Mount TV Wall Mount Full Motion Articulation",
+            self.OMNIMOUNT, "OmniMount")
+
+    def test_hyphenated_model_matches_unhyphenated_title(self):
+        assert video_is_relevant("WH1000XM5 vs AirPods Max",
+                                 "Sony WH-1000XM5 Headphones", "Sony")
+
+    def test_spaced_brand_matches_solid_brand(self):
+        assert video_is_relevant("Sound Core Liberty 4 honest review",
+                                 "Soundcore Liberty 4 Earbuds", "Soundcore")
+
+    def test_still_rejects_a_genuinely_unrelated_video(self):
+        """
+        Permissive is not the same as useless. Ignoring separators must not
+        start accepting the cat videos this check exists to reject.
+        """
+        assert not video_is_relevant(
+            "CUTE CAT COMPILATION 2024 - try not to laugh",
+            "AUPET Cute Wish Cat Ceramic Bowl Set", "AUPET")
+
+    def test_plurals_still_match_via_the_substring_rule(self):
+        """
+        The word rule keeps its original SUBSTRING test and only GAINS the
+        squashed form as an extra way to hit, so nothing that used to pass can
+        now fail. Pinned because the tempting 'tidy-up' -- switching the word
+        rule to token matching so hyphens split cleanly -- would silently start
+        rejecting plurals, which is how roundup videos are matched.
+
+        Here 'webcam' hits inside 'webcams' and 'logitech' hits directly: two
+        distinctive words, so the roundup is kept.
+        """
+        assert video_is_relevant("top 5 logitech webcams compared 2024",
+                                 "Logitech C920 HD Pro Webcam", "Logitech")
 
 
 class TestLanguageGate:

@@ -1,0 +1,140 @@
+<svg viewBox="0 0 760 818" xmlns="http://www.w3.org/2000/svg" font-family="Georgia, 'Times New Roman', serif" role="img">
+<title>Truthified AI — how the system works</title>
+<desc>Eight steps in one downward flow: collect reviews from three platforms, match them to the same product, clean them, check every review, keep only the believable ones or refuse to score if too few remain, score six trust factors, combine into one Trust Score with a margin of error, and present it.</desc>
+
+<defs>
+  <marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#3d5560"/>
+  </marker>
+  <marker id="mr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#96412f"/>
+  </marker>
+</defs>
+
+<style>
+  .b   { fill:#ffffff; stroke:#3d5560; stroke-width:1.6; }
+  .src { fill:#eef3f5; stroke:#7794a1; stroke-width:1.4; }
+  .hi  { fill:#fdf3e3; stroke:#b06a1e; stroke-width:2.2; }
+  .no  { fill:#fbeeea; stroke:#96412f; stroke-width:1.8; }
+  .n   { font-size:12px; fill:#8299a3; font-weight:bold; }
+  .T   { font-size:17px; fill:#16262e; font-weight:bold; }
+  .s   { font-size:13px; fill:#5d757f; }
+  .sw  { font-size:13px; fill:#8a4f12; }
+  .sr  { font-size:13.5px; fill:#96412f; font-weight:bold; }
+  .lp  { stroke:#3d5560; stroke-width:1.8; fill:none; }
+  .l   { stroke:#3d5560; stroke-width:1.8; fill:none; marker-end:url(#m); }
+  .lr  { stroke:#96412f; stroke-width:1.6; fill:none; marker-end:url(#mr); stroke-dasharray:6 4; }
+</style>
+
+<!-- 1 -->
+<text class="n" x="30" y="38">1</text>
+<rect class="src" x="52" y="20" width="200" height="52" rx="4"/>
+<text class="T" x="152" y="43" text-anchor="middle">Amazon</text>
+<text class="s" x="152" y="61" text-anchor="middle">shop reviews</text>
+
+<rect class="src" x="272" y="20" width="200" height="52" rx="4"/>
+<text class="T" x="372" y="43" text-anchor="middle">YouTube</text>
+<text class="s" x="372" y="61" text-anchor="middle">video comments</text>
+
+<rect class="src" x="492" y="20" width="200" height="52" rx="4"/>
+<text class="T" x="592" y="43" text-anchor="middle">Reddit</text>
+<text class="s" x="592" y="61" text-anchor="middle">forum discussion</text>
+
+<path class="lp" d="M152,72 L152,90"/>
+<path class="lp" d="M372,72 L372,90"/>
+<path class="lp" d="M592,72 L592,90"/>
+<path class="lp" d="M152,90 L592,90"/>
+<path class="l"  d="M372,90 L372,104"/>
+
+<!-- 2 -->
+<text class="n" x="30" y="132">2</text>
+<rect class="b" x="152" y="106" width="440" height="52" rx="4"/>
+<text class="T" x="372" y="130" text-anchor="middle">Match them to the same product</text>
+<text class="s" x="372" y="148" text-anchor="middle">each site names the product differently</text>
+<path class="l" d="M372,158 L372,186"/>
+
+<!-- 3 -->
+<text class="n" x="30" y="212">3</text>
+<rect class="b" x="152" y="188" width="440" height="52" rx="4"/>
+<text class="T" x="372" y="212" text-anchor="middle">Clean and standardise</text>
+<text class="s" x="372" y="230" text-anchor="middle">remove markup, drop duplicates and unreadable text</text>
+<path class="l" d="M372,240 L372,268"/>
+
+<!-- 4 -->
+<text class="n" x="30" y="294">4</text>
+<rect class="b" x="52" y="270" width="640" height="98" rx="4"/>
+<text class="T" x="372" y="294" text-anchor="middle">Check every single review</text>
+<text class="s" x="372" y="312" text-anchor="middle">five independent checks, one review at a time</text>
+<rect class="src" x="66" y="322" width="118" height="34" rx="3"/>
+<text class="s" x="125" y="343" text-anchor="middle">Is it positive?</text>
+<rect class="src" x="192" y="322" width="118" height="34" rx="3"/>
+<text class="s" x="251" y="343" text-anchor="middle">About what?</text>
+<rect class="src" x="318" y="322" width="118" height="34" rx="3"/>
+<text class="s" x="377" y="343" text-anchor="middle">Is it fake?</text>
+<rect class="src" x="444" y="322" width="118" height="34" rx="3"/>
+<text class="s" x="503" y="343" text-anchor="middle">Is it paid?</text>
+<rect class="src" x="570" y="322" width="112" height="34" rx="3"/>
+<text class="s" x="626" y="343" text-anchor="middle">Who wrote it?</text>
+<path class="l" d="M372,368 L372,396"/>
+
+<!-- 5 -->
+<text class="n" x="30" y="422">5</text>
+<rect class="b" x="152" y="398" width="440" height="52" rx="4"/>
+<text class="T" x="372" y="422" text-anchor="middle">Keep only the believable ones</text>
+<text class="s" x="372" y="440" text-anchor="middle">likely fake or paid reviews are set aside</text>
+
+<path class="lr" d="M592,424 L664,424 L664,470"/>
+<rect class="no" x="576" y="472" width="176" height="52" rx="4"/>
+<text class="sr" x="664" y="494" text-anchor="middle">Too few left?</text>
+<text class="sr" x="664" y="512" text-anchor="middle">Give no score.</text>
+<text class="s" x="664" y="542" text-anchor="middle">Saying “not enough</text>
+<text class="s" x="664" y="558" text-anchor="middle">evidence” is honest.</text>
+
+<path class="l" d="M372,450 L372,478"/>
+
+<!-- 6 -->
+<text class="n" x="30" y="504">6</text>
+<rect class="b" x="52" y="480" width="480" height="122" rx="4"/>
+<text class="T" x="292" y="504" text-anchor="middle">Score six things about the evidence</text>
+<rect class="src" x="66" y="516" width="146" height="34" rx="3"/>
+<text class="s" x="139" y="537" text-anchor="middle">f1  Is it genuine?</text>
+<rect class="src" x="220" y="516" width="146" height="34" rx="3"/>
+<text class="s" x="293" y="537" text-anchor="middle">f2  Who wrote it?</text>
+<rect class="src" x="374" y="516" width="146" height="34" rx="3"/>
+<text class="s" x="447" y="537" text-anchor="middle">f3  Is it paid?</text>
+<rect class="src" x="66" y="556" width="146" height="34" rx="3"/>
+<text class="s" x="139" y="577" text-anchor="middle">f4  Platforms agree?</text>
+<rect class="src" x="220" y="556" width="146" height="34" rx="3"/>
+<text class="s" x="293" y="577" text-anchor="middle">f5  Natural timing?</text>
+<rect class="src" x="374" y="556" width="146" height="34" rx="3"/>
+<text class="s" x="447" y="577" text-anchor="middle">f6  Enough of it?</text>
+<path class="l" d="M292,602 L292,630"/>
+
+<!-- 7 -->
+<text class="n" x="30" y="656">7</text>
+<rect class="hi" x="112" y="632" width="360" height="70" rx="4"/>
+<text class="T" x="292" y="658" text-anchor="middle">Combine into one Trust Score</text>
+<text class="sw" x="292" y="678" text-anchor="middle">0 – 100, with a margin of error</text>
+<text class="sw" x="292" y="694" text-anchor="middle">and a breakdown of what caused it</text>
+
+
+<!-- 8 -->
+<text class="n" x="30" y="764">8</text>
+<rect class="src" x="52" y="740" width="200" height="58" rx="4"/>
+<text class="T" x="152" y="765" text-anchor="middle">Dashboard</text>
+<text class="s" x="152" y="784" text-anchor="middle">score and reasons</text>
+
+<rect class="src" x="272" y="740" width="200" height="58" rx="4"/>
+<text class="T" x="372" y="765" text-anchor="middle">Ask questions</text>
+<text class="s" x="372" y="784" text-anchor="middle">answers use real reviews</text>
+
+<rect class="src" x="492" y="740" width="200" height="58" rx="4"/>
+<text class="T" x="592" y="765" text-anchor="middle">Suggestions</text>
+<text class="s" x="592" y="784" text-anchor="middle">better alternatives</text>
+
+<path class="lp" d="M292,702 L292,720"/>
+<path class="lp" d="M152,720 L592,720"/>
+<path class="l"  d="M152,720 L152,738"/>
+<path class="l"  d="M372,720 L372,738"/>
+<path class="l"  d="M592,720 L592,738"/>
+</svg>

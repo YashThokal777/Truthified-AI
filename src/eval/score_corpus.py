@@ -130,16 +130,30 @@ def describe_disagreement(units: list[OpinionUnit]) -> Optional[dict]:
     The arithmetic behind one product's f4, unpacked. f4 alone is a number
     between 0 and 1; what makes it reportable is being able to say WHICH source
     disagrees and in which direction.
+
+    BOTH bases are reported, and they are not interchangeable:
+
+      `distributions`  three-bin, including neutral. The READING view -- what a
+                       person needs to see to understand the product, and the
+                       only place the neutral rate f4 sets aside is visible.
+      `directions`     two-bin, neutral abstaining. The basis f4 is COMPUTED on.
+
+    `js_distance` is measured on `directions`, not on `distributions`. Computing
+    it on the three-bin view would put a divergence next to an f4 that does not
+    follow from it -- the reader would check exp(-d/D0) against the printed f4,
+    find it does not reconcile, and be right to distrust both numbers.
     """
     credible = F.credible_subset(units)
     dists = F.source_sentiment_distributions(credible)
-    if len(dists) < 2:
+    directions = F.source_direction_distributions(credible)
+    if len(directions) < 2:
         return None
-    keys = sorted(dists)
-    pairs = [(a, b, F.jensen_shannon_distance(dists[a], dists[b]))
+    keys = sorted(directions)
+    pairs = [(a, b, F.jensen_shannon_distance(directions[a], directions[b]))
              for i, a in enumerate(keys) for b in keys[i + 1:]]
     return {
         "distributions": {k: list(v) for k, v in dists.items()},
+        "directions": {k: list(v) for k, v in directions.items()},
         "pairs": [{"a": a, "b": b, "js_distance": d} for a, b, d in pairs],
         "f4": F.f4_cross_platform_agreement(credible),
     }
@@ -229,13 +243,20 @@ def main(limit: Optional[int] = None) -> int:
         by_f4 = sorted((r for r in scored if r["factors"].get("f4") is not None),
                        key=lambda r: r["factors"]["f4"])
         print("\n  most cross-platform disagreement:")
+        print("    'dir' is the two-bin basis f4 is computed on -- neutral mass")
+        print("    abstains rather than counting as a third position. The three-bin")
+        print("    figures are shown because the neutral rate f4 sets aside is")
+        print("    something a reader must be able to see, not because f4 uses it.")
         for r in by_f4[:5]:
             d = r["disagreement"]
             ts = "" if r["trust_score"] is None else f"  TS={r['trust_score']:.1f}"
             print(f"    {r['product_id']}  f4={r['factors']['f4']:.3f}{ts}")
+            directions = d.get("directions", {})
             for src, dist in sorted(d["distributions"].items()):
+                dir_ = directions.get(src)
+                dir_s = "" if dir_ is None else f"   dir pos {dir_[0]:.2f} / neg {dir_[1]:.2f}"
                 print(f"        {src:<9} {_fmt_dist(tuple(dist))}"
-                      f"  (n={r['n_credible_per_source'].get(src, 0)})")
+                      f"  (n={r['n_credible_per_source'].get(src, 0)}){dir_s}")
         print("\n  least:")
         for r in by_f4[-3:]:
             print(f"    {r['product_id']}  f4={r['factors']['f4']:.3f}")

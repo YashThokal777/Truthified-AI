@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # collector runs.
 SOURCE_CACHES = {
     "amazon": "raw_cache.jsonl",
+    "flipkart": "flipkart_cache.jsonl",
     "youtube": "youtube_cache.jsonl",
     "reddit": "reddit_cache.jsonl",
 }
@@ -278,9 +279,27 @@ def audit_next_steps(missing, corpus) -> None:
             diag = None
     if diag and diag.get("usable_rate", 1.0) < 0.5:
         pct = diag["usable_rate"] * 100
-        steps.append((f"Fix YouTube collection quality ({pct:.0f}% of units usable)",
-                      "relevanceLanguage=en + verify video title before spending "
-                      "quota; see src/eval/diagnose_f4.py", "3-5 h",
+        comp = diag.get("youtube_composition", {})
+        yt_total = diag.get("youtube_units", 0) or 1
+        no_mention_pct = 100 * comp.get("no_product_mention", 0) / yt_total
+        # relevanceLanguage=en + video_is_relevant() (commit b635a17, 2026-07-28)
+        # already ship in src/collect/youtube_loader.py -- confirmed 2026-08-01,
+        # both not_english and non_latin_script read 0.0% after
+        # `python -m src.collect.clean_youtube_cache` purged the 633 legacy
+        # records collected before that commit. The language/video-relevance
+        # gate is DONE; what is left is comments on an on-topic VIDEO that
+        # still do not mention the product (no_product_mention, the largest
+        # single category). That is not a quick regex fix -- see
+        # diagnose_f4.py's own conclusion: the real fix is product resolution
+        # (src/resolve/, not wired into this pipeline yet), not a per-comment
+        # keyword filter, which risks discarding genuine opinion that just
+        # does not repeat the product name.
+        steps.append((f"Improve YouTube usable rate ({pct:.0f}% of units usable)",
+                      f"language + video-relevance gate already shipped and the cache "
+                      f"is clean (0% non-English); remaining loss is "
+                      f"{no_mention_pct:.0f}% 'no_product_mention' -- wire up "
+                      "src/resolve/ product resolution rather than adding another "
+                      "regex filter; see src/eval/diagnose_f4.py", "sizeable -- resolution isn't built yet",
                       f"{100 - pct:.0f}% of every remaining quota-day is currently "
                       "spent on units that get discarded, and the discards are what "
                       "make f4 look like disagreement"))

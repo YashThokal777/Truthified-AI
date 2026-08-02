@@ -1,0 +1,136 @@
+<svg viewBox="0 0 920 672" xmlns="http://www.w3.org/2000/svg" font-family="Georgia, 'Times New Roman', serif" role="img">
+<title>Why cross-platform disagreement is a credibility signal</title>
+<desc>A worked example on product B00007AP2O. Amazon's 173 reviews are 58 percent positive while YouTube's 19 comments are 10 percent positive. The Jensen-Shannon distance between these distributions is 0.459, giving f4 equal to 0.270, whereas the conventional one-minus-JSD form would report 0.93 and conceal the disagreement.</desc>
+
+<defs>
+  <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#33454f"/>
+  </marker>
+</defs>
+
+<style>
+  .box  { fill:#ffffff; stroke:#5b7683; stroke-width:1.2; }
+  .panel{ fill:#eef3f5; stroke:#c2d3da; stroke-width:1; }
+  .warn { fill:#fbeeea; stroke:#96412f; stroke-width:1.4; }
+  .good { fill:#fdf3e3; stroke:#b06a1e; stroke-width:1.6; }
+  .quote{ fill:#f8fafb; stroke:#a8bcc5; stroke-width:1; }
+  .h    { font-size:15px; fill:#1e2f38; font-weight:bold; }
+  .tb   { font-size:13px; fill:#1e2f38; font-weight:bold; }
+  .t    { font-size:12.5px; fill:#1e2f38; }
+  .ts   { font-size:10.5px; fill:#5d757f; }
+  .tk   { font-size:10.5px; fill:#33454f; }
+  .ti   { font-size:11.5px; fill:#44606c; font-style:italic; }
+  .tm   { font-size:12px; fill:#33454f; font-family:'DejaVu Sans Mono','Courier New',monospace; }
+  .tw   { font-size:12px; fill:#96412f; font-weight:bold; }
+  .tg   { font-size:12px; fill:#8a4f12; font-weight:bold; }
+  .ln   { stroke:#33454f; stroke-width:1.3; fill:none; marker-end:url(#a1); }
+  .lnj  { stroke:#33454f; stroke-width:1.3; fill:none; }
+  .bpos { fill:#4f8271; } .bneu { fill:#c9d5da; } .bneg { fill:#9c5a49; }
+</style>
+
+<text class="h" x="24" y="26">The same product. Two platforms. Two different stories.</text>
+<text class="ts" x="24" y="44">Measured on product B00007AP2O — 173 Amazon reviews, 19 YouTube comments. Review text is illustrative; the distributions are as computed.</text>
+
+<!-- ============ AMAZON ============ -->
+<rect class="panel" x="24" y="58" width="404" height="222" rx="4"/>
+<text class="tb" x="40" y="80">AMAZON  ·  marketplace listing</text>
+<text class="ts" x="40" y="96">a positive review converts directly into revenue    lambda = 0.50</text>
+
+<rect class="quote" x="40" y="106" width="372" height="36" rx="3"/>
+<text class="ti" x="52" y="122">“Works exactly as described, great value,</text>
+<text class="ti" x="52" y="136">would definitely buy again.”</text>
+
+<text class="ts" x="40" y="162">weighted sentiment distribution  Q_amazon</text>
+<rect class="bpos" x="40" y="170" width="216" height="18"/>
+<rect class="bneu" x="256" y="170" width="88" height="18"/>
+<rect class="bneg" x="344" y="170" width="68" height="18"/>
+<rect class="bpos" x="40" y="196" width="9" height="9"/>
+<text class="tk" x="54" y="204">58.2% positive</text>
+<rect class="bneu" x="152" y="196" width="9" height="9"/>
+<text class="tk" x="166" y="204">23.6% neutral</text>
+<rect class="bneg" x="266" y="196" width="9" height="9"/>
+<text class="tk" x="280" y="204">18.3% negative</text>
+
+<text class="tm" x="40" y="228">Q_amazon = (0.582, 0.236, 0.183)</text>
+<text class="ts" x="40" y="248">173 credible units · verified-purchase flags available</text>
+<text class="ts" x="40" y="263">the platform reports this product at 4.5 stars</text>
+
+<!-- ============ YOUTUBE ============ -->
+<rect class="panel" x="24" y="292" width="404" height="222" rx="4"/>
+<text class="tb" x="40" y="314">YOUTUBE  ·  audience comment</text>
+<text class="ts" x="40" y="330">creators monetise; commenters mostly do not    lambda = 0.56</text>
+
+<rect class="quote" x="40" y="340" width="372" height="36" rx="3"/>
+<text class="ti" x="52" y="356">“Mine started cutting out after about four</text>
+<text class="ti" x="52" y="370">months. Anyone else had this?”</text>
+
+<text class="ts" x="40" y="396">weighted sentiment distribution  Q_youtube</text>
+<rect class="bpos" x="40" y="404" width="38" height="18"/>
+<rect class="bneu" x="78" y="404" width="239" height="18"/>
+<rect class="bneg" x="317" y="404" width="95" height="18"/>
+<rect class="bpos" x="40" y="430" width="9" height="9"/>
+<text class="tk" x="54" y="438">10.1% positive</text>
+<rect class="bneu" x="152" y="430" width="9" height="9"/>
+<text class="tk" x="166" y="438">64.3% neutral</text>
+<rect class="bneg" x="266" y="430" width="9" height="9"/>
+<text class="tk" x="280" y="438">25.6% negative</text>
+
+<text class="tm" x="40" y="462">Q_youtube = (0.101, 0.643, 0.256)</text>
+<text class="ts" x="40" y="482">19 credible units · weak verification signals</text>
+<text class="ts" x="40" y="497">no rating exists on this platform</text>
+
+<!-- merge arrows -->
+<path class="lnj" d="M428,179 L457,179"/>
+<path class="lnj" d="M428,413 L457,413"/>
+<path class="lnj" d="M457,179 L457,413"/>
+<path class="ln"  d="M457,168 L486,168"/>
+<path class="lnj" d="M457,179 L457,168"/>
+
+<!-- ============ COMPUTATION ============ -->
+<rect class="box" x="486" y="70" width="410" height="196" rx="4"/>
+<text class="tb" x="502" y="92">Measure the disagreement</text>
+<text class="ts" x="502" y="114">Two-bin direction form — neutral mass abstains in proportion</text>
+<text class="ts" x="502" y="128">to its size rather than counting as a third position.</text>
+<text class="tm" x="502" y="153">d_JS  =  sqrt( JSD( Q_amazon, Q_youtube ) )</text>
+<text class="tm" x="502" y="175">      =  0.4589</text>
+<text class="ts" x="502" y="199">Mapped through an exponential decay so the measure never</text>
+<text class="ts" x="502" y="213">saturates and keeps gradient across the whole range:</text>
+<text class="tm" x="502" y="239">f4  =  exp( - d_mean / 0.35 )</text>
+<text class="tm" x="502" y="257">    =  0.270</text>
+
+<!-- contrast -->
+<rect class="warn" x="486" y="284" width="410" height="106" rx="4"/>
+<text class="tw" x="502" y="306">What the conventional formulation would report</text>
+<text class="tm" x="502" y="331">1 - JSD  =  0.93</text>
+<text class="t"  x="502" y="353">“the platforms agree”</text>
+<text class="ts" x="502" y="372">One says 58% positive, the other 10%. A measure</text>
+<text class="ts" x="502" y="385">returning 0.93 here cannot discriminate at all.</text>
+
+<rect class="good" x="486" y="402" width="410" height="92" rx="4"/>
+<text class="tg" x="502" y="424">What this project reports instead</text>
+<text class="tm" x="502" y="449">f4  =  0.270</text>
+<text class="t"  x="502" y="471">“the platforms disagree sharply”</text>
+<text class="ts" x="502" y="487">The disagreement is preserved, and it lowers the Trust Score.</text>
+
+<!-- ============ BOTTOM ============ -->
+<rect class="panel" x="24" y="530" width="872" height="122" rx="4"/>
+<text class="tb" x="40" y="552">Why this is a credibility signal and not merely noise</text>
+
+<rect class="box" x="40" y="564" width="270" height="72" rx="3"/>
+<text class="t" x="52" y="584">Incentives are asymmetric</text>
+<text class="ts" x="52" y="602">Five stars on a marketplace listing turn</text>
+<text class="ts" x="52" y="616">into a sale. The same praise in anonymous</text>
+<text class="ts" x="52" y="630">discussion earns nobody anything.</text>
+
+<rect class="box" x="326" y="564" width="270" height="72" rx="3"/>
+<text class="t" x="338" y="584">So divergence is informative</text>
+<text class="ts" x="338" y="602">When the high-incentive source is</text>
+<text class="ts" x="338" y="616">systematically rosier than the low-incentive</text>
+<text class="ts" x="338" y="630">one, that gap is evidence about the evidence.</text>
+
+<rect class="good" x="612" y="564" width="270" height="72" rx="3"/>
+<text class="tg" x="624" y="584">No platform reports this</text>
+<text class="ts" x="624" y="602">A star rating is computed within a single</text>
+<text class="ts" x="624" y="616">platform and therefore cannot express it.</text>
+<text class="ts" x="624" y="630">This is the project's central contribution.</text>
+</svg>

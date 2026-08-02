@@ -17,7 +17,15 @@ from src.trust.constants import N_MIN
 
 
 def row_id(unit: OpinionUnit) -> str:
-    key = f"{unit.product_id}|{unit.author_hash}|{unit.timestamp.isoformat()}"
+    # `timestamp` is Optional and the Flipkart source has none at all, so this
+    # cannot call .isoformat() unguarded -- it raised AttributeError for every
+    # Flipkart unit. Note the consequence for uq_opinion_unit_identity: Postgres
+    # treats NULLs as DISTINCT in a unique constraint, so that constraint cannot
+    # deduplicate timestamp-less rows. It does not need to. Flipkart author
+    # hashes are synthesised per review and are already unique, and exact
+    # duplicate TEXT is caught by the text_hash check below.
+    stamp = unit.timestamp.isoformat() if unit.timestamp is not None else "no-timestamp"
+    key = f"{unit.product_id}|{unit.author_hash}|{stamp}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 

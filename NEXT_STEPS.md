@@ -11,11 +11,18 @@ it previously read only the Amazon one and was reporting "single source" with
 |---|---|
 | Corpus | **55,181 units, 300 products** — 52,000 Amazon + 3,181 YouTube |
 | Scorable products | **254 of 300** (>= `N_MIN` = 20 units) |
-| f4-eligible products | **46 of 300** (>= `N_SRC` = 10 units in 2+ sources) |
+| f4-eligible products | **33 of 300** (>= `N_SRC` = 10 *directional* units in 2+ sources) |
 | Factors built | f2, f4, f5, f6 (+ f1 on a placeholder) |
 | Factors not built | f1 detector, f3 sponsorship (and f3 has ~nothing to measure — see step 4) |
+| Factors **not reportable** | **f3, f5** — f5's basis is fixed, its calibration is not |
 | Models with **measured** accuracy | **sentiment (E3a, passed)** |
-| Tests | 280 passing |
+| Tests | 315 passing |
+
+**Changed 2026-07-28 (later):** f5's basis and f4's neutral treatment are both
+decided and implemented; see the two sections marked **RESOLVED** below. f4 is
+now reportable with its caveats stated. The YouTube collector's `--limit` flag
+had a bug that made every resumed run a no-op — also fixed, and it is why the
+spot-check had not actually run.
 
 Both of the blockers that dominated this file a day ago are gone. The corpus is
 real, and a second source exists. Two new things replace them, one good and one
@@ -127,6 +134,11 @@ style property, not a product property.
 `docs/verify_trust_math.py` still passes 82 checks -- they are arithmetic over
 contaminated input.
 
+> **Superseded 2026-07-28.** The numbers in this section are the *three-bin*
+> ones and are kept because they are the evidence for the redefinition. f4 is
+> now two-bin (see **RESOLVED** below) and *is* reportable, with its caveats.
+> The live figures are median 0.624 over 33 products.
+
 ### The connection worth noticing
 
 This is the *same failure shape* as the ECE bug, twice in one night: neutral
@@ -145,6 +157,196 @@ So `f4_two_bin` in `diagnose_f4.py` is a **diagnostic, not a proposed
 redefinition**. Deciding whether f4 should be two-bin is a modelling decision,
 and it is yours to make, not something to slip in because it improves the
 numbers.
+
+## RESOLVED 2026-07-28: f4 is two-bin, and neutral mass abstains
+
+**Decision: two-bin — but implemented as marginalisation, not as dropping the
+neutral units.** The deciding evidence was not that the numbers improve. It was
+this, measured over the 46 then-eligible products:
+
+```
+neutral rate     amazon   mean 0.159   sd 0.044
+                 youtube  mean 0.478   sd 0.140
+
+corr(amazon neutral rate, youtube neutral rate)  =  -0.032
+```
+
+**The correlation is the finding.** If "this product provokes no strong opinion"
+were a property of the *product*, both platforms would see it on the *same*
+products. They see it on unrelated ones. What the neutral bin carries is a 3x
+platform level offset, which adds a roughly constant divergence floor to every
+score — and a constant offset that looks like signal is worse than noise.
+
+The construct argument matters more than the correlation, though, and it is what
+makes this a redefinition rather than a tuning choice. f4 asks whether
+independent sources **corroborate** one another — whether they agree on the
+*direction* of the verdict. **Abstention is not contradiction.** A source that
+declines to take a position is not saying the opposite of one that does, and
+three-bin JSD scored it as though it were. That is a category error, not a
+threshold that needed moving.
+
+**Not implemented as "drop the neutral units".** Renormalising each unit to
+(pos, neg) first — which is what `f4_two_bin` in the diagnostic does — would give
+a 95%-neutral unit the same vote as a confident one, trading the platform
+artefact for a noise-amplification one. Aggregating first and normalising once
+means each unit's neutral mass abstains *in proportion to its size*:
+
+```
+Q_s = ( sum_u omega(u) P_u(pos),  sum_u omega(u) P_u(neg) ),  normalised
+```
+
+i.e. P(valence | the unit expressed a valence). A 95%-neutral unit contributes
+5% of a vote. That is the natural marginalisation, not a heuristic.
+
+**The gate moved with the basis, and this is the part that costs something.**
+`N_SRC` now counts **effective directional units**, `sum_u (pos + neg)` — "how
+many units' worth of expressed valence is there", not how many units exist. A
+source with 30 units that are 95% neutral supplies 1.5 units of direction and
+must not clear a gate meant to guarantee 10.
+
+```
+f4-eligible products    46  ->  33      (13 lost to the directional gate)
+f4  three-bin           median 0.354   mean 0.400   sd 0.150
+f4  two-bin             median 0.624   mean 0.652   sd 0.192
+corr(three-bin, two-bin) = +0.705       -- it re-ranks products, so this is a
+                                           real redefinition, not a rescaling
+```
+
+Losing 13 products is the honest outcome: they never had ten units' worth of
+directional opinion on YouTube, and the three-bin form was hiding that behind
+neutral mass. Better spread (sd 0.150 -> 0.192) is a consequence, not the reason.
+
+**The qualitative check is the one worth putting in the report.** The most
+"disagreeing" product is no longer one where YouTube is 73% neutral. It is:
+
+```
+B09DRXBKVG   f4=0.274   amazon  pos 0.48 / neu 0.21 / neg 0.31
+                        youtube pos 0.07 / neu 0.40 / neg 0.54
+```
+
+Amazon mildly positive, YouTube clearly negative. That is a real cross-platform
+contradiction, and it is what f4 exists to find.
+
+**CAVEAT THAT MUST TRAVEL WITH THIS.** Two-bin closes the route by which
+unreadable text inflated *disagreement* — an English model returns a
+confident-looking `neutral` on Hinglish. It does **not** close the off-topic
+route: *"great video!"* scores **positive**, so an off-topic comment now inflates
+false **agreement** instead. That is subtler and more dangerous than the failure
+it replaces, because it pushes f4 up rather than down and nothing looks wrong.
+**Collection quality matters more under this basis, not less.** The three-bin
+distributions are still computed and still reported for exactly this reason — a
+reader must be able to see the neutral rate that f4 set aside.
+
+Pinned by `tests/test_factors.py::TestF4NeutralIsAbstention`.
+
+## f5 pools two incompatible time windows
+
+`python -m src.eval.diagnose_f5` (new, +14 tests).
+
+f5 penalises bursty arrival on the theory that a sudden cluster of praise is a
+review campaign. It computes burstiness over the **pooled** credible set --
+every source's timestamps in one stream. But the sources do not occupy the same
+window. Amazon accumulates from launch over years; YouTube comments cluster
+around whenever a review video was uploaded. Pooling leaves a gap in the middle,
+and burstiness reads that gap as a campaign.
+
+```
+burstiness    amazon only    0.319       youtube only   0.396
+              POOLED         0.581
+
+superadditivity (pooled - mean of its own sources)   +0.223 in 39/46 products
+conservative  (pooled - worst single source)         +0.085 in 28/46 products
+```
+
+**Burstiness cannot legitimately appear from combining two streams that each
+lack it.** Pooled exceeds the mean of the very sources being pooled in 85% of
+products. That is arithmetic on how the corpus was collected, not a property of
+any product.
+
+The diagnostic reports both bases deliberately. The conservative one --
+`pooled - max(sources)` -- reads "+0.085, no material problem" and is
+**misleading**, because taking the max lets one independently bursty source mask
+the effect. The superadditivity test against the mean is the one that answers the
+actual question. An earlier version of the tool reported only the conservative
+figure and returned the wrong verdict; `tests/test_diagnose_f5.py` now pins both,
+plus a control (two co-temporal streams interleaving uniformly must **not** fire)
+and a bound (phase offset must inflate far less than window separation, or the
+diagnostic cannot tell them apart).
+
+### Two problems, and the second limits the fix
+
+**1. The basis is wrong. — RESOLVED 2026-07-28.** The fix mirrors what f4 already
+does correctly: f4 never pools sources, it *compares* them. Compute f5 per
+source, then combine. Implemented in `f5_temporal_consistency`.
+
+```
+f5  pooled (old)                      mean 0.252   median 0.264
+f5  per-source, evidence-weighted     mean 0.354   median 0.363   max 0.532
+```
+
+The artefact was worth **+0.102** of f5.
+
+**Combined by evidence mass, not by max or by plain mean** — this was the one
+real choice inside the fix, and both alternatives are wrong in an instructive way:
+
+- **max ("worst source wins")** would mean adding a source can only ever *lower*
+  f5, so a product would score worse for being better covered. That is the same
+  class of collection artefact being removed, reintroduced through the back door.
+- **a plain mean** would give a barely-qualifying 10-comment stream the same say
+  as 3,000 Amazon reviews — and the small stream's burstiness estimate is the far
+  noisier of the two.
+
+Weighting by `sum(omega)` — the same weight used for f2, f3 and the source
+sentiment distributions — makes each source count for as much of the evidence
+base as it actually is, and approximately down-weights the noisiest estimates for
+free. Note this is deliberately *different* from f5's existing internal rule,
+which takes the **worse** of {all units, positive-only}: those are two views of
+one stream, always exactly two, so there is no source-count bias to worry about.
+
+A new per-source gate `F5_SRC_MIN = 10` matches `N_SRC` for the same reason —
+below it a per-source burstiness estimate is noise, and admitting it would trade
+the pooling artefact for a small-sample one. Consequence: a product with 8 Amazon
++ 8 YouTube units now returns **None** where the pooled version returned a
+number. That number was the artefact.
+
+Pinned by `tests/test_factors.py::TestF5PerSourceBasis`, including the direct
+regression: two sources each perfectly regular internally, separated by a
+multi-year gap, must not read as bursty. `diagnose_f5.py` is kept and still
+computes the pooled basis, so it remains the standing witness — if pooling comes
+back, the gap between the diagnostic and production f5 closes.
+
+**2. That is not sufficient — STILL OPEN.** Per-source f5 is **0.354** on
+average, min 0.131, and nothing scores above **0.532**. A factor that says
+"everything is suspicious" is not discriminating. Real review arrival is
+genuinely bursty -- launches, sales, holiday spikes, review-solicitation emails
+-- and the burstiness/spike thresholds were set on synthetic data with smooth
+arrival, so they flag all of it. **This is now the only thing standing between
+f5 and being reportable.**
+
+So f5 needs a basis fix **and** a recalibration against the observed arrival
+distribution. Do not report f5 until both are done. Note that recalibrating
+against real data has a trap of its own: if you tune thresholds until the
+distribution looks reasonable, you have defined "normal" as "whatever this corpus
+does", which assumes the corpus is clean. State whatever calibration target you
+choose and why.
+
+### The standing pattern
+
+Three factors, three different upstream data problems, all invisible until the
+pipeline ran on real data:
+
+| factor | problem | kind | status |
+|---|---|---|---|
+| f3 | target population removed by FTC policy in 2016 | nothing to measure | open (step 4) |
+| f4 | 74% of YouTube units unusable | contaminated input | basis resolved; collection fixes pending live verification |
+| f5 | pools two non-overlapping time windows | contaminated basis | **basis fixed**; calibration open |
+
+**The factor arithmetic has been correct throughout** -- `verify_trust_math.py`
+passes 82 checks and has never failed. Every problem is in the data reaching the
+formula. That is worth a paragraph in the report: it is the honest version of
+"we built it, then found out what it actually does", and it is a stronger result
+than a clean run would have been, because a clean run on this corpus would have
+meant the diagnostics were not looking hard enough.
 
 ## Order of work (revised)
 
@@ -173,22 +375,142 @@ future collection puts in the cache; they do not touch f4's definition.
    the population that needed catching. The gate had to go on the comment, not
    the search.
 
-   **Still to verify:** the relevance check has never run against the live API.
-   The 34.5% `no_product_mention` figure was measured on cached text, but the
-   title filter operates on data that is not in the cache, so its real yield is
-   unmeasured. Run with `--limit 5` first and read the
-   `skipped off-topic video` lines before spending a full quota day.
+   **VERIFIED against the live API 2026-07-28 — and it found a false reject.**
+   The `--limit 5` run produced exactly one `skipped off-topic video` line, and
+   the skip was wrong:
+
+   ```
+   product  OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger
+   skipped  "Amazing Omni-Mount TV Wall Mount Full Motion Articulation (S…"
+   ```
+
+   That video is about this brand. All three checks failed at once, two of them
+   for reasons with nothing to do with relevance:
+
+   1. **The model number was a size spec.** `_model_number` returned `'32-Inch'`
+      — it takes the first token mixing letters and digits, and the real code
+      (`OCSBA`) is pure alpha, so the heuristic cannot see it. A wrong model
+      number is worse than none: it is the *strongest* signal in the check and
+      simply never matches, whereas `None` falls through to the brand and word
+      tests. Spec tokens are now excluded, so this returns `None`.
+   2. **`'omnimount'` is not a substring of `'omni-mount'`.** Creators punctuate
+      brand names however they like. Brand and model are now matched on a
+      squashed form with all non-alphanumerics removed.
+   3. Only one distinctive word hit (`mount`), so the fallback could not save it.
+
+   The word rule was deliberately **not** changed to token matching, tempting as
+   it looks for the hyphen problem — that would silently start rejecting plurals
+   (`webcam` no longer matching `webcams`), which is how roundup videos match. It
+   keeps its substring test and merely gains the squashed form as an extra way to
+   hit, so the change is **monotone more permissive** and nothing that passed
+   before can now fail. That is the safe direction for a filter whose false
+   rejects cost a product its entire second source.
+
+   Pinned by `TestRelevanceIgnoresSeparators` and
+   `TestModelNumber::test_size_specs_are_not_model_numbers`.
+
+   **The other four products in the spot-check yielded 0 units for legitimate
+   reasons** — comments disabled on two, no usable comments on the others. That
+   is real source coverage, not a collector fault. `B00DLKE8C2` was released from
+   the progress file so the fixed check gets to retry it; the rest were left
+   marked, because re-running them would just re-fail at 100 quota units each.
 
    This is a stopgap in the right place, not a replacement for `src/resolve/`.
 
-**2. Decide the f4 neutral question.** Two-bin, three-bin, or three-bin with a
-per-source neutral-rate correction. Whichever you pick, state it in the report
-with the evidence above -- an examiner who finds a 70% neutral rate unexplained
-is far worse than one who reads that you found and measured it.
+   **`--limit` was broken, and it is why this had not been verified.**
+   `limit_products` sliced the *product* list **before** the resume filter, so on
+   every run after the first it sliced products that were already attempted,
+   found nothing to do, printed `Cache hit`, and spent no quota at all. With 107
+   products attempted and the E5 ordering putting the same ones in front,
+   `--limit 5` was a guaranteed no-op. Now applied after the resume filter.
+   Pinned by `test_limit_applies_to_remaining_products_not_the_whole_list`.
 
-**3. Resume YouTube collection** once 2 is settled and 1 is spot-checked.
-`python -m src.collect.youtube_loader --limit 5` first, then the full run.
-193 products left, quota-bound, ~2-3 days.
+   **There is a second daily quota, and it is the binding one.** Discovered
+   2026-07-28 when the spot-check finally made a live call:
+
+   ```
+   HTTP 429   reason: rateLimitExceeded
+   "Quota exceeded for quota metric 'Search Queries'
+    and limit 'Search Queries per day'"
+   ```
+
+   At that moment `videos.list` (1 unit) still succeeded, which proves the two
+   ceilings are independent — the 10,000-unit budget had room and search alone
+   was blocked. Since exactly one `search.list` call is made per product,
+   **searches/day is products/day**, and that is the real limiter rather than the
+   unit arithmetic. The two happen to coincide at ~100 products/day (100 searches
+   x 100 units = the whole budget), which is why it went unnoticed; they stop
+   coinciding the moment anything else spends units or a quota increase is
+   granted on one metric and not the other. `estimate_quota()` now reports both
+   and names the binding one.
+
+   Note the reason code is `rateLimitExceeded`, which elsewhere means a
+   *transient* limit that clears in seconds. `_raise_if_quota` previously treated
+   every `rateLimitExceeded` as a spent quota day — so a genuine transient limit
+   would have stopped the run and thrown away ~10,000 unspent units. It now
+   classifies on the message (which names the limit) rather than the reason code,
+   and a transient limit raises `RateLimited` with "re-run now", not "re-run
+   tomorrow".
+
+**2. Decide the f4 neutral question. — DONE.** Two-bin, neutral mass abstains.
+Full reasoning and evidence in the RESOLVED section above. State it in the report
+with that evidence: an examiner who finds a 70% neutral rate unexplained is far
+worse than one who reads that you found it, measured it, and can say why the
+correlation between the two sources' neutral rates is -0.032.
+
+**3. Resume YouTube collection. — DAY 1 DONE 2026-07-28, 93 products left.**
+
+```
+97 products attempted        1,505 new units (79 duplicates)
+corpus 3,181 -> 4,689 units  products covered 77 -> 134
+products with >= N_SRC       49/77 -> 80/134
+25 off-topic videos skipped  (~13% of the ~194 videos considered)
+```
+
+Stopped cleanly on the **search** ceiling, and the new message named the right
+limit: `daily SEARCH allowance ('Search Queries per day')`. 93 products remain =
+**one more quota day**. Re-run `python -m src.collect.youtube_loader` after
+midnight Pacific (12:30 IST); it resumes from the progress file.
+
+**All 25 skips were read, not just counted.** The great majority are correct and
+several are exactly the failure mode the check was built for:
+
+```
+'Love your yy 10FT'      -> "Are These Albums 10/10 #shorts #music #reaction"
+'BANGTING 20 Pieces...'  -> "How to protect your Batting Gloves from damage"
+'Seagate Desktop HDD'    -> "Hard Drive Brands का काला सच" (Hindi)
+```
+
+Three that *looked* like false rejects on the log line are correct on inspection,
+which is worth recording so they are not "fixed" later:
+
+- `WD 2TB My Cloud` (a NAS) vs a `WD 2TB My Passport` (portable drive) video —
+  genuinely different products, zero distinctive-word hits.
+- `Mount-It! MI-849` vs a `MI-4110` assembly video — different model, and the
+  video title never says "Mount-It".
+- `Solo New York Pro Aegis messenger bag` vs a `Re:fresh Backpack` video —
+  different product, brand not in the title.
+
+**One genuine false reject, and its cause is a single data gap.** `Road ID for
+Apple Watch` has **`brand: None`** in `meta_cache.jsonl`, so the brand check —
+the second-strongest signal — was simply unavailable, and `road` alone gave one
+word hit against the two required. Measured across the corpus:
+
+```
+no brand in metadata            1 / 300   (0.3%)
+no detectable model number    103 / 300   (34.3%)
+NEITHER (word rule only)        1 / 300   (0.3%)
+```
+
+So this is **not systemic** — it is one product, and not worth engineering around.
+The 34.3% with no model number are fine, because brand covers them. Worth
+re-checking if the brand-missing rate ever rises.
+
+One residual weakness, recorded but deliberately not fixed on this evidence:
+brand **abbreviations** are not matched (`Western Digital` does not match a video
+saying `WD`). It cost nothing here — the WD skip was correct anyway — and
+matching abbreviations would risk false accepts, which are now the more dangerous
+error under two-bin f4.
 
 **Consider re-collecting the 107 products already attempted.** They were
 collected under the old filters, so ~20% of their units are unreadable and an
@@ -219,11 +541,93 @@ Entropy weighting already neutralises a non-varying factor, so the cheap option
 -- accept f3 ~ 1.0, state it in the report -- is defensible. The expensive
 option is collecting video descriptions, which changes what the corpus is.
 
-**5. SemEval-2014 -- needs you, briefly.** Salminen and Ott are now DOWNLOADED
-and verified (Salminen sha256 matches OSF's published hash; Ott is 1,600 files
-in the expected 2x2). SemEval's train/test splits sit on META-SHARE behind
-account registration and a licence agreement, so it cannot be fetched
-unattended -- accepting a licence needs a person. ~10 min of your time.
+**4b. ~~Fix f5's basis~~ DONE — now decide its calibration.**
+
+   - ~~**Basis.**~~ Done; see the RESOLVED section above. f5 mean 0.252 -> 0.354.
+   - **Calibration (decide, don't default) — THE REMAINING BLOCKER.**
+     **Measured 2026-07-28: `python -m src.eval.calibrate_f5` (new, +12 tests).**
+
+     The trap was that retuning until the histogram over this corpus looks
+     reasonable defines "normal" as "whatever this corpus does". The way out is a
+     target from *outside* the corpus: a **Poisson null**. Burstiness is
+     constructed so B = 0 *is* random arrival, so "what does f5 score a
+     constant-rate stream" is a question about the statistic, not the data. Each
+     simulated stream is matched to the real source's n and observed span,
+     because burstiness is finite-size biased.
+
+     ```
+     354 product-sources, 400 simulated streams each
+
+     f5 observed (real data)   mean 0.388   median 0.398
+     f5 under a POISSON NULL   mean 0.595   median 0.591
+     gap                       -0.208
+
+     amazon    observed 0.393   null 0.598   (n=274)
+     youtube   observed 0.369   null 0.585   (n=80)
+     ```
+
+     **Result 1 — the zero point is provably wrong.** A constant-rate arrival
+     process, which by construction has nothing suspicious happening, scores
+     **0.595** where it should score ~1.0. So roughly 0.40 of the penalty f5
+     assigns to any product is a floor the statistic sits at, not a finding about
+     that product. **This does not depend on the corpus being clean**, which is
+     exactly why it is worth more than tuning by histogram.
+
+     One identified contributor: `spike_ratio` compares a **discrete** 7-day
+     window count against a **continuous** expectation, so it fires slightly even
+     for a metronome (2-day spacing -> busiest window 4 vs expected 3.57 ->
+     penalty 0.016). Small, but it is a floor that never goes away. Pinned by
+     `test_regular_arrival_keeps_only_the_spike_discretisation_floor` so a
+     recalibration has to confront it rather than absorb it into a weight.
+
+     **Result 2 — and this is the part that limits Result 1.** 299 of 354 real
+     sources (84%) are more bursty than the 5th percentile of their *own* matched
+     null. Real review arrival is genuinely, systematically non-Poisson —
+     launches, sales, holidays, solicitation emails are real and are not
+     campaigns. So *"more bursty than random"* is the **norm** for honest
+     reviews, not a red flag.
+
+     Consequence: calibrating so Poisson scores 1.0 fixes the zero point but
+     would still leave most real products bunched low, because they are
+     legitimately not Poisson. **The null answers "where is zero", not "what is
+     normal."** Choosing the reference for normal organic arrival remains a
+     judgement with no null to appeal to — but it is now **one** decision instead
+     of two, and the other is settled by arithmetic.
+
+     The tool reads `F5_BURST_WEIGHT` / `F5_SPIKE_WEIGHT` / `F5_SPIKE_DIVISOR`
+     and never writes them; picking the new values is yours.
+
+   f5 is unreportable until it is done.
+
+**5. SemEval-2014 -- needs you, briefly. ~10 min.** Salminen and Ott are
+DOWNLOADED and verified (Salminen sha256 matches OSF's published hash; Ott is
+1,600 files in the expected 2x2). SemEval's splits sit on META-SHARE behind
+account registration, which cannot be automated -- accepting a licence needs a
+person. Verified 2026-07-28 that the gate is real, not a stale doc:
+`/repository/download/<id>/` 302s to `/login/?next=...`.
+
+**Use plain `http://`, not `https://`.** The HTTPS endpoints fail TLS (the
+`elda.org` mirror negotiates an unsupported protocol; `dfki.de` serves a
+self-signed chain), so any client that silently upgrades reports the site as
+dead when it is alive. Over plain HTTP all three nodes return 200, and
+`elda.org` redirects to `metashare.ilsp.gr:8080` anyway — the URL already in the
+registry is the canonical one and did not need correcting.
+
+1. Register at `http://metashare.ilsp.gr:8080/` and confirm the email.
+2. Download **both** records (each has a Download button once logged in):
+   - *SemEval-2014 ABSA Train Data v2.0 & Annotation Guidelines* — id `683b7092…f937f0`
+   - *SemEval-2014 ABSA Test Data - Gold Annotations* — id `b98d11ce…fb03a155`
+3. Unpack into `data/semeval2014/` (alongside `op_spam_v1.4/`).
+
+Licence is **CC BY-NC-SA 3.0** — non-commercial, the same as Ott, and consistent
+with this project's stated academic use.
+
+**Do not substitute a GitHub re-host to skip the registration.** They exist
+(`davidsbatista/Aspect-Based-Sentiment-Analysis` ships `rest.xml` / `lap.xml`),
+but carry no licence or provenance statement — which is precisely the objection
+already recorded against the Kaggle re-uploads, and the reason Salminen was taken
+from OSF. Ten minutes of registration is the cheaper price.
+
 Note the Ott landing page (myleott.com/op-spam.html) now 404s; the archive is
 still served directly and the registry URL has been corrected.
 
@@ -306,8 +710,21 @@ its API".
 
 ## Standing caveats for the report
 
-- **f4 currently measures platform noise as much as disagreement.** Quantified
-  above. This is the most important open issue in the project.
+- **f4's neutral bin was a platform constant, and f4 is now two-bin.** The
+  neutral rates of the two sources correlate **-0.032** across products
+  (amazon 0.159, youtube 0.478), so the bin carried a level offset and no shared
+  product signal. Neutral mass now abstains rather than counting as a third
+  position, and the gate counts effective *directional* units — which costs 13 of
+  46 products their f4. Report the cost, not just the improvement.
+- **f4 is now vulnerable in the opposite direction.** Unreadable text scored
+  `neutral` and inflated *disagreement*; off-topic text ("great video!") scores
+  *positive* and inflates *agreement*. Two-bin fixes the first and is blind to
+  the second. This is why the collection-quality fixes are load-bearing rather
+  than tidying.
+- **f5's basis is fixed; its calibration is not.** Pooling two non-overlapping
+  source windows was inflating burstiness by +0.223 in 39/46 products, worth
+  +0.102 of f5. Per-source f5 is 0.354 mean with nothing above 0.532, so the
+  factor still barely discriminates. **Do not report f5 yet.**
 - **Salminen's "fake" class is GPT-2 output, not human deception.** The detector
   may learn to spot machine-written text rather than lying. E2 exists to measure
   that gap. Report the degradation.
@@ -315,7 +732,20 @@ its API".
   `score_corpus` (median 3.4 points) are therefore not final.
 - **`DEFAULT_WEIGHTS` were fitted on synthetic data.** They demonstrate the
   mechanism and expose the f6 trap; they are not results. Refit on the real
-  corpus.
+  corpus — **but not yet.** Entropy weighting allocates weight by variance, and
+  three of six factors currently vary for contaminated reasons (f3 has no
+  signal, f4 carries platform noise, f5 carries a collection artefact).
+  Refitting now would hand weight to the artefacts and produce an allocation
+  that looks data-driven and means nothing. Fix the three factors first; this
+  ordering is not optional.
+
+  **Status 2026-07-28:** f4 is now clean enough to enter a refit and f5's basis
+  is fixed, but **f5's thresholds are not calibrated and f3 still has no
+  signal**, so the ordering still blocks. Refit after step 4 and step 4b, not
+  before. Two of three are done; two of three is not enough, because entropy
+  weighting allocates by *relative* variance — an uncalibrated f5 sitting in a
+  compressed 0.13–0.53 band would be handed too little weight for a reason that
+  is about its thresholds rather than about the products.
 - **Trust scores from `score_corpus` are pipeline evidence, not results.** f1 is
   a placeholder and f2/f3 are not built, so the score renormalises over three
   real factors.

@@ -31,6 +31,7 @@ from src.trust.bootstrap import bootstrap_confidence_interval
 from src.trust.constants import (
     B_BOOT,
     CI_MAX,
+    F_MIN,
     FACTOR_KEYS,
     FACTOR_MEANING,
     FACTOR_NAMES,
@@ -60,7 +61,16 @@ PLACEHOLDER_FABRICATION_JITTER = 0.05
 
 def placeholder_fabrication_probability(unit) -> float:
     """Deterministic pseudo-random phi in [mean-jitter, mean+jitter] for one unit."""
-    key = f"{unit.source}|{unit.author_hash}|{unit.timestamp.isoformat()}"
+    # `timestamp` is Optional. Calling .isoformat() on None raised AttributeError,
+    # which apply_placeholder_fabrication then swallowed via an `except
+    # AttributeError` written for frozen dataclasses -- so phi silently stayed
+    # None for every timestamp-less unit and f1 reported "not available".
+    # Measured 2026-07-30 on the Flipkart source (no timestamps at all): every
+    # Flipkart-only product lost f1, leaving f6 alone to carry the score, and
+    # the Hindware chimney came out at exactly 100.0. Only the SEED is affected
+    # by using a sentinel here; phi's distribution is unchanged.
+    stamp = unit.timestamp.isoformat() if unit.timestamp is not None else "no-timestamp"
+    key = f"{unit.source}|{unit.author_hash}|{stamp}"
     digest = hashlib.sha256(key.encode("utf-8")).digest()
     fraction = int.from_bytes(digest[:8], "big") / float(1 << 64)  # in [0, 1)
     lo = max(0.0, PLACEHOLDER_FABRICATION_MEAN - PLACEHOLDER_FABRICATION_JITTER)
@@ -79,8 +89,16 @@ def apply_placeholder_fabrication(units: Sequence) -> None:
 
 
 def band_for(score: float) -> tuple[str, str]:
-    for low, high, label, blurb in SCORE_BANDS:
-        if low <= score <= high:
+    # Match on the lower bound only. The bands are integer-valued and contiguous
+    # (0-39, 40-59, 60-79, 80-100), so testing `low <= score <= high` left every
+    # FRACTIONAL score between two bands unmatched: 59.4 was neither "Mixed"
+    # (<= 59) nor "Reasonably trustworthy" (>= 60), and fell through to
+    # "Unknown". Real scores are floats, so the gaps at 39-40, 59-60 and 79-80
+    # were reachable -- two of the five India demo products landed in one.
+    # SCORE_BANDS is ordered high-to-low, so the first lower bound the score
+    # clears is its band.
+    for low, _high, label, blurb in SCORE_BANDS:
+        if score >= low:
             return label, blurb
     return "Unknown", ""
 
@@ -182,6 +200,21 @@ def compute_trust_score(
     if score is None:
         result["refused"] = True
         result["refusal_reason"] = "No factor could be computed from this evidence."
+        return result
+
+    # Too few factors to renormalise over -- see F_MIN. Recorded with the factor
+    # list, because "which factors were missing" is the actionable part of this
+    # refusal: it says what evidence the product needs, not merely that it failed.
+    if len(available) < F_MIN:
+        result["factors"] = {k: factor_values[k] for k in FACTOR_KEYS}
+        result["factors_available"] = available
+        result["factors_unavailable"] = [k for k in FACTOR_KEYS if k not in available]
+        result["refused"] = True
+        result["refusal_reason"] = (
+            f"Only {len(available)} of {len(FACTOR_KEYS)} factors are computable "
+            f"({', '.join(available)}); at least {F_MIN} are required. Renormalising "
+            f"onto so few would let them stand in for the whole assessment."
+        )
         return result
 
     w_used = renormalise(weights, available)

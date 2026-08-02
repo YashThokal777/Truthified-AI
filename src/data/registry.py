@@ -138,13 +138,30 @@ SEMEVAL_ABSA = Dataset(
     local_path="semeval2014",
     rows="~6,500 annotated sentences",
     fields=["sentence", "aspectTerm", "polarity", "from", "to"],
-    licence="Research use; cite Pontiki et al.",
+    licence="CC BY-NC-SA 3.0 (verified on the META-SHARE record 2026-07-28); "
+            "cite Pontiki et al. Non-commercial, same as Ott -- consistent with "
+            "this project's stated academic use, and it must stay that way.",
     notes="NEEDS A HUMAN: the train/test splits are hosted on META-SHARE "
           "(metashare.ilsp.gr:8080) behind account registration and a licence "
           "agreement, so this one cannot be fetched unattended -- accepting a "
           "licence requires a person. Only laptops-trial.xml and "
           "restaurants-trial.xml are directly downloadable, and they are trial "
           "sets, not the ~6,500-sentence training data. "
+          "VERIFIED 2026-07-28: the host is alive and the registration gate is "
+          "real -- /repository/download/<id>/ 302s to /login/?next=... . USE "
+          "PLAIN http:// . The HTTPS endpoint fails TLS (elda.org mirror: "
+          "unsupported protocol; dfki.de mirror: self-signed chain), so a "
+          "client that silently upgrades to HTTPS reports the site as dead when "
+          "it is not. Two records are needed, both reachable: "
+          "train -> /repository/browse/semeval-2014-absa-train-data-v20-"
+          "annotation-guidelines/683b709298b811e3a0e2842b2b6a04d7c7a19307f18a"
+          "4940beef6a6143f937f0/ ; test gold -> /repository/browse/semeval-2014"
+          "-absa-test-data-gold-annotations/b98d11cec18211e38229842b2b6a04d7759"
+          "1d40acd7542b7af823a54fb03a155/ . Unpack both into data/semeval2014/. "
+          "Do NOT substitute a GitHub re-host: the ones that exist (e.g. "
+          "davidsbatista/Aspect-Based-Sentiment-Analysis) ship rest.xml/lap.xml "
+          "with no licence or provenance statement at all, which is the same "
+          "objection already recorded against the Kaggle re-uploads. "
           "Then: use the LAPTOP split -- restaurants transfer poorly to "
           "electronics. The `conflict` polarity class will break naive 3-class "
           "code: decide explicitly to drop it or map it to neutral, and say which.",
@@ -201,9 +218,48 @@ YELP_CHI = Dataset(
           "day. Do it only after E2 tells you whether you need it.",
 )
 
+FLIPKART_REVIEWS = Dataset(
+    key="flipkart_reviews",
+    name="Flipkart product reviews (ml-hub/flipkart-reviews)",
+    verdict="REQUIRED",
+    purpose="The INDIAN marketplace source. Gives the India demo products a "
+            "second platform, which is what f4 needs; without it every Indian "
+            "product is YouTube-only and f4 is uncomputable.",
+    url="https://huggingface.co/datasets/ml-hub/flipkart-reviews",
+    hf_id="ml-hub/flipkart-reviews",
+    size="~5 MB",
+    local_path="flipkart_cache.jsonl",
+    rows="40,000 total (30k train + 10k test) over 150 products; "
+         "13 products map to our India set, yielding ~7.2k units",
+    fields=["product_name", "product_price", "Rate", "Review", "text",
+            "labels", "sentiment_code"],
+    licence="Research use; scraped mirror redistributed on HuggingFace",
+    notes="WHY NOT AMAZON INDIA: searched 2026-07-30, no open dataset of "
+          "amazon.in review TEXT exists. `pgurazada1/amazon_india_products` is "
+          "Amazon India but listings only -- no reviews, so no opinion units. "
+          "The Amazon Reviews 2023 corpus is amazon.COM/US and contains none of "
+          "the Indian brands. Flipkart is the other half of the Indian duopoly "
+          "and structurally the same object.\n"
+          "TWO FIELDS ARE ABSENT and each costs a factor. No `timestamp`: f5 "
+          "skips timestamp-less units, so Flipkart contributes nothing to it "
+          "(it does not corrupt f5, it is invisible to it). No author: every "
+          "review gets a distinct synthetic author_hash, which is the "
+          "conservative encoding of 'we do not know who wrote this'.\n"
+          "It is labelled source='flipkart', NEVER 'amazon' -- the corpus is "
+          "amazon.COM, and collapsing the two labels would both misreport the "
+          "market and make f4 uncomputable.\n"
+          "`labels`/`sentiment_code` are the uploader's own sentiment "
+          "annotations. DO NOT train or evaluate on them: provenance is "
+          "undocumented, and E3a already measures our sentiment model against "
+          "star ratings. Use `text` and `Rate` only.\n"
+          "It is a SNAPSHOT, not an API. No scraping is performed by this "
+          "project -- same posture as the McAuley corpus.",
+    blocks=["f4 on all India products"],
+)
+
 ALL: list[Dataset] = [
-    AMAZON_REVIEWS, AMAZON_META, FAKE_REVIEWS, DECEPTIVE_SPAM, SEMEVAL_ABSA,
-    YELP_CHI, AMAZON_BENCHMARK, KAGGLE_ALTERNATIVES,
+    AMAZON_REVIEWS, AMAZON_META, FLIPKART_REVIEWS, FAKE_REVIEWS, DECEPTIVE_SPAM,
+    SEMEVAL_ABSA, YELP_CHI, AMAZON_BENCHMARK, KAGGLE_ALTERNATIVES,
 ]
 
 BY_KEY = {d.key: d for d in ALL}

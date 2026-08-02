@@ -1,0 +1,249 @@
+<svg viewBox="0 0 920 1210" xmlns="http://www.w3.org/2000/svg" font-family="Georgia, 'Times New Roman', serif" role="img">
+<title>Truthified AI system architecture</title>
+<desc>Vertical dataflow: evidence acquisition produces opinion units; five per-unit analysers produce sentiment, aspect, fabrication, promotion and credibility values; a credible-subset filter and evidence gate precede six-factor computation, weighted fusion with a bootstrap confidence interval, and three presentation surfaces.</desc>
+
+<defs>
+  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#33454f"/>
+  </marker>
+  <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#b06a1e"/>
+  </marker>
+  <marker id="arR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#96412f"/>
+  </marker>
+</defs>
+
+<style>
+  .band  { fill:#eef3f5; stroke:#c2d3da; stroke-width:1; }
+  .bandl { font-size:12.5px; fill:#4a6470; letter-spacing:1.4px; font-weight:bold; }
+  .box   { fill:#ffffff; stroke:#5b7683; stroke-width:1.2; }
+  .boxd  { fill:#ffffff; stroke:#8fa6b0; stroke-width:1.2; stroke-dasharray:4 3; }
+  .art   { fill:#fdf3e3; stroke:#b06a1e; stroke-width:1.4; }
+  .gate  { fill:#fbeeea; stroke:#96412f; stroke-width:1.4; }
+  .key   { fill:#ffffff; stroke:#b06a1e; stroke-width:2.2; }
+  .t     { font-size:13px; fill:#1e2f38; }
+  .tb    { font-size:13px; fill:#1e2f38; font-weight:bold; }
+  .ts    { font-size:10.5px; fill:#5d757f; }
+  .tm    { font-size:11.5px; fill:#33454f; font-family:'DejaVu Sans Mono','Courier New',monospace; }
+  .tart  { font-size:12px; fill:#8a4f12; font-weight:bold; }
+  .tgate { font-size:12px; fill:#96412f; font-weight:bold; }
+  .ln    { stroke:#33454f; stroke-width:1.3; fill:none; marker-end:url(#ar); }
+  .lnA   { stroke:#b06a1e; stroke-width:1.6; fill:none; marker-end:url(#arA); }
+  .lnR   { stroke:#96412f; stroke-width:1.4; fill:none; marker-end:url(#arR); stroke-dasharray:5 3; }
+  .lnp   { stroke:#8fa6b0; stroke-width:1.1; fill:none; stroke-dasharray:4 3; }
+</style>
+
+<!-- ============ INPUT ============ -->
+<rect class="box" x="330" y="14" width="260" height="34" rx="3"/>
+<text class="tb" x="460" y="29" text-anchor="middle">User request</text>
+<text class="ts" x="460" y="42" text-anchor="middle">product name / URL · category · budget</text>
+<path class="ln" d="M460,48 L460,66"/>
+
+<!-- ============ BAND A ============ -->
+<rect class="band" x="24" y="70" width="872" height="212" rx="4"/>
+<text class="bandl" x="38" y="88">A · EVIDENCE ACQUISITION</text>
+
+<rect class="box" x="300" y="98" width="320" height="40" rx="3"/>
+<text class="tb" x="460" y="114" text-anchor="middle">Product Identity Resolution</text>
+<text class="ts" x="460" y="129" text-anchor="middle">hard filters → cosine ≥ 0.82 → LLM verify grey zone</text>
+<text class="ts" x="636" y="112">variant-level: marketplace</text>
+<text class="ts" x="636" y="126">model-level: social</text>
+<path class="ln" d="M460,138 L460,156"/>
+
+<rect class="box" x="92" y="158" width="200" height="42" rx="3"/>
+<text class="tb" x="192" y="176" text-anchor="middle">Amazon Reviews</text>
+<text class="ts" x="192" y="190" text-anchor="middle">λ = 0.50 · high incentive</text>
+
+<rect class="box" x="360" y="158" width="200" height="42" rx="3"/>
+<text class="tb" x="460" y="176" text-anchor="middle">YouTube Comments</text>
+<text class="ts" x="460" y="190" text-anchor="middle">λ = 0.56 · mixed incentive</text>
+
+<rect class="boxd" x="628" y="158" width="200" height="42" rx="3"/>
+<text class="tb" x="728" y="176" text-anchor="middle">Reddit Discussion *</text>
+<text class="ts" x="728" y="190" text-anchor="middle">λ = 1.00 · no direct incentive</text>
+
+<path class="ln" d="M192,200 L192,216 L448,216 L448,228"/>
+<path class="ln" d="M460,200 L460,228"/>
+<path class="ln" d="M728,200 L728,216 L472,216 L472,228"/>
+
+<rect class="box" x="256" y="230" width="408" height="40" rx="3"/>
+<text class="tb" x="460" y="247" text-anchor="middle">Normalisation</text>
+<text class="ts" x="460" y="261" text-anchor="middle">HTML strip · Unicode · language gate · deduplication</text>
+
+<!-- artifact: opinion unit -->
+<path class="lnA" d="M460,270 L460,292"/>
+<rect class="key" x="252" y="294" width="416" height="42" rx="3"/>
+<text class="tart" x="460" y="311" text-anchor="middle">OPINION UNIT — the atomic element</text>
+<text class="tm" x="460" y="327" text-anchor="middle">text · source · timestamp · author_hash · rating? · product_id</text>
+
+<!-- ============ BAND B ============ -->
+<path class="lnA" d="M460,336 L460,354"/>
+<rect class="band" x="24" y="356" width="872" height="150" rx="4"/>
+<text class="bandl" x="38" y="374">B · PER-UNIT ANALYSIS  (independent, parallel)</text>
+
+<rect class="box" x="36" y="384" width="160" height="46" rx="3"/>
+<text class="t" x="116" y="401" text-anchor="middle">Sentiment</text>
+<text class="ts" x="116" y="415" text-anchor="middle">RoBERTa, 3-class</text>
+<rect class="art" x="36" y="452" width="160" height="30" rx="3"/>
+<text class="tm" x="116" y="466" text-anchor="middle">P_u</text>
+<text class="ts" x="116" y="477" text-anchor="middle">distribution</text>
+
+<rect class="box" x="208" y="384" width="160" height="46" rx="3"/>
+<text class="t" x="288" y="401" text-anchor="middle">Aspect-Based SA</text>
+<text class="ts" x="288" y="415" text-anchor="middle">DeBERTa</text>
+<rect class="art" x="208" y="452" width="160" height="30" rx="3"/>
+<text class="tm" x="288" y="466" text-anchor="middle">A_u</text>
+<text class="ts" x="288" y="477" text-anchor="middle">aspect → polarity</text>
+
+<rect class="box" x="380" y="384" width="160" height="46" rx="3"/>
+<text class="t" x="460" y="401" text-anchor="middle">Fake Detection</text>
+<text class="ts" x="460" y="415" text-anchor="middle">XGBoost, calibrated</text>
+<rect class="art" x="380" y="452" width="160" height="30" rx="3"/>
+<text class="tm" x="460" y="466" text-anchor="middle">φ(u)</text>
+<text class="ts" x="460" y="477" text-anchor="middle">P(fabricated)</text>
+
+<rect class="box" x="552" y="384" width="160" height="46" rx="3"/>
+<text class="t" x="632" y="401" text-anchor="middle">Sponsorship</text>
+<text class="ts" x="632" y="415" text-anchor="middle">lexicon + LLM ordinal</text>
+<rect class="art" x="552" y="452" width="160" height="30" rx="3"/>
+<text class="tm" x="632" y="466" text-anchor="middle">σ(u)</text>
+<text class="ts" x="632" y="477" text-anchor="middle">P(undisclosed promo)</text>
+
+<rect class="box" x="724" y="384" width="160" height="46" rx="3"/>
+<text class="t" x="804" y="401" text-anchor="middle">Credibility</text>
+<text class="ts" x="804" y="415" text-anchor="middle">rubric + shrinkage k=5</text>
+<rect class="art" x="724" y="452" width="160" height="30" rx="3"/>
+<text class="tm" x="804" y="466" text-anchor="middle">c(u)</text>
+<text class="ts" x="804" y="477" text-anchor="middle">author reliability</text>
+
+<path class="ln" d="M116,430 L116,450"/><path class="ln" d="M288,430 L288,450"/>
+<path class="ln" d="M460,430 L460,450"/><path class="ln" d="M632,430 L632,450"/>
+<path class="ln" d="M804,430 L804,450"/>
+
+<!-- ============ BAND C ============ -->
+<path class="lnA" d="M460,506 L460,524"/>
+<rect class="band" x="24" y="526" width="872" height="124" rx="4"/>
+<text class="bandl" x="38" y="544">C · CREDIBLE SUBSET  &amp;  EVIDENCE GATE</text>
+
+<rect class="box" x="60" y="554" width="330" height="44" rx="3"/>
+<text class="tb" x="225" y="571" text-anchor="middle">Credible subset</text>
+<text class="tm" x="225" y="588" text-anchor="middle">C(p) = { u : phi &lt;= 0.50 and sigma &lt;= 0.50 }</text>
+
+<rect class="box" x="60" y="604" width="330" height="36" rx="3"/>
+<text class="tm" x="225" y="620" text-anchor="middle">w(u) = lambda_s(u) * (1 - phi(u))</text>
+<text class="ts" x="225" y="633" text-anchor="middle">evidence weight — used by f2, f3, f4, f5, f6</text>
+
+<rect class="gate" x="424" y="554" width="300" height="86" rx="3"/>
+<text class="tgate" x="574" y="573" text-anchor="middle">EVIDENCE GATE</text>
+<text class="tm" x="574" y="592" text-anchor="middle">|C(p)| ≥ 20</text>
+<text class="tm" x="574" y="609" text-anchor="middle">max_s |C_s(p)| ≥ 10</text>
+<text class="ts" x="574" y="628" text-anchor="middle">threshold derived from CI width, not chosen</text>
+
+<path class="lnR" d="M724,597 L800,597"/>
+<rect class="gate" x="746" y="656" width="150" height="40" rx="3"/>
+<text class="tgate" x="821" y="672" text-anchor="middle">INSUFFICIENT</text>
+<text class="tgate" x="821" y="687" text-anchor="middle">EVIDENCE</text>
+<path class="lnR" d="M800,597 L821,597 L821,654"/>
+<text class="ts" x="836" y="614">fail</text>
+
+<!-- ============ BAND D ============ -->
+<path class="lnA" d="M460,650 L460,676"/>
+<text class="ts" x="470" y="666">pass</text>
+<rect class="band" x="24" y="678" width="700" height="196" rx="4"/>
+<text class="bandl" x="38" y="696">D · SIX-FACTOR COMPUTATION</text>
+
+<rect class="box" x="38" y="706" width="152" height="52" rx="3"/>
+<text class="tb" x="114" y="723" text-anchor="middle">f1 Authenticity</text>
+<text class="ts" x="114" y="737" text-anchor="middle">over ALL units R(p)</text>
+<text class="ts" x="114" y="750" text-anchor="middle">not the subset</text>
+
+<rect class="box" x="200" y="706" width="152" height="52" rx="3"/>
+<text class="tb" x="276" y="723" text-anchor="middle">f2 Credibility</text>
+<text class="ts" x="276" y="737" text-anchor="middle">author-aggregated</text>
+<text class="ts" x="276" y="750" text-anchor="middle">ω capped 5×median</text>
+
+<rect class="box" x="362" y="706" width="152" height="52" rx="3"/>
+<text class="tb" x="438" y="723" text-anchor="middle">f3 Sponsorship</text>
+<text class="ts" x="438" y="737" text-anchor="middle">disclosed ≠ penalised</text>
+<text class="ts" x="438" y="750" text-anchor="middle">creator content</text>
+
+<rect class="box" x="524" y="706" width="152" height="52" rx="3"/>
+<text class="tb" x="600" y="723" text-anchor="middle">f5 Temporal</text>
+<text class="ts" x="600" y="737" text-anchor="middle">burstiness + spike</text>
+<text class="ts" x="600" y="750" text-anchor="middle">per source, combined</text>
+
+<rect class="key" x="38" y="776" width="476" height="86" rx="3"/>
+<text class="tart" x="276" y="794" text-anchor="middle">f4 CROSS-PLATFORM AGREEMENT — central claim</text>
+<text class="tm" x="276" y="813" text-anchor="middle">Q_s(k) = S(w(u)*P_u(k)) / S(w(u))     per source, ≥ 10 units</text>
+<text class="tm" x="276" y="831" text-anchor="middle">d_mean = mean_pairs sqrt JSD(Q_a, Q_b)</text>
+<text class="tm" x="276" y="849" text-anchor="middle">f4 = exp( -d_mean / 0.35 )   -- 1−JSD saturates, unusable</text>
+
+<rect class="box" x="524" y="776" width="152" height="52" rx="3"/>
+<text class="tb" x="600" y="793" text-anchor="middle">f6 Sufficiency</text>
+<text class="ts" x="600" y="807" text-anchor="middle">Kish N_eff</text>
+<text class="ts" x="600" y="820" text-anchor="middle">1 - exp(-N_eff/50)</text>
+
+<!-- ============ BAND E ============ -->
+<path class="lnA" d="M370,874 L370,894"/>
+<rect class="band" x="24" y="896" width="700" height="106" rx="4"/>
+<text class="bandl" x="38" y="914">E · WEIGHTED FUSION  &amp;  UNCERTAINTY</text>
+
+<rect class="box" x="38" y="924" width="330" height="66" rx="3"/>
+<text class="tb" x="203" y="941" text-anchor="middle">Entropy weighting</text>
+<text class="ts" x="203" y="956" text-anchor="middle">over f1–f5 only · f6 fixed at 0.12</text>
+<text class="ts" x="203" y="970" text-anchor="middle">bounds [0.10, 0.25], clip-and-renormalise</text>
+<text class="ts" x="203" y="983" text-anchor="middle">unrestricted → f6 takes 44%, becomes a counter</text>
+
+<rect class="box" x="384" y="924" width="326" height="66" rx="3"/>
+<text class="tb" x="547" y="941" text-anchor="middle">Two-level stratified bootstrap</text>
+<text class="ts" x="547" y="956" text-anchor="middle">φ computed once · stratified by source</text>
+<text class="ts" x="547" y="970" text-anchor="middle">ONE shared logit offset per iteration</text>
+<text class="ts" x="547" y="983" text-anchor="middle">models systematic calibration bias</text>
+
+<!-- artifact: trust score -->
+<path class="lnA" d="M370,1002 L370,1022"/>
+<rect class="key" x="166" y="1022" width="410" height="54" rx="3"/>
+<text class="tart" x="371" y="1042" text-anchor="middle">TRUST SCORE</text>
+<text class="tm" x="371" y="1056" text-anchor="middle">TS = 100 * S(w_i * f_i) / S(w_i)</text>
+<text class="ts" x="371" y="1070" text-anchor="middle">reported with 95% CI and per-factor breakdown</text>
+
+<!-- ============ BAND F ============ -->
+<path class="lnA" d="M371,1076 L371,1088"/>
+<rect class="band" x="24" y="1090" width="872" height="104" rx="4"/>
+<text class="bandl" x="38" y="1108">F · PRESENTATION  (every value traceable to its units)</text>
+
+<rect class="box" x="38" y="1118" width="198" height="62" rx="3"/>
+<text class="tb" x="137" y="1136" text-anchor="middle">Interactive Dashboard</text>
+<text class="ts" x="137" y="1151" text-anchor="middle">score · per-factor bars</text>
+<text class="ts" x="137" y="1164" text-anchor="middle">evidence links · SHAP</text>
+
+<rect class="box" x="252" y="1118" width="240" height="62" rx="3"/>
+<text class="tb" x="372" y="1136" text-anchor="middle">RAG Assistant</text>
+<text class="tm" x="372" y="1151" text-anchor="middle">pre-filter phi &lt; 0.30</text>
+<text class="ts" x="372" y="1164" text-anchor="middle">hard metadata filter, not a prompt</text>
+
+<rect class="box" x="508" y="1118" width="180" height="62" rx="3"/>
+<text class="tb" x="598" y="1136" text-anchor="middle">Recommendation</text>
+<text class="ts" x="598" y="1151" text-anchor="middle">category · budget</text>
+<text class="ts" x="598" y="1164" text-anchor="middle">aspect sentiment · TS</text>
+
+<rect class="box" x="704" y="1118" width="180" height="62" rx="3"/>
+<text class="tb" x="794" y="1136" text-anchor="middle">Review Summary</text>
+<text class="ts" x="794" y="1151" text-anchor="middle">pros · cons</text>
+<text class="ts" x="794" y="1164" text-anchor="middle">platform disagreements</text>
+
+<!-- side note: two thresholds -->
+<rect class="art" x="740" y="896" width="156" height="106" rx="3"/>
+<text class="tart" x="818" y="914" text-anchor="middle">TWO THRESHOLDS</text>
+<text class="tm" x="818" y="933" text-anchor="middle">tau_fab = 0.50</text>
+<text class="ts" x="818" y="946" text-anchor="middle">scoring: errors</text>
+<text class="ts" x="818" y="958" text-anchor="middle">equally costly</text>
+<text class="tm" x="818" y="976" text-anchor="middle">tau_ret = 0.30</text>
+<text class="ts" x="818" y="989" text-anchor="middle">retrieval: buy</text>
+<text class="ts" x="818" y="1000" text-anchor="middle">precision with recall</text>
+<path class="lnp" d="M818,1002 L818,1076 L470,1076 L470,1116"/>
+
+<!-- footnote -->
+<text class="ts" x="24" y="1206">* Reddit collector implemented and unit-tested; live collection pending platform data-access approval. f4 requires ≥ 2 sources, not Reddit specifically.</text>
+</svg>

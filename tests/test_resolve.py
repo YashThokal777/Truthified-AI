@@ -1,0 +1,251 @@
+"""
+Product identity resolution.
+
+Most of these are regressions. The resolver was built against the real 329-product
+catalogue and every failure it produced there is pinned here, because each one
+was a case where it returned a CONFIDENT WRONG ANSWER rather than nothing -- the
+failure mode that matters when a live audience is driving.
+"""
+
+import pytest
+
+from src.resolve.matcher import (
+    ACCESSORY_CEILING,
+    MODEL_CONFLICT_CEILING,
+    accessory_markers,
+    brand_of,
+    model_number,
+    resolve_query,
+    similarity,
+    squash,
+    token_overlap,
+    trigram_containment,
+    trigram_cosine,
+    verify_alias,
+)
+from src.trust.constants import SIM_GREY_LOW, SIM_MATCH
+
+BRANDS = ["boAt", "JBL", "Sony", "Samsung", "OnePlus", "Realme", "Redmi", "Noise",
+          "Boult", "Mivi", "pTron", "Zebronics", "Canon", "Google", "RCA", "Maxjoy",
+          "Pigeon", "Bajaj", "Crompton", "Atomberg", "Hindware"]
+
+CATALOGUE = [
+    {"product_id": "IN-BOAT-AIRDOPES141", "brand": "boAt",
+     "canonical_title": "boAt Airdopes 141 True Wireless Earbuds"},
+    {"product_id": "IN-BOAT-RKZ450", "brand": "boAt",
+     "canonical_title": "boAt Rockerz 450 Bluetooth On-Ear Headphones"},
+    {"product_id": "IN-BOAT-RKZ510", "brand": "boAt",
+     "canonical_title": "boAt Rockerz 510 Bluetooth On-Ear Headphones"},
+    {"product_id": "IN-SONY-WHCH520", "brand": "Sony",
+     "canonical_title": "Sony WH-CH520 Wireless Headphones"},
+    {"product_id": "IN-SONY-SRSXB13", "brand": "Sony",
+     "canonical_title": "Sony SRS-XB13 Extra Bass Portable Bluetooth Speaker"},
+    {"product_id": "IN-JBL-GO3", "brand": "JBL",
+     "canonical_title": "JBL Go 3 Portable Bluetooth Speaker"},
+    {"product_id": "IN-CANON-EOS3000D", "brand": "Canon",
+     "canonical_title": "Canon EOS 3000D DSLR Camera 18-55 mm Lens"},
+    {"product_id": "IN-GOOGLE-NESTMINI2", "brand": "Google",
+     "canonical_title": "Google Nest Mini 2nd Gen Smart Speaker"},
+    {"product_id": "IN-BAJAJ-CRESTNEO", "brand": "Bajaj",
+     "canonical_title": "Bajaj Crest Neo 1200 mm Ceiling Fan"},
+    {"product_id": "IN-ATOMBERG-RENESA", "brand": "Atomberg",
+     "canonical_title": "Atomberg Renesa 1200 mm BLDC Ceiling Fan"},
+    {"product_id": "US-CASE-AIRPODS", "brand": "Maxjoy",
+     "canonical_title": "Maxjoy for AirPods Pro 2 Case Leather, Airpods Pro Leather "
+                        "Case Cover with Keychain Compatible with Apple Airpods Pro"},
+]
+
+
+class TestNormalisation:
+    def test_squash_ignores_punctuation_and_case(self):
+        assert squash("WH-CH520") == squash("whch520") == "whch520"
+
+    def test_squash_handles_brand_spelling(self):
+        assert squash("Zeb-Vita") == squash("ZebVita")
+
+
+class TestModelNumber:
+    def test_alphanumeric_model_is_strong(self):
+        m = model_number("Noise Buds VS104 True Wireless")
+        assert m.value == "vs104" and m.strong
+
+    def test_bare_generation_number_is_weak(self):
+        m = model_number("JBL Go 3 Portable Bluetooth Speaker")
+        assert m.value == "3" and not m.strong
+
+    def test_hyphenated_model_survives_tokenisation(self):
+        """REGRESSION. `[a-z0-9]+` split 'WH-CH520' into 'wh' and 'ch520', and the
+        resulting 'ch520' conflicted with the 'whch520' of an unhyphenated
+        spelling -- turning the veto against a correct match."""
+        assert model_number("Sony WH-CH520 Wireless Headphones").value == "whch520"
+
+    def test_measurements_are_not_models(self):
+        """'1200 mm' is a blade span every competing fan shares."""
+        m = model_number("Bajaj Crest Neo 1200 mm Ceiling Fan")
+        assert m is None or m.value != "1200"
+
+    def test_ordinals_are_not_models(self):
+        m = model_number("Google Nest Mini 2nd Gen Smart Speaker")
+        assert m is None or m.value != "2nd"
+
+    def test_absent_model_returns_none(self):
+        assert model_number("Portable Bluetooth Speaker") is None
+
+
+class TestBrandDetection:
+    def test_finds_brand(self):
+        assert brand_of("boAt Airdopes 141", BRANDS) == "boat"
+
+    def test_does_not_match_across_token_boundaries(self):
+        """REGRESSION. Substring search found brand **RCA** inside
+        'DSLR Camera' ('ds|lrca|mera'), so a Canon query and its own Canon
+        catalogue entry were judged different brands and rejected."""
+        assert brand_of("Canon EOS 3000D DSLR Camera 18-55 mm Lens", BRANDS) == "canon"
+
+    def test_matches_split_brand_spelling(self):
+        assert brand_of("one plus bullets z2", ["OnePlus"]) == "oneplus"
+
+    def test_longest_brand_wins(self):
+        assert brand_of("boAt Airdopes", ["boAt", "bo"]) == "boat"
+
+
+class TestSimilarity:
+    def test_identical_names_score_one(self):
+        assert similarity("JBL Go 3", "jbl go 3") == 1.0
+
+    def test_containment_beats_cosine_on_length_asymmetry(self):
+        """A short query fully inside a verbose title is a complete match on
+        everything the user said; cosine reads the extra words as difference."""
+        q, t = "nest mini", "Google Nest Mini 2nd Gen Smart Speaker"
+        assert trigram_containment(q, t) > trigram_cosine(q, t)
+
+    def test_conflicting_model_vetoes_high_surface_similarity(self):
+        """Rockerz 450 and 510 differ in one character and nothing else."""
+        s = similarity("boAt Rockerz 450 Bluetooth On-Ear Headphones",
+                       "boAt Rockerz 510 Bluetooth On-Ear Headphones", BRANDS)
+        assert s <= MODEL_CONFLICT_CEILING
+
+    def test_partial_model_quote_still_agrees(self):
+        """REGRESSION. People drop the series prefix -- 'srs xb13' for SRS-XB13."""
+        assert similarity("srs xb13", "Sony SRS-XB13 Extra Bass Speaker", BRANDS) >= SIM_MATCH
+
+    def test_spaced_generation_matches_joined_spelling(self):
+        """REGRESSION. The catalogue writes 'Galaxy Buds2'; users type
+        'galaxy buds 2'. The space split a strong token into a bare digit and
+        the veto rejected it."""
+        s = similarity("samsung galaxy buds 2",
+                       "Samsung Galaxy Buds2 True Wireless Earbuds", BRANDS)
+        assert s >= SIM_MATCH
+
+    def test_spaced_generation_still_discriminates_generations(self):
+        """The reconciliation must not make every generation match every other."""
+        s = similarity("samsung galaxy buds 3",
+                       "Samsung Galaxy Buds2 True Wireless Earbuds", BRANDS)
+        assert s <= MODEL_CONFLICT_CEILING
+
+    def test_bare_digit_does_not_match_a_longer_number(self):
+        """'2' must not agree with '512' just because the digits end the same."""
+        s = similarity("widget 2", "widget x512 edition", [])
+        assert s <= MODEL_CONFLICT_CEILING
+
+    def test_short_partial_model_does_not_agree(self):
+        """'z2' as a suffix of 'xz2' is coincidence, not abbreviation."""
+        assert similarity("phone z2", "phone xz2", []) < SIM_MATCH
+
+    def test_bare_number_agreement_is_not_evidence_alone(self):
+        """REGRESSION. Treating a shared bare digit as a strong model match
+        resolved 'jbl go 3' to an unrelated US product containing a 3."""
+        assert similarity("jbl go 3", "Random Widget 3 Piece Set", BRANDS) < SIM_GREY_LOW
+
+    def test_brand_conflict_caps_score(self):
+        s = similarity("Realme Buds Wireless 3", "Redmi Buds Wireless 3", BRANDS)
+        assert s < SIM_MATCH
+
+
+class TestAccessoryRule:
+    def test_accessory_markers_detected(self):
+        assert "case" in accessory_markers("Maxjoy for AirPods Pro 2 Case Leather")
+
+    def test_case_for_a_device_is_not_that_device(self):
+        """REGRESSION. 'case'/'cover' were in the stopword list, so the case
+        listing reduced to exactly the query and scored 1.000."""
+        s = similarity("airpods pro 2",
+                       "Maxjoy for AirPods Pro 2 Case Leather with Keychain", BRANDS)
+        assert s <= ACCESSORY_CEILING
+
+    def test_rule_is_asymmetric(self):
+        """Someone who asks for a case should still be able to find one."""
+        s = similarity("airpods pro 2 case",
+                       "Maxjoy for AirPods Pro 2 Case Leather with Keychain", BRANDS)
+        assert s > ACCESSORY_CEILING
+
+
+class TestResolveQuery:
+    @pytest.mark.parametrize("query,expected", [
+        ("boat airdopes 141", "IN-BOAT-AIRDOPES141"),
+        ("boAt Rockerz 450", "IN-BOAT-RKZ450"),
+        ("rockerz 510", "IN-BOAT-RKZ510"),
+        ("sony whch520", "IN-SONY-WHCH520"),
+        ("srs xb13", "IN-SONY-SRSXB13"),
+        ("jbl go 3", "IN-JBL-GO3"),
+        ("canon eos 3000d", "IN-CANON-EOS3000D"),
+        ("nest mini", "IN-GOOGLE-NESTMINI2"),
+    ])
+    def test_resolves_typed_names(self, query, expected):
+        assert resolve_query(query, CATALOGUE, BRANDS).product_id == expected
+
+    def test_absent_product_is_refused(self):
+        r = resolve_query("dyson v15 vacuum", CATALOGUE, BRANDS)
+        assert not r.resolved
+
+    def test_device_query_does_not_return_a_case(self):
+        r = resolve_query("airpods pro 2", CATALOGUE, BRANDS)
+        assert r.product_id != "US-CASE-AIRPODS"
+
+    def test_generic_query_reports_candidates_without_guessing(self):
+        """Ambiguity must surface, not be broken arbitrarily."""
+        r = resolve_query("bluetooth speaker", CATALOGUE, BRANDS)
+        assert not r.resolved
+
+    def test_empty_query_is_safe(self):
+        assert not resolve_query("", CATALOGUE, BRANDS).resolved
+        assert not resolve_query("   ", CATALOGUE, BRANDS).resolved
+
+    def test_grey_candidate_never_sets_product_id(self):
+        """The field a caller checks must never be populated by an unaccepted match."""
+        for q in ["dyson v15 vacuum", "bluetooth speaker", "airpods pro 2"]:
+            r = resolve_query(q, CATALOGUE, BRANDS)
+            assert r.resolved == (r.product_id is not None)
+            if not r.resolved:
+                assert r.product_id is None
+
+    def test_brands_are_read_from_catalogue_when_not_supplied(self):
+        assert resolve_query("canon eos 3000d", CATALOGUE).product_id == "IN-CANON-EOS3000D"
+
+
+class TestVerifyAlias:
+    def test_accepts_a_matching_video_title(self):
+        ok, score, method = verify_alias(
+            "boAt Rockerz 450 Review - Best Budget Headphones?",
+            "boAt Rockerz 450 Bluetooth On-Ear Headphones", "boAt", BRANDS)
+        assert ok and method in ("exact", "cosine")
+
+    def test_rejects_the_wrong_generation(self):
+        ok, _, _ = verify_alias("boAt Rockerz 510 Unboxing",
+                                "boAt Rockerz 450 Bluetooth On-Ear Headphones",
+                                "boAt", BRANDS)
+        assert not ok
+
+    def test_rejects_an_unrelated_video(self):
+        """diagnose_f4 failure mode 1: 'AUPET Cute Wish Cat' returned cat videos."""
+        ok, _, _ = verify_alias("Funny Cats Compilation 2024",
+                                "AUPET Cute Wish Cat Ceramic Bowl", "AUPET", BRANDS)
+        assert not ok
+
+    def test_grey_is_not_accepted_for_collection(self):
+        """A wrong video costs a whole product's units; a rejected borderline one
+        costs only that video."""
+        ok, _, method = verify_alias("some marginal title about audio gear",
+                                     "boAt Rockerz 450 Bluetooth On-Ear Headphones",
+                                     "boAt", BRANDS)
+        assert not (method == "grey" and ok)

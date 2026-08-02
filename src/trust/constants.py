@@ -27,12 +27,21 @@ SEED = 20260726  # HOW: fixed so identical evidence always gives identical outpu
 # Quotable: one Reddit comment carries the weight of two Amazon reviews.
 LAMBDA = {
     "amazon": 0.500,
+    "flipkart": 0.500,
     "youtube": 0.563,
     "reddit": 1.000,
 }
 
 SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
     "amazon": {"M": 1.00, "V": 0.70, "T": 0.30},
+    # Flipkart scores identically to Amazon by construction: same marketplace
+    # incentive to inflate (M), same purchase-linked review gate (V), same
+    # opacity about ranking and paid placement (T). The rubric grades the
+    # PLATFORM, not our snapshot of it -- our Flipkart export happens to be
+    # missing author and timestamp, but that is a dataset limitation recorded
+    # in registry.py, not a property of Flipkart, and must not be smuggled in
+    # here as a lower weight.
+    "flipkart": {"M": 1.00, "V": 0.70, "T": 0.30},
     "youtube": {"M": 0.70, "V": 0.40, "T": 0.50},
     "reddit": {"M": 0.30, "V": 0.90, "T": 1.00},
 }
@@ -53,6 +62,31 @@ N_MIN = 20  # HOW: bootstrap CI width on f1 alone is 11.0 pts at N=20 and 21.0 a
             # band, so a point estimate would misrepresent what we know.
 N_SRC = 10  # HOW: below this a 3-bin sentiment distribution is too noisy for JSD
 
+F_MIN = 3   # Minimum factors that must be COMPUTABLE before a score is issued.
+            #
+            # WHY: unavailable factors are dropped and the remaining weights
+            # renormalised, so the fewer factors survive, the more total weight
+            # each carries. Taken to its limit this inverts the whole
+            # instrument: measured 2026-07-30, the Hindware chimney had 402
+            # Flipkart reviews, no timestamps and one platform, so f2/f3/f4/f5
+            # were all unavailable, f6 alone was renormalised to w=1.0, and the
+            # product scored **exactly 100.0 with a zero-width CI** -- a perfect
+            # trust score that meant nothing except "there are a lot of
+            # reviews". That is the metric this project exists to replace.
+            #
+            # Renormalisation is right for a missing factor or two and wrong as
+            # a way to survive having almost none, so it needs a floor.
+            #
+            # HOW 3: f1 (placeholder) and f6 (monotonic in unit count) are
+            # available for essentially every product, so 2 is the degenerate
+            # floor and buys nothing. Requiring 3 means at least one factor that
+            # actually measures the evidence -- f4's cross-platform divergence
+            # or f5's arrival pattern -- must be present. Deliberately chosen so
+            # the existing corpus is unaffected: an Amazon or YouTube product
+            # clearing N_MIN always has f1+f5+f6, so this gate changes nothing
+            # for the 254 scorable products and fires only on the genuinely
+            # degenerate case it was written for.
+
 # --------------------------------------------------------------- factor shape
 D0 = 0.35     # HOW: JS-distance decay in f4. Gives f4 = 0.66 / 0.46 / 0.24 at
               # mild / moderate / strong disagreement. See WHY_NOT_1_MINUS_JSD.
@@ -65,6 +99,12 @@ F5_BURST_WEIGHT = 0.6  # HOW: rubric. Burstiness is the better-founded statistic
 F5_SPIKE_WEIGHT = 0.4  # so it leads. Both are in the E7 +/-20% sweep.
 F5_SPIKE_WINDOW_DAYS = 7.0
 F5_SPIKE_DIVISOR = 3.0  # s = clip((spike - 1) / 3, 0, 1)
+F5_SRC_MIN = 10  # HOW: per-source gate, same value and same reason as N_SRC.
+                 # burstiness() computes from 5 timestamps (4 gaps), but the
+                 # sd/mean ratio at n=5 has enormous variance even with the
+                 # Kim & Jo finite-size correction. Below 10 a per-source
+                 # burstiness estimate is noise, and admitting it would trade
+                 # the pooling artefact for a small-sample one.
 
 OMEGA_CAP_MULTIPLE = 5.0  # HOW: per-author weight cap = 5 x the median PER-UNIT
                           # weight, so no single author counts for more than five

@@ -91,7 +91,15 @@ class OpinionUnitRecord(Base):
     source = Column(String, nullable=False, index=True)
     text = Column(String, nullable=False)
     text_hash = Column(String, nullable=True, index=True)  # exact-duplicate detection
-    timestamp = Column(DateTime(timezone=True), nullable=False)
+    # Nullable since 2026-07-30, when Flipkart became a source. That dataset
+    # carries no review dates at all, and OpinionUnit.timestamp has always been
+    # Optional -- this column was the stricter of the two and rejected rows the
+    # dataclass accepts. Downstream already handles it: f5 skips timestamp-less
+    # units per source rather than assuming a date, which is the honest
+    # behaviour. Inventing a placeholder date to satisfy NOT NULL would have
+    # been the alternative, and it would have fabricated the arrival pattern
+    # that f5 exists to measure.
+    timestamp = Column(DateTime(timezone=True), nullable=True)
     author_hash = Column(String, nullable=False, index=True)
     rating = Column(Float, nullable=True)  # NULL for reddit / youtube
     source_url = Column(String, nullable=True)
