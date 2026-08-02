@@ -1,0 +1,145 @@
+"""
+Tests for f1's fabrication detector.
+
+The detector's headline number is an in-domain 0.95, and the whole point of this
+module's design is that the 0.95 is NOT the interesting number -- E2 and the
+stylometric confound are. So these pin the machinery that produces the
+comparisons, not the accuracy itself, which depends on a 40k-row download.
+"""
+
+import numpy as np
+import pytest
+
+from src.intelligence.fake_detect import (
+    SPLIT,
+    roc_auc,
+    stratified_split,
+    stylometric_features,
+)
+
+
+class TestRocAuc:
+    """
+    REGRESSION. The first version summed, for each positive, the negatives
+    ranked ABOVE it -- which counts DISCORDANT pairs and returns 1 - AUC. It
+    reported 0.0100 next to 0.9461 accuracy, and those cannot both describe one
+    model: an AUC that far below 0.5 means the scores are almost perfectly
+    ANTI-correlated with the label, which a 94.6%-accurate threshold on those
+    same scores rules out. Two numbers from the same run disagreeing is the
+    cheapest bug signal there is, and it nearly shipped.
+    """
+
+    def test_perfect_separation_is_one(self):
+        y = np.array([0, 0, 0, 1, 1, 1])
+        assert roc_auc(np.array([0.1, 0.2, 0.3, 0.7, 0.8, 0.9]), y) == pytest.approx(1.0)
+
+    def test_perfectly_inverted_is_zero(self):
+        """The value the bug produced. It must be reachable only by a model that
+        genuinely ranks backwards."""
+        y = np.array([0, 0, 0, 1, 1, 1])
+        assert roc_auc(np.array([0.9, 0.8, 0.7, 0.3, 0.2, 0.1]), y) == pytest.approx(0.0)
+
+    def test_all_ties_is_one_half(self):
+        y = np.array([0, 1, 0, 1])
+        assert roc_auc(np.full(4, 0.5), y) == pytest.approx(0.5)
+
+    def test_agrees_with_the_pairwise_definition(self):
+        """AUC is P(positive scores above negative), ties counted as half."""
+        rng = np.random.default_rng(0)
+        y = rng.integers(0, 2, 60)
+        s = rng.random(60)
+        pos, neg = s[y == 1], s[y == 0]
+        brute = np.mean([(1.0 if p > n else 0.5 if p == n else 0.0)
+                         for p in pos for n in neg])
+        assert roc_auc(s, y) == pytest.approx(brute, abs=1e-9)
+
+    def test_a_good_classifier_scores_above_half(self):
+        rng = np.random.default_rng(1)
+        y = np.concatenate([np.zeros(200, int), np.ones(200, int)])
+        s = np.concatenate([rng.normal(0.3, 0.1, 200), rng.normal(0.7, 0.1, 200)])
+        assert roc_auc(s, y) > 0.9
+
+    def test_single_class_is_undefined(self):
+        assert np.isnan(roc_auc(np.array([0.1, 0.9]), np.array([1, 1])))
+
+
+class TestStylometricFeatures:
+    """
+    The confound experiment only means something if this block genuinely carries
+    no lexical content. If a product word leaked in, "style alone scores 0.93"
+    would not be evidence that the model is a machine-text detector.
+    """
+
+    def test_shape_and_determinism(self):
+        X1, names = stylometric_features(["a great pillow", "terrible, broke fast"])
+        X2, _ = stylometric_features(["a great pillow", "terrible, broke fast"])
+        assert X1.shape == (2, len(names))
+        assert np.array_equal(X1, X2)
+
+    def test_carries_no_content_words(self):
+        """Every feature is a length, a rate, or a FUNCTION word -- never a noun
+        that says what the review is about."""
+        _, names = stylometric_features(["x"])
+        content = [n for n in names
+                   if not n.startswith(("fw_", "punct_", "n_"))
+                   and n not in {"words_per_sent", "word_len_mean", "word_len_sd",
+                                 "type_token_ratio", "capitalised_word_rate",
+                                 "upper_char_rate", "digit_char_rate",
+                                 "long_word_rate"}]
+        assert content == []
+
+    def test_is_blind_to_topic(self):
+        """
+        Two texts differing ONLY in which content word they use must give
+        identical style vectors.
+
+        The nouns have to be the same length. Word length is a genuine style
+        feature, so 'pillow' (6) vs 'blender' (7) legitimately moves n_chars and
+        word_len_mean -- an earlier version of this test used that pair and
+        failed for a reason that was about the fixture, not the code.
+        """
+        a, _ = stylometric_features(["I love this pillow. It is very soft."])
+        b, _ = stylometric_features(["I love this webcam. It is very soft."])
+        assert np.allclose(a, b)
+
+    def test_separates_texts_that_differ_only_in_style(self):
+        a, _ = stylometric_features(["Great!!! Love it!!! Best ever!!!"])
+        b, _ = stylometric_features(
+            ["The item arrived promptly and has performed adequately since."])
+        assert not np.allclose(a, b)
+
+    def test_empty_text_does_not_divide_by_zero(self):
+        X, _ = stylometric_features(["", "   "])
+        assert np.isfinite(X).all()
+
+
+class TestStratifiedSplit:
+    def test_partitions_without_overlap_or_loss(self):
+        y = np.array([0] * 500 + [1] * 500)
+        tr, ca, te = stratified_split(y)
+        assert len(tr) + len(ca) + len(te) == len(y)
+        assert set(tr) & set(ca) == set()
+        assert set(tr) & set(te) == set()
+        assert set(ca) & set(te) == set()
+
+    def test_preserves_class_balance_in_every_split(self):
+        y = np.array([0] * 500 + [1] * 500)
+        for part in stratified_split(y):
+            assert y[part].mean() == pytest.approx(0.5, abs=0.02)
+
+    def test_respects_the_declared_fractions(self):
+        y = np.array([0] * 500 + [1] * 500)
+        tr, ca, te = stratified_split(y)
+        for part, frac in zip((tr, ca, te), SPLIT):
+            assert len(part) / len(y) == pytest.approx(frac, abs=0.02)
+
+    def test_is_deterministic_for_a_seed(self):
+        y = np.array([0] * 100 + [1] * 100)
+        assert np.array_equal(stratified_split(y, seed=7)[0],
+                              stratified_split(y, seed=7)[0])
+
+    def test_a_calibration_split_actually_exists(self):
+        """Isotonic must be fitted on data held out from BOTH training and test;
+        a zero-length calibration split would silently mean fitting on train."""
+        y = np.array([0] * 500 + [1] * 500)
+        assert len(stratified_split(y)[1]) > 0
