@@ -116,7 +116,7 @@ def compute_trust_score(
     weights: Optional[dict] = None,
     n_iterations: int = B_BOOT,
     sigma_cal: float = SIGMA_CAL,
-    use_placeholder: bool = True,
+    use_placeholder: bool = False,
     weight_version_id: Optional[int] = None,
 ) -> dict:
     """
@@ -125,6 +125,35 @@ def compute_trust_score(
     Returns a dict that is always well-formed. When the refusal gate trips,
     `refused` is True and `trust_score` is None -- a refusal is a first-class
     outcome recorded with its reason, not an error.
+
+    `use_placeholder` DEFAULTS TO FALSE SINCE 2026-08-02, so f1 is reported as
+    unavailable rather than computed from an invented phi. It was True, which
+    meant every score silently included an authenticity factor derived from a
+    hash of the author id.
+
+    The real detector exists (`src.intelligence.fake_detect`, E1 accuracy 0.946)
+    and is deliberately NOT wired in here. It is a machine-generated-text
+    detector, not a deception detector, and E2 says so without ambiguity: on Ott
+    -- human beings paid to write convincing lies -- it scores F1 0.017 and
+    ROC-AUC 0.518, which is chance. Stylometry alone reaches 92.7% in-domain, so
+    what it separates is GPT-2 output from human writing. Every unit in this
+    corpus is human-written.
+
+    Switching it on would flag 12.74% of units as fabricated on a basis E2 shows
+    is invalid, and its output correlates with SOURCE (amazon 0.159, youtube
+    0.114, flipkart 0.013) while omega = LAMBDA[source] * (1 - phi) already
+    carries a source term -- so it would add a second, unjustified source-level
+    weighting to f2, f3, f5, f6 and the sentiment distributions.
+
+    CONSEQUENCE, which must travel with any reported score: the Trust Score now
+    runs on f2, f4, f5 and f6, with f3 unavailable (see
+    f3_sponsorship_independence) and f4 computable for only 84 of 329 products.
+    That is a thinner instrument than the six-factor design promises, and saying
+    so is the point of the change -- the previous default hid the same gap
+    behind a number.
+
+    Pass use_placeholder=True to restore the old behaviour for a demo or a
+    regression test; nothing in the scoring path does.
     """
     units = list(opinion_units)
     weights = weights or DEFAULT_WEIGHTS

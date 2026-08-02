@@ -135,13 +135,45 @@ def renormalise(weights: dict[str, float], available: list[str]) -> dict[str, fl
 
     Do NOT impute a value for a missing factor instead. Imputing invents an
     observation; this honestly reports "we measured these five things".
+
+    f6 IS HELD AT W6_FIXED, NOT RENORMALISED WITH THE REST (fixed 2026-08-02).
+    Renormalising proportionally treated w6 as though it had been derived like
+    the others, and it was not: EXCLUDE_F6_RATIONALE above fixes it at 0.12 by
+    rubric precisely because entropy weighting hands it 44% and the score then
+    mostly measures HOW MANY REVIEWS EXIST. Proportional renormalisation undid
+    that decision quietly, every time any factor was missing:
+
+        available                     f6 share
+        f1,f2,f4,f5,f6 (5 factors)      13.7%
+        f1,f2,f5,f6    (no f4)          19.1%
+        f2,f5,f6       (no f1, no f4)   23.7%
+
+    and f4 is uncomputable for 199 of the 283 scorable products, so roughly 70%
+    of the corpus was already being scored with f6 at 19.1% rather than 12%. The
+    fewer factors survive, the more the score drifts toward the one factor that
+    is not about credibility at all -- the exact trap w6 was fixed to avoid,
+    reappearing through the renormalisation path instead of the fitting path.
+
+    So the rubric share is preserved and only the entropy-weighted factors share
+    the remaining budget.
     """
     if not available:
         raise ValueError("no factors available")
-    total = sum(weights[k] for k in available)
+
+    others = [k for k in available if k != "f6"]
+    if not others:
+        return {"f6": 1.0}  # nothing to share the budget with
+
+    w6 = W6_FIXED if "f6" in available else 0.0
+    budget = 1.0 - w6
+    total = sum(weights[k] for k in others)
     if total <= 0:
-        return {k: 1.0 / len(available) for k in available}
-    return {k: weights[k] / total for k in available}
+        out = {k: budget / len(others) for k in others}
+    else:
+        out = {k: weights[k] / total * budget for k in others}
+    if w6:
+        out["f6"] = w6
+    return {k: out[k] for k in available}
 
 
 def sensitivity_perturbations(

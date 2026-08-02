@@ -94,11 +94,33 @@ def _opinion_unit_to_cache_dict(unit: OpinionUnit) -> dict:
 
 
 def opinion_unit_from_cache_dict(d: dict) -> OpinionUnit:
+    """
+    Rebuild an OpinionUnit from any collector's cache row.
+
+    Despite living in amazon_loader this is the SHARED reader -- score_corpus,
+    diagnose_f4 and the eval tools all call it for every source.
+
+    A NULL TIMESTAMP IS LEGAL and must not raise. OpinionUnit.timestamp is
+    Optional and Flipkart has no dates at all, so `datetime.fromisoformat(None)`
+    raised TypeError on the first Flipkart row -- which crashed
+    `python -m src.eval.score_corpus`, the corpus-wide scoring entry point,
+    from the day Flipkart landed (2026-07-30) until 2026-08-02. It failed after
+    printing its header, so it looked like it had started work.
+
+    Third instance of one root cause: db.load.row_id called .isoformat() on the
+    same Optional field, and placeholder_fabrication_probability did too. Any
+    new reader of `timestamp` needs the same guard.
+    """
+    ts = d.get("timestamp")
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts)
+    elif not isinstance(ts, datetime):
+        ts = None
     # .get() on the new fields so an older cache file still loads.
     return OpinionUnit(
         text=d["text"],
         source=d["source"],
-        timestamp=datetime.fromisoformat(d["timestamp"]),
+        timestamp=ts,
         author_hash=d["author_hash"],
         rating=d["rating"],
         product_id=d["product_id"],

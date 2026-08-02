@@ -203,6 +203,24 @@ def f3_sponsorship_independence(credible: Sequence) -> Optional[float]:
     themselves. It IS still excluded from the sentiment distributions and from
     RAG retrieval (see source_sentiment_distributions), because disclosure fixes
     honesty, not commercial independence.
+
+    RETURNS None ON THIS CORPUS, AND THAT IS THE DECISION (2026-08-02), not an
+    unfinished feature. `src.eval.diagnose_f3` measured the population f3 exists
+    to detect: 14 explicitly disclosed units in 52,000 Amazon reviews (0.027%),
+    0 of 3,181 on YouTube, and 13.8x lower after Amazon's 2016 incentivised-
+    review ban, which 70% of this corpus postdates. There is nothing to measure.
+
+    NEXT_STEPS proposed the cheap alternative -- assert f3 = 1.0 and let entropy
+    weighting neutralise a non-varying factor. MEASURED AND REJECTED: entropy
+    weighting cannot neutralise it, because weights are clipped to [W_FLOOR,
+    W_CEIL] = [0.10, 0.25] and a constant therefore cannot fall below 0.10. A
+    constant pinned at the MAXIMUM value 1.0 would take 13.8% of the weight,
+    add a flat +13.8 points to every product alike, and shrink the score's
+    spread by 13.8% -- strictly worse than being absent, since renormalise()
+    already redistributes an absent factor honestly.
+
+    So None is right: it says "we did not measure this", which is true, instead
+    of "we measured it and everything passed", which is not.
     """
     scored = [u for u in credible if getattr(u, "promo_prob", None) is not None]
     if not scored:

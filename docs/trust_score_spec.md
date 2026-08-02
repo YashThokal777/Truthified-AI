@@ -347,13 +347,25 @@ If entropy does not beat equal weights on Spearman rho, say so and use equal wei
 ### Missing factors
 
 ```
-TS = 100 * sum_{i in available} w_i f_i / sum_{i in available} w_i
+w6 is held at W6_FIXED; the entropy-weighted factors share the remaining budget
+
+TS = 100 * [ w6*f6 + (1-w6) * sum_{i in avail, i != 6} w_i f_i / sum_{i in avail, i != 6} w_i ]
 ```
 
 | | f1 | f2 | f3 | f4 | f5 | f6 |
 |---|---|---|---|---|---|---|
 | normal | 0.1215 | 0.2500 | 0.1215 | 0.2500 | 0.1370 | 0.1200 |
-| single-source | 0.1620 | 0.3333 | 0.1620 | — | 0.1827 | 0.1600 |
+| single-source | 0.1697 | 0.3492 | 0.1697 | — | 0.1914 | **0.1200** |
+
+**f6 does not grow when a factor drops out (corrected 2026-08-02).** Renormalising
+it proportionally with the others treated w6 as though it had been derived like
+them, and it is not: it is fixed at 0.12 by rubric precisely because entropy
+weighting hands it 44% and the score then mostly measures *how many reviews
+exist*. Proportional renormalisation reinstated that trap through the back door
+every time a factor was missing — f6 reached 19.1% with f4 absent and 23.7% with
+f1 and f4 both absent — and f4 is uncomputable for 199 of the 283 scorable
+products, so roughly 70% of the corpus was affected. The old single-source row
+gave f6 0.1600.
 
 ---
 
@@ -462,7 +474,7 @@ per source, exclusion counts with reasons, SHAP attributions for the units drivi
 | clean, sources disagree | 72.5 | -15, isolated to f4 |
 | low-credibility authors only | 76.3 | -11 via f2 |
 | fake-heavy + bursty | 54.8 | -33 across f1,f3,f5 |
-| amazon-only, clean | 80.4 | scored, f4 dropped, flagged |
+| amazon-only, clean | 79.7 | scored, f4 dropped, flagged |
 
 Row 2 is the thesis: same reviews, same authenticity, only the cross-platform
 picture changed, and the score drops 15 points.

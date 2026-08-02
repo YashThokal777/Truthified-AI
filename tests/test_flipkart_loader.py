@@ -131,9 +131,16 @@ class TestPlaceholderWithoutTimestamp:
         assert 0.0 <= phi <= 1.0
 
     def test_f1_is_available_for_a_timestampless_source(self):
+        """
+        use_placeholder=True explicitly: this pins that a None timestamp does not
+        break the PLACEHOLDER, which is what the regression was about. Since
+        2026-08-02 the placeholder is opt-in, so f1 is legitimately None by
+        default -- see compute_trust_score for why the real detector is not
+        wired in either.
+        """
         units = [_unit(text=f"a genuinely useful review number {i} about the build",
                        author=f"h{i}") for i in range(40)]
-        result = compute_trust_score(units)
+        result = compute_trust_score(units, use_placeholder=True)
         assert result["factors"]["f1"] is not None, "f1 must survive a None timestamp"
 
     def test_timestamp_still_seeds_phi_when_present(self):
@@ -210,6 +217,6 @@ class TestMinimumFactorGate:
                      author=f"y{i}", text=f"youtube comment {i} on how it actually sounds")
                for i in range(30)]
         )
-        result = compute_trust_score(units)
+        result = compute_trust_score(units, use_placeholder=True)
         assert result["refused"] is False
         assert len(result["factors_available"]) >= F_MIN

@@ -16,7 +16,7 @@ WHAT IT DOES
     4. Computes the full trust score per product and reports the f4 distribution.
 
 WHAT IT DOES NOT DO
-    f1 remains the placeholder phi -- the detector is not built. f2 and f3 are
+    f1 is UNAVAILABLE, not a placeholder (changed 2026-08-02). f2 and f3 are
     not built either, so they return None and score.py renormalises over what
     remains. The trust scores printed here are therefore NOT results; they are
     the first evidence that the pipeline computes at all. Only f4, f5 and f6
@@ -275,9 +275,15 @@ def main(limit: Optional[int] = None) -> int:
     OUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\n  written to {OUT_PATH.relative_to(DATA_DIR.parent)}")
 
-    print("\n  CAVEAT: f1 is the placeholder phi and f3 is not built, so the trust")
-    print("  scores above are pipeline evidence, not results. f4 is the number")
-    print("  that is new and real.")
+    print("\n  CAVEAT: f1 and f3 are UNAVAILABLE, not defaulted (2026-08-02), so")
+    print("  the score runs on f2, f4, f5 and f6 -- and f4 on only 84 of 329")
+    print("  products. That is a thinner instrument than the six-factor design")
+    print("  promises, and the previous default hid the same gap behind a")
+    print("  placeholder phi derived from a hash of the author id.")
+    print("  f1: the detector exists but is a machine-TEXT detector (E2 on human")
+    print("      deception scores F1 0.017, ROC-AUC 0.518 -- chance).")
+    print("  f3: 0.027% disclosure post-2016-ban; asserting f3=1.0 would add a")
+    print("      flat +13.8 points to every product and shrink the spread 13.8%.")
     print()
     print("  f2 is built but structurally near-flat. Amazon supplies at most 4")
     print("  signals per unit against K_SHRINK=5, so the prior holds >= 5/9 of the")

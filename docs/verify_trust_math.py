@@ -184,8 +184,30 @@ def compute(units, W, f4, f5, phi=None, sig=None):
     f6 = f6_evidence(om[keep])
     f = np.array([f1, f2, f3, f4, f5, f6])
     avail = ~np.isnan(f)
-    return {"ts": 100.0 * float((W[avail] * f[avail]).sum() / W[avail].sum()),
+    return {"ts": 100.0 * weighted_score(f, avail, W),
             "factors": f, "n_credible": int(keep.sum()), "n_eff": kish_neff(om[keep])}
+
+
+def weighted_score(f, avail, W):
+    """
+    Score over the available factors, with w6 HELD at its rubric value.
+
+    Renormalising w6 proportionally with the derived weights would treat it as
+    though it had been derived too. It is fixed at 0.12 precisely because
+    entropy weighting gives f6 44% and the score then mostly measures how many
+    reviews exist -- so letting its share grow as other factors drop out
+    reinstates that trap. With f4 absent it reached 19.1%; with f1 and f4 both
+    absent, 23.7%.
+    """
+    idx6 = 5
+    others = [i for i in range(len(f)) if avail[i] and i != idx6]
+    if not others:
+        return float(f[idx6]) if avail[idx6] else 0.0
+    w6 = W6_FIXED if avail[idx6] else 0.0
+    tot = sum(W[i] for i in others)
+    body = sum(W[i] / tot * float(f[i]) for i in others) if tot > 0 else \
+        sum(float(f[i]) for i in others) / len(others)
+    return (1.0 - w6) * body + (w6 * float(f[idx6]) if avail[idx6] else 0.0)
 
 
 def bootstrap_ci(units, W, f4, f5, B=B_BOOT, sigma_cal=SIGMA_CAL, seed=SEED):
@@ -400,7 +422,7 @@ scenarios = [
     ("clean, sources DISAGREE",     synth(90, 30, 20, .08, .02, .70), 0.35, 0.95, W,  72.5),
     ("low-credibility authors",     synth(90, 30, 20, .08, .02, .25), 0.95, 0.95, W,  76.3),
     ("fake-heavy + bursty",         synth(90, 30, 20, .45, .30, .35), 0.60, 0.45, W,  54.8),
-    ("amazon-only (f4 dropped)",    synth(140, 0, 0, .08, .02, .55),  0.00, 0.95, Wd, 80.4),
+    ("amazon-only (f4 dropped)",    synth(140, 0, 0, .08, .02, .55),  0.00, 0.95, Wd, 79.7),
 ]
 for name, us, f4v, f5v, weights, want in scenarios:
     check(name, compute(us, weights, f4v, f5v)["ts"], want, tol=0.25)

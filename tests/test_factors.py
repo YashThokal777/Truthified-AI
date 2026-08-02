@@ -85,9 +85,37 @@ class TestWeights:
 
     def test_single_source_renormalisation_matches_spec(self):
         w = renormalise(DEFAULT_WEIGHTS, ["f1", "f2", "f3", "f5", "f6"])
-        assert w["f1"] == pytest.approx(0.1620, abs=5e-4)
-        assert w["f2"] == pytest.approx(0.3333, abs=5e-4)
-        assert w["f5"] == pytest.approx(0.1827, abs=5e-4)
+        assert w["f1"] == pytest.approx(0.1697, abs=5e-4)
+        assert w["f2"] == pytest.approx(0.3492, abs=5e-4)
+        assert w["f5"] == pytest.approx(0.1914, abs=5e-4)
+
+    def test_f6_keeps_its_rubric_weight_when_factors_drop_out(self):
+        """
+        REGRESSION. w6 is fixed at 0.12 by rubric, not derived, because entropy
+        weighting hands f6 44% and the score then mostly measures HOW MANY
+        REVIEWS EXIST. Renormalising it proportionally with the derived weights
+        reinstated that trap whenever a factor was missing -- 19.1% with f4
+        absent, 23.7% with f1 and f4 both absent -- and f4 is uncomputable for
+        199 of the 283 scorable products.
+        """
+        from src.trust.constants import W6_FIXED
+
+        for avail in (["f1", "f2", "f3", "f4", "f5", "f6"],
+                      ["f1", "f2", "f5", "f6"],
+                      ["f2", "f5", "f6"],
+                      ["f2", "f4", "f6"]):
+            w = renormalise(DEFAULT_WEIGHTS, avail)
+            assert w["f6"] == pytest.approx(W6_FIXED, abs=1e-9), avail
+            assert sum(w.values()) == pytest.approx(1.0)
+
+    def test_f6_alone_takes_the_whole_weight(self):
+        """Degenerate but must be total: nothing else is there to share with."""
+        assert renormalise(DEFAULT_WEIGHTS, ["f6"]) == {"f6": 1.0}
+
+    def test_renormalise_without_f6_is_proportional(self):
+        w = renormalise(DEFAULT_WEIGHTS, ["f2", "f4"])
+        assert sum(w.values()) == pytest.approx(1.0)
+        assert w["f2"] == pytest.approx(w["f4"], abs=1e-9)  # equal in DEFAULT
 
     def test_fitted_weights_respect_the_box_and_fix_w6(self):
         import numpy as np
@@ -600,8 +628,15 @@ class TestComputeTrustScore:
         assert 100 * total == pytest.approx(result["trust_score"], abs=1e-6)
 
     def test_weights_used_sum_to_one(self):
+        """
+        use_placeholder=True explicitly. It was the default until 2026-08-02;
+        without it these bare fixtures have no phi, no credibility and no
+        sentiment, so only f5 and f6 compute and the F_MIN gate refuses before
+        any weights are assigned. The fixture is testing the weight arithmetic,
+        not the gate.
+        """
         units = [make_unit("amazon", day=d) for d in range(40)]
-        result = compute_trust_score(units, n_iterations=100)
+        result = compute_trust_score(units, n_iterations=100, use_placeholder=True)
         assert sum(result["weights_used"].values()) == pytest.approx(1.0, abs=1e-9)
 
     def test_unavailable_factors_are_dropped_and_reported(self):
