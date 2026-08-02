@@ -50,11 +50,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from src.data.audit import _load_corpus
 from src.trust.constants import N_MIN, N_SRC
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 OUT_DIR = DATA_DIR / "annotation"
-CACHES = ["raw_cache.jsonl", "reddit_cache.jsonl", "youtube_cache.jsonl"]
+# NO LOCAL SOURCE LIST. src.data.audit.SOURCE_CACHES is the single place a
+# collector is registered; see load_corpus() for what a second copy cost.
 
 N_PRODUCTS = 60
 STRATA = ["popular", "thin", "contradictory", "suspicious", "obscure"]
@@ -122,16 +124,29 @@ AGREEMENT
 
 
 def load_corpus() -> dict[str, list[dict]]:
+    """
+    Every cached unit, grouped by product.
+
+    DELEGATES to src.data.audit._load_corpus, which owns the canonical source
+    list. This function used to carry its own CACHES constant, and it drifted
+    the moment a source was added: `flipkart_cache.jsonl` landed 2026-07-30 and
+    was never added here, so for the whole of that week the E5 sampler could not
+    see 7,209 Flipkart units.
+
+    The damage was not "slightly wrong counts". Stratification is computed from
+    n_units, so IN-PIGEON-KETTLE15 was profiled at 27 units when it has 772, and
+    IN-CROMPTON-DAC75 at 37 when it has 802 -- both landed in `obscure`, the
+    stratum for products with little discussion anywhere, when they are among
+    the best-evidenced products in the corpus. It also meant the Indian half of
+    the corpus, which the demo is built around, was effectively excluded from
+    the validation set, and that the sheets would have told annotators "27
+    units" for a product with 772. That is a rating the rubric drives directly:
+    "so little evidence that any conclusion would be a guess" is a 2.
+    """
     by_product: dict[str, list[dict]] = defaultdict(list)
-    for name in CACHES:
-        path = DATA_DIR / name
-        if not path.exists():
-            continue
-        for line in path.open(encoding="utf-8"):
-            line = line.strip()
-            if line:
-                rec = json.loads(line)
-                by_product[rec["product_id"]].append(rec)
+    rows, _ = _load_corpus()
+    for rec in rows:
+        by_product[rec["product_id"]].append(rec)
     return by_product
 
 

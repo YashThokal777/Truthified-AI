@@ -8,6 +8,8 @@ all 4-5, variance collapses and Spearman's rho is meaningless.
 
 import csv
 
+import pytest
+
 from src.eval.build_annotation_set import (
     RUBRIC, STRATA, assign_stratum, profile, select, write_outputs,
 )
@@ -124,3 +126,43 @@ class TestOutputs:
     def test_rubric_separates_product_from_evidence(self):
         assert "YOU ARE NOT RATING THE PRODUCT" in RUBRIC
         assert "Krippendorff" in RUBRIC
+
+
+class TestCorpusSourcesAreNotDuplicated:
+    """
+    REGRESSION. build_annotation_set carried its own CACHES list, and it drifted
+    the moment a collector was added: flipkart_cache.jsonl landed 2026-07-30 and
+    was never registered here, so the E5 sampler could not see 7,209 units.
+
+    The cost was not slightly-wrong counts. Stratification is computed from
+    n_units, so IN-PIGEON-KETTLE15 profiled at 27 units when it has 772 and
+    landed in `obscure` -- the stratum for products nobody discusses -- and the
+    Indian half of the corpus was effectively excluded from the validation set.
+    """
+
+    def test_load_corpus_uses_the_canonical_source_list(self):
+        import inspect
+
+        import src.eval.build_annotation_set as B
+
+        assert not hasattr(B, "CACHES"), (
+            "a second source list here is what caused the Flipkart drift; "
+            "register collectors in src.data.audit.SOURCE_CACHES only"
+        )
+        assert "_load_corpus" in inspect.getsource(B.load_corpus)
+
+    def test_every_source_on_disk_reaches_the_sampler(self):
+        """
+        Behavioural, not a source-text grep: whatever collectors have written
+        caches, the sampler must see units from all of them. This is the check
+        that would have failed during the week Flipkart was invisible.
+        """
+        from src.data.audit import DATA_ROOT, SOURCE_CACHES
+        import src.eval.build_annotation_set as B
+
+        on_disk = {s for s, f in SOURCE_CACHES.items() if (DATA_ROOT / f).exists()}
+        if not on_disk:
+            pytest.skip("no collector caches present in this checkout")
+
+        seen = {u.get("source") for units in B.load_corpus().values() for u in units}
+        assert on_disk <= seen, f"sampler cannot see {on_disk - seen}"
