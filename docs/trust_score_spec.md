@@ -219,24 +219,48 @@ Finite-size corrected burstiness (Kim & Jo 2016) on inter-arrival gaps,
 `r = sd/mean`, `n` = number of gaps:
 
 ```
-B_n = ( sqrt(n+1)*r - sqrt(n-1) ) / ( (sqrt(n+1) - 2)*r + sqrt(n-1) )
+B_n    = ( sqrt(n+1)*r - sqrt(n-1) ) / ( (sqrt(n+1) - 2)*r + sqrt(n-1) )
 
-spike = (units in busiest 7-day window) / (N * 7 / T)
-s     = clip( (spike - 1)/3, 0, 1 )
-f5    = 1 - clip( 0.6*max(0, B_n) + 0.4*s, 0, 1 )
+excess = (units in busiest 7-day window) / E[busiest 7-day window | uniform]
+s      = clip( (excess - 1)/3, 0, 1 )
+f5     = 1 - clip( 0.6*max(0, B_n) + 0.4*s, 0, 1 )
 ```
 
-| Pattern | B_n | spike | f5 |
+| Pattern | B_n | excess | f5 |
 |---|---|---|---|
-| every 2 days | -1.000 | 1.10 | **0.986** |
-| Poisson | +0.014 | 1.79 | **0.886** |
-| campaign (20 in 2 days) | +0.435 | 10.23 | **0.339** |
+| every 2 days | -1.000 | 0.51 | **1.000** |
+| Poisson | +0.014 | 0.86 | **0.992** |
+| campaign (20 in 2 days) | +0.435 | 3.49 | **0.399** |
+
+**The denominator is the expected MAXIMUM, not the mean (corrected 2026-08-02,
+E7).** It used to be `N * 7 / T`, the average count per window — but the
+numerator is a maximum over N overlapping windows, and a maximum exceeds a mean
+by construction. Measured over 378 real product-sources against matched Poisson
+nulls, the old ratio averaged **10.15** on a scale where 1.0 means "nothing
+unusual", saturated the `clip(..., 0, 1)` for **98.7%** of sources, and so
+applied a flat 0.4 penalty to almost everything — capping f5 at 0.6 and leaving
+it unable to discriminate. It supplied **96.3%** of the gap between a Poisson
+stream's f5 (0.594) and the ~1.0 it should score; burstiness over the same nulls
+measured -0.0015, i.e. correct. With the corrected denominator a Poisson stream
+scores **0.976**.
+
+`E[busiest | uniform]` has no convenient closed form at these sample sizes and is
+estimated by simulation, from a fixed seed and memoised on (N, T/7), so a score
+is reproducible exactly. Cost: ~2.5 ms per source.
 
 Compute on positive-sentiment credible units and on all credible units; report the
 worse. A burst of praise is a campaign; a burst of complaints after a bad firmware
 update is real signal. Needs >= 5 units (4 gaps), else drop and renormalise.
 
-The 0.6/0.4 split is a rubric choice and is included in E7's +/-20% sweep.
+The 0.6/0.4 split is a rubric choice and is included in E7's +/-20% sweep. Note
+it was NOT the problem the correction above fixed, and it is unchanged.
+
+**Standing caveat.** Even corrected, real sources average f5 0.681 against a null
+of 0.976, and 324 of 378 fall below the 5th percentile of their own matched null.
+Real review arrival is genuinely more bursty than random — launches, sales and
+solicitation emails are real and are not campaigns — so a low f5 is not by itself
+evidence of manipulation. The null settles where zero is; nothing settles what
+normal is.
 
 ### f6 Evidence Sufficiency
 
@@ -389,14 +413,14 @@ the sd of the logit-scale residual across reliability-diagram bins.
 | f2 Reviewer credibility | 0.2500 | 0.6495 | 0.1624 | 22.0% |
 | f3 Sponsorship independence | 0.1215 | 0.9425 | 0.1145 | 15.5% |
 | f4 Cross-platform agreement | 0.2500 | 0.5142 | 0.1286 | 17.4% |
-| f5 Temporal consistency | 0.1370 | 0.8863 | 0.1214 | 16.4% |
+| f5 Temporal consistency | 0.1370 | 0.9918 | 0.1359 | 18.0% |
 | f6 Evidence sufficiency | 0.1200 | 0.9087 | 0.1090 | 14.8% |
-| | | | **0.7384** | |
+| | | | **0.7528** | |
 
 ```
-TRUST SCORE = 73.8    Band: Reasonably trustworthy
+TRUST SCORE = 75.3    Band: Reasonably trustworthy
 95% CI      = [70.8, 75.5]
-equal-weight baseline = 79.1
+equal-weight baseline = 80.8
 ```
 
 Read to a user: *"Reasonably trustworthy — the reviews look genuine and unpaid and
@@ -407,7 +431,7 @@ review platform reports at all.
 ### Small example — deliberately refused
 
 10 units (5 amazon, 3 reddit, 2 youtube), 8 credible, `N_eff = 6.99`.
-`f1=0.8023 f2=0.6907 f3=0.9606 f4=0.5142 f5=0.8863 f6=0.1305` → would be **65.2**,
+`f1=0.8023 f2=0.6907 f3=0.9606 f4=0.5142 f5=0.9918 f6=0.1305` → would be **66.7**,
 but `|C| = 8 < 20` so the correct output is **INSUFFICIENT EVIDENCE**. The gate is
 enforced before the score, not after.
 
@@ -456,7 +480,7 @@ f1 = 1 - sum_R(lambda*phi) / sum_R(lambda)                    ALL units
 f2 = sum_a min(omega_a, cap)*c_a / sum_a min(omega_a, cap)    author-aggregated
 f3 = 1 - sum_C(omega*sigma) / sum_C(omega)                    sigma = P(promo)*(1-d)
 f4 = exp(-d_bar / 0.35),  d_bar = mean_pairs sqrt(JSD(Q_a,Q_b))
-f5 = 1 - clip(0.6*max(0,B_n) + 0.4*clip((spike-1)/3,0,1))
+f5 = 1 - clip(0.6*max(0,B_n) + 0.4*clip((excess-1)/3,0,1))
 f6 = 1 - exp(-N_eff / 50),  N_eff = (sum omega)^2 / sum omega^2
 
 TS = 100 * sum_{i in avail} w_i f_i / sum_{i in avail} w_i

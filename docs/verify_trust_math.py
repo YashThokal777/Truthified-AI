@@ -85,13 +85,42 @@ def burstiness(times_days):
     return num / den
 
 
+def _busiest(times_days, window):
+    t = np.sort(np.asarray(times_days, float))
+    return max(int(((t >= s) & (t < s + window)).sum()) for s in t)
+
+
 def spike_ratio(times_days, window=7.0):
+    """
+    SUPERSEDED 2026-08-02 (E7). Kept because the spec records what it did.
+
+    Divides an observed MAXIMUM window count by the MEAN expected count, and a
+    maximum over overlapping windows exceeds a mean by construction -- so this
+    reads ~7.7 for a random stream on a scale where 1.0 means "nothing unusual".
+    """
     t = np.sort(np.asarray(times_days, float))
     N, T = len(t), t[-1] - t[0]
     if T <= window:
         return None
-    busiest = max(int(((t >= s) & (t < s + window)).sum()) for s in t)
-    return busiest / (N * window / T)
+    return _busiest(t, window) / (N * window / T)
+
+
+def spike_excess(times_days, window=7.0, n_sim=200, seed=SEED):
+    """
+    The statistic f5 actually uses: busiest window against the EXPECTED busiest
+    window under uniform arrival, so a maximum is compared with a maximum.
+
+    Reimplemented here rather than imported, like everything else in this file --
+    the point of an independent check is that it is independent.
+    """
+    t = np.sort(np.asarray(times_days, float))
+    N, T = len(t), t[-1] - t[0]
+    if T <= window:
+        return None
+    rng = np.random.default_rng(seed)
+    expected = float(np.mean([_busiest(rng.uniform(0.0, T, N), window)
+                              for _ in range(n_sim)]))
+    return None if expected <= 0 else _busiest(t, window) / expected
 
 
 # ---------------------------------------------------------------- factors
@@ -116,8 +145,8 @@ def f5_temporal(times_days):
     B = burstiness(times_days)
     if B is None:
         return None
-    sp = spike_ratio(times_days)
-    s = 0.0 if sp is None else min(1.0, max(0.0, (sp - 1) / 3))
+    ex = spike_excess(times_days)
+    s = 0.0 if ex is None else min(1.0, max(0.0, (ex - 1) / 3))
     return 1.0 - min(1.0, max(0.0, 0.6 * max(0.0, B) + 0.4 * s))
 
 
@@ -229,12 +258,18 @@ campaign = np.concatenate([rng.uniform(10, 12, 20), rng.uniform(0, 120, 10)])
 check("B_n regular", burstiness(regular), -1.0000)
 check("B_n poisson", burstiness(poisson), 0.0136)
 check("B_n campaign", burstiness(campaign), 0.4350)
-check("spike regular", spike_ratio(regular), 1.10)
-check("spike poisson", spike_ratio(poisson), 1.79)
-check("spike campaign", spike_ratio(campaign), 10.23, tol=0.05)
-check("f5 regular", f5_temporal(regular), 0.9860)
-check("f5 poisson", f5_temporal(poisson), 0.8863)
-check("f5 campaign", f5_temporal(campaign), 0.3390)
+check("spike OLD regular", spike_ratio(regular), 1.10)
+check("spike OLD poisson", spike_ratio(poisson), 1.79)
+check("spike OLD campaign", spike_ratio(campaign), 10.23, tol=0.05)
+# The old statistic reads ABOVE 1.0 even for a metronome and for a random
+# stream, which is what capped f5 at 0.6 for 98.7% of real sources. The
+# corrected form is below 1.0 for both and only a campaign clears it.
+check("excess regular", spike_excess(regular), 0.51, tol=0.05)
+check("excess poisson", spike_excess(poisson), 0.87, tol=0.05)
+check("excess campaign", spike_excess(campaign), 3.55, tol=0.10)
+check("f5 regular", f5_temporal(regular), 1.0000)
+check("f5 poisson", f5_temporal(poisson), 0.9918, tol=0.01)
+check("f5 campaign", f5_temporal(campaign), 0.3987, tol=0.01)
 assert f5_temporal([0, 1, 2]) is None, "fewer than 4 gaps must return None"
 print("        OK   < 5 units -> None (drop and renormalise)")
 F5 = f5_temporal(poisson)
@@ -294,7 +329,7 @@ check("f2", r["factors"][1], 0.6907)
 check("f3", r["factors"][2], 0.9606)
 check("N_eff", r["n_eff"], 6.99, tol=0.02)
 check("f6", r["factors"][5], 0.1305)
-check("TS if it were scored", r["ts"], 65.2, tol=0.15)
+check("TS if it were scored", r["ts"], 66.7, tol=0.15)
 assert r["n_credible"] == 8, r["n_credible"]
 assert r["n_credible"] < N_MIN
 print(f"        OK   n_credible = {r['n_credible']} < N_MIN = {N_MIN} -> INSUFFICIENT EVIDENCE")
@@ -315,11 +350,11 @@ for _ in range(18):
                     sigma=float(np.clip(b.beta(2, 12), 0, 1)),
                     c=float(np.clip(b.normal(.46, .16), 0, 1))))
 R = compute(big, W, F4, F5)
-for i, want in enumerate([0.8433, 0.6495, 0.9425, 0.5142, 0.8863, 0.9087]):
+for i, want in enumerate([0.8433, 0.6495, 0.9425, 0.5142, 0.9918, 0.9087]):
     check(FACTORS[i], R["factors"][i], want)
 check("N_eff", R["n_eff"], 119.64, tol=0.05)
-check("TRUST SCORE", R["ts"], 73.8, tol=0.15)
-check("equal-weight baseline", 100 * R["factors"].mean(), 79.1, tol=0.3)
+check("TRUST SCORE", R["ts"], 75.3, tol=0.15)
+check("equal-weight baseline", 100 * R["factors"].mean(), 80.8, tol=0.3)
 assert R["n_credible"] == 139
 print(f"        OK   n_credible = {R['n_credible']} >= N_MIN -> scored")
 print("\n        contribution breakdown:")
@@ -341,7 +376,7 @@ for s, want_w in [(0.25, 2.49), (0.50, 4.71)]:
 print("        -> independent per-unit error averages away; systematic bias does not")
 
 print("\n[13] Band rule")
-for ts, width, expect in [(73.8, 4.9, "number + CI"), (65.2, 28.0, "band only")]:
+for ts, width, expect in [(75.3, 4.9, "number + CI"), (66.7, 28.0, "band only")]:
     got = "number + CI" if width <= CI_MAX else "band only"
     ok = got == expect
     print(f"  {'OK ' if ok else 'FAIL'}  TS={ts:5.1f} CI width={width:5.1f} -> {got}")

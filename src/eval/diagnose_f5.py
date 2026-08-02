@@ -54,8 +54,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
-from src.trust.factors import burstiness, spike_ratio
-from src.trust.constants import F5_BURST_WEIGHT, F5_SPIKE_WEIGHT, F5_SPIKE_DIVISOR
+from src.trust.factors import burstiness, spike_ratio  # noqa: F401 - re-exported
+from src.trust.factors import f5_penalty as production_f5_penalty
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 EVAL_DIR = DATA_DIR / "eval"
@@ -99,18 +99,16 @@ def f5_penalty(stamps: Sequence[datetime]) -> Optional[float]:
     """
     The penalty term from f5_temporal_consistency, on a bare timestamp list.
 
-    Kept in step with production f5 by importing the same constants and the same
-    burstiness/spike_ratio helpers rather than restating the arithmetic -- a
-    diagnostic that drifts from the thing it diagnoses is worse than none.
+    DELEGATES to production rather than restating the arithmetic. It used to
+    restate it, and that is exactly how this diagnostic came to be measuring a
+    formula that no longer existed when f5's spike denominator was corrected in
+    E7 -- the drift its own docstring warned about, arriving by the route it
+    warned about. The only thing kept here is the MIN_STAMPS gate, which is a
+    property of the diagnostic's sample, not of the formula.
     """
     if len(stamps) < MIN_STAMPS:
         return None
-    b = burstiness(list(stamps))
-    if b is None:
-        return None
-    sp = spike_ratio(list(stamps))
-    s = 0.0 if sp is None else min(1.0, max(0.0, (sp - 1.0) / F5_SPIKE_DIVISOR))
-    return min(1.0, max(0.0, F5_BURST_WEIGHT * max(0.0, b) + F5_SPIKE_WEIGHT * s))
+    return production_f5_penalty(list(stamps))
 
 
 def diagnose(by_product: dict[str, dict[str, list[datetime]]],
@@ -255,18 +253,22 @@ def report(d: dict) -> None:
         print("     combine, rather than pooling timestamps into one stream.")
         if still_low:
             print()
-            print("  2. FIXING THAT IS NOT SUFFICIENT. Per-source f5 is still")
-            print(f"     {d['f5_per_source_mean']:.3f} on average -- low enough that f5 is barely")
-            print("     discriminating even on a clean basis. Real review arrival")
-            print("     is genuinely bursty (launches, sales, holidays, review-")
-            print("     solicitation emails), and thresholds set on synthetic data")
-            print("     with smooth arrival will flag all of it. Recalibrate against")
-            print("     the observed arrival distribution before reporting f5.")
+            print("  2. A LOW PER-SOURCE MEAN IS NO LONGER EVIDENCE OF")
+            print(f"     MISCALIBRATION. Per-source f5 is {d['f5_per_source_mean']:.3f} on average, and")
+            print("     the zero point was checked directly in E7: a Poisson stream")
+            print("     scores 0.976, so the scale is right and what is left is a")
+            print("     property of the arrival data. Real review arrival IS bursty")
+            print("     (launches, sales, holidays, solicitation emails).")
+            print()
+            print("     DO NOT retune until the histogram looks reasonable. That")
+            print("     defines 'normal' as 'whatever this corpus does' and assumes")
+            print("     the corpus is clean. Run src.eval.calibrate_f5, which")
+            print("     compares each source against its OWN matched null.")
     elif still_low:
-        print("VERDICT: pooling is not the main problem, but f5 is barely")
-        print(f"discriminating -- per-source mean {d['f5_per_source_mean']:.3f}. That is a")
-        print("calibration question: thresholds set on synthetic smooth arrival")
-        print("will flag real review streams, which are genuinely bursty.")
+        print("VERDICT: pooling is not the main problem, and a low mean is not by")
+        print(f"itself a calibration fault -- per-source mean {d['f5_per_source_mean']:.3f} against a")
+        print("Poisson null of 0.976 (E7). Real review streams are genuinely")
+        print("bursty. Run src.eval.calibrate_f5 rather than retuning by histogram.")
     else:
         print("VERDICT: f5 looks sound on this corpus. Neither pooling distortion")
         print("nor a compressed range.")

@@ -98,7 +98,25 @@ CRED_PRIOR = 0.5  # neutral prior that credibility shrinks toward
 F5_BURST_WEIGHT = 0.6  # HOW: rubric. Burstiness is the better-founded statistic
 F5_SPIKE_WEIGHT = 0.4  # so it leads. Both are in the E7 +/-20% sweep.
 F5_SPIKE_WINDOW_DAYS = 7.0
-F5_SPIKE_DIVISOR = 3.0  # s = clip((spike - 1) / 3, 0, 1)
+F5_SPIKE_DIVISOR = 3.0  # s = clip((excess - 1) / 3, 0, 1)
+
+# THE WEIGHTS ABOVE WERE NEVER THE PROBLEM (E7, 2026-08-02). f5's spike term
+# divided an observed MAXIMUM window count by the MEAN expected count, and a
+# maximum over overlapping windows exceeds a mean by construction: a Poisson
+# stream scored 7.70 on a statistic where 1.0 means "nothing unusual", the term
+# saturated for 98.7% of sources, and the resulting flat 0.4 penalty capped f5
+# at 0.6. That single miscomparison supplied 96.3% of the gap between a Poisson
+# stream's f5 (0.594) and the ~1.0 it should score. Burstiness measured -0.0015
+# over the same nulls, i.e. correct.
+#
+# The denominator is now the EXPECTED maximum under uniform arrival, so the
+# term compares like with like. Retuning these constants was never required and
+# they are unchanged. See factors.spike_excess.
+#
+# How many simulated streams estimate that expectation. 200 puts the sampling
+# sd at ~1% of the value, and it is drawn from a FIXED seed and memoised on
+# (n, window count), so a score is reproducible to the bit.
+F5_NULL_SIMS = 200
 F5_SRC_MIN = 10  # HOW: per-source gate, same value and same reason as N_SRC.
                  # burstiness() computes from 5 timestamps (4 gaps), but the
                  # sd/mean ratio at n=5 has enormous variance even with the

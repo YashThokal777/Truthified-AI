@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections import defaultdict
+from functools import lru_cache
 from typing import Iterable, Optional, Sequence
 
 import numpy as np
@@ -25,6 +26,7 @@ from src.trust.constants import (
     CRED_PRIOR,
     D0,
     F5_BURST_WEIGHT,
+    F5_NULL_SIMS,
     F5_SPIKE_DIVISOR,
     F5_SPIKE_WEIGHT,
     F5_SPIKE_WINDOW_DAYS,
@@ -34,6 +36,7 @@ from src.trust.constants import (
     LAMBDA,
     N_SRC,
     OMEGA_CAP_MULTIPLE,
+    SEED,
     TAU_FAB,
     TAU_PROMO,
 )
@@ -459,8 +462,30 @@ def spike_ratio(timestamps: Sequence, window_days: float = F5_SPIKE_WINDOW_DAYS)
     """
     Fullest window compared with what a uniform arrival rate would predict.
 
-    Burstiness looks at gap variability, so it can miss a single large spike
-    inside otherwise normal traffic. This covers that case.
+    NOT USED BY f5 SINCE 2026-08-02 (E7) -- `spike_excess` replaced it. Retained
+    as the standing witness for why, the same way diagnose_f5 still computes the
+    pooled basis it argued against.
+
+    IT COMPARES AN OBSERVED MAXIMUM AGAINST A MEAN EXPECTATION, and those are
+    not comparable. `busiest` is a maximum over n overlapping windows; `expected`
+    is the average count per window. A maximum over many windows exceeds the
+    mean by construction, so this exceeds 1.0 for a stream with nothing whatever
+    wrong with it. Measured over 378 real product-sources with matched Poisson
+    nulls (`src.eval.calibrate_f5`):
+
+        spike_ratio under a POISSON null   mean 10.15   median 7.70
+        share of null streams above 1.0    100.0%
+
+    The penalty applied clip((spike - 1) / 3, 0, 1), which saturates at spike >=
+    4, so 98.7% of real sources took the FULL 0.4 weight as a constant -- which
+    is why nothing scored above 0.6 and why the factor did not discriminate. It
+    accounted for 96.3% of f5's misplaced zero point; burstiness, over the same
+    nulls, came out at -0.0015, i.e. correct.
+
+    Its residual variation tracked source DENSITY, not manipulation: the only 5
+    sources that escaped saturation were the densest (n ~ 300 over 360-825 days,
+    against a median span of 1655 days), because max/mean falls as the expected
+    per-window count rises.
     """
     if len(timestamps) < 2:
         return None
@@ -475,13 +500,141 @@ def spike_ratio(timestamps: Sequence, window_days: float = F5_SPIKE_WINDOW_DAYS)
     return busiest / expected
 
 
-def _f5_penalty(units: Sequence) -> Optional[float]:
+def _busiest_window(days: np.ndarray, window_days: float) -> int:
+    """Most arrivals in any window of `window_days` starting at an arrival."""
+    d = np.sort(days)
+    ends = np.searchsorted(d, d + window_days, side="left")
+    return int((ends - np.arange(d.size)).max())
+
+
+def _quantise_windows(x: float) -> float:
+    """Round to 2 significant figures, so nearby spans share a cache entry."""
+    if x <= 0:
+        return 0.0
+    return round(x, -math.floor(math.log10(x)) + 1)
+
+
+@lru_cache(maxsize=8192)
+def _expected_busiest_window(n: int, n_windows_q: float, window_days: float) -> float:
     """
-    penalty = clip(0.6 * max(0, B_n) + 0.4 * clip((spike - 1)/3, 0, 1), 0, 1)
+    E[busiest window] for n arrivals spread UNIFORMLY over n_windows_q windows.
+
+    This is the denominator `spike_ratio` should always have had. It is
+    estimated by simulation because the scan-statistic expectation has no
+    convenient closed form at these sample sizes, and simulation is honest about
+    what it is doing where an asymptotic approximation would not be.
+
+    DETERMINISTIC. The seed is fixed and derived from the arguments, so the same
+    stream always yields the same score -- a trust score that changed between
+    two runs on identical evidence would be indefensible. Memoised because a
+    demo rescoring the same product must not pay for it twice. Measured cost:
+    2.5 ms per source, 0.9 s for the whole 378-source corpus, 12 ms for the
+    largest source in it (n=1386 over 3,000 days).
+
+    `n_windows_q` is span/window quantised by `_quantise_windows` to 2
+    significant figures. The expectation varies smoothly and sub-linearly in it,
+    so <=0.5% of quantisation error sits well under the ~1% sampling error --
+    and without it the cache is useless in exactly the case that needs it most.
+    Measured: at 3 decimal places, 40 null draws of ONE source produced 40
+    misses and 0 hits, because each draw's random span differs in the third
+    decimal. That turned a 200-sim estimate into a 200-sim estimate PER DRAW.
+    """
+    if n < 2 or n_windows_q <= 1.0:
+        return float(n)
+    span = n_windows_q * window_days
+    rng = np.random.default_rng(SEED + n * 1_000_003 + int(n_windows_q * 1000))
+    return float(np.mean([
+        _busiest_window(rng.uniform(0.0, span, size=n), window_days)
+        for _ in range(F5_NULL_SIMS)
+    ]))
+
+
+def spike_excess(timestamps: Sequence,
+                 window_days: float = F5_SPIKE_WINDOW_DAYS) -> Optional[float]:
+    """
+    Busiest window, against what the busiest window would be if arrival were
+    uniform. 1.0 = exactly as concentrated as chance predicts.
+
+    THE FIX TO `spike_ratio` (E7, 2026-08-02), and it is a like-for-like
+    correction rather than a retuning: the observed value is a MAXIMUM, so the
+    reference it is divided by has to be the expected MAXIMUM, not the expected
+    mean. See `spike_ratio` for what the old denominator did.
+
+    Burstiness looks at gap variability and can miss a single large spike inside
+    otherwise normal traffic, which is why a spike term exists at all. That
+    rationale was right and the measurement supports keeping it -- against
+    planted campaigns (60 uniform arrivals over a year, plus k inside one day):
+
+        k                          0      10      20      40      80
+        f5, spike term FIXED    0.982   0.809   0.562   0.464   0.393
+        f5, spike term DROPPED  0.961   0.928   0.872   0.780   0.654
+
+    A +40 campaign sits 25.7 sd below the honest mean with the term fixed, and
+    2.9 sd below it without. Dropping the term was measured and rejected on
+    exactly this: it ties on the null and on corpus spread, and corpus spread is
+    separation among mostly-HONEST streams, which is not detection power.
+    """
+    if len(timestamps) < 2:
+        return None
+    days = np.sort(np.array([t.timestamp() for t in timestamps], dtype=float)) / 86400.0
+    span = float(days[-1] - days[0])
+    if span <= window_days:
+        return None  # one window cannot be busier than itself
+    expected = _expected_busiest_window(
+        len(days), _quantise_windows(span / window_days), window_days
+    )
+    if expected <= 0:
+        return None
+    return _busiest_window(days, window_days) / expected
+
+
+def f5_penalty(timestamps: Sequence) -> Optional[float]:
+    """
+    THE f5 penalty term, on a bare timestamp list. ONE definition, three callers.
+
+        penalty = clip(0.6 * max(0, B_n) + 0.4 * clip((excess - 1)/3, 0, 1), 0, 1)
 
     Only POSITIVE burstiness is penalised: suspiciously regular arrival is odd
     but is not a review campaign.
 
+    Production f5, `src.eval.diagnose_f5` and `src.eval.calibrate_f5` all call
+    THIS, rather than restating the arithmetic as all three previously did. Three
+    copies of one formula is the drift each of their docstrings warns about, and
+    when the spike denominator changed here it was what made two of them silently
+    start measuring a formula that no longer existed.
+
+    WHAT CHANGED (E7, 2026-08-02): the spike denominator, and nothing else. The
+    weights are untouched -- they were never the problem. Over 378 real
+    product-sources with matched Poisson nulls:
+
+        f5 on a POISSON null    0.594  ->  0.974
+        f5 observed, mean       0.391  ->  0.681
+        f5 observed, sd         0.144  ->  0.226      (it discriminates now)
+        f5 observed, range   0.02-0.66 -> 0.05-1.00
+
+    The residual 0.026 between the null and a perfect 1.0 is the rectification
+    bias of max(0, B): B_n is centred on 0 under the null, and clipping the
+    negative half leaves E[max(0, B_n)] = 0.0253 > 0. That is the only floor
+    left, it is small, and it is stated rather than absorbed into a weight.
+
+    WHAT THIS DOES NOT SETTLE. Observed mean 0.681 against a null of 0.974: real
+    review arrival is genuinely, systematically more bursty than random, because
+    launches, sales and solicitation emails are real and are not campaigns. The
+    null fixes WHERE ZERO IS, provably and independently of this corpus. It does
+    not say what NORMAL organic arrival looks like, and there is no null to
+    appeal to for that -- see NEXT_STEPS.md.
+    """
+    stamps = list(timestamps)
+    b = burstiness(stamps)
+    if b is None:
+        return None
+    excess = spike_excess(stamps)
+    s = 0.0 if excess is None else min(1.0, max(0.0, (excess - 1.0) / F5_SPIKE_DIVISOR))
+    return min(1.0, max(0.0, F5_BURST_WEIGHT * max(0.0, b) + F5_SPIKE_WEIGHT * s))
+
+
+def _f5_penalty(units: Sequence) -> Optional[float]:
+    """
     Computed on positive-sentiment units and on all units, reporting the WORSE
     of the two. A burst of praise is a campaign; a burst of complaints after a
     bad firmware update is real signal about the product. Taking the max is safe
@@ -490,13 +643,9 @@ def _f5_penalty(units: Sequence) -> Optional[float]:
     sources happen to exist.
     """
     def one(subset) -> Optional[float]:
-        stamps = [u.timestamp for u in subset if getattr(u, "timestamp", None)]
-        b = burstiness(stamps)
-        if b is None:
-            return None
-        sp = spike_ratio(stamps)
-        s = 0.0 if sp is None else min(1.0, max(0.0, (sp - 1.0) / F5_SPIKE_DIVISOR))
-        return min(1.0, max(0.0, F5_BURST_WEIGHT * max(0.0, b) + F5_SPIKE_WEIGHT * s))
+        return f5_penalty(
+            [u.timestamp for u in subset if getattr(u, "timestamp", None)]
+        )
 
     overall = one(units)
     positive = one(
@@ -545,11 +694,20 @@ def f5_temporal_consistency(
     the old pooled version would have returned a number for 8 Amazon + 8 YouTube
     units, and that number was the artefact.
 
-    NOTE the basis is fixed but the CALIBRATION is not. Per-source f5 averages
-    ~0.302 with nothing above 0.51, because the burstiness and spike thresholds
-    were set on synthetic data with smooth arrival and real review streams are
-    genuinely bursty. See NEXT_STEPS.md -- f5 is not reportable on thresholds
-    alone.
+    ZERO POINT FIXED 2026-08-02 (E7). The old note here said the basis was fixed
+    but the calibration was not, and that per-source f5 averaged ~0.35 with
+    nothing above ~0.53. The cause was not a threshold: `spike_ratio` compared a
+    maximum against a mean and saturated for 98.7% of sources, pinning a flat
+    0.4 penalty on everything and capping f5 at 1 - 0.4 = 0.6. It is gone; see
+    `burst_penalty`. A Poisson stream now scores 0.974 rather than 0.594, and
+    observed f5 spans 0.03-1.00 with sd 0.236 rather than 0.02-0.66 with sd
+    0.144.
+
+    STILL OPEN, and it must travel with any reported f5: observed mean 0.649
+    against a null of 0.974. Real review arrival IS genuinely more bursty than
+    random -- launches, sales and solicitation emails are real and are not
+    campaigns -- so a low f5 is not by itself evidence of a campaign. The null
+    settles where zero is; nothing settles what normal is.
     """
     by_source: dict[str, list] = defaultdict(list)
     for u in credible:

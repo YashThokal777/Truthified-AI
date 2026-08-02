@@ -330,6 +330,61 @@ distribution looks reasonable, you have defined "normal" as "whatever this corpu
 does", which assumes the corpus is clean. State whatever calibration target you
 choose and why.
 
+## E4b: `no_product_mention` is 93% a measurement artefact (2026-08-02)
+
+`python -m src.eval.diagnose_video_relevance` (new, +18 tests).
+
+`diagnose_f4.py` reports `no_product_mention` as the largest category of
+unusable YouTube units — **41.5% of 5,912**. Both `audit.py` and
+`clean_youtube_cache.py` read that as the case for wiring up `src/resolve/`.
+**It is not.** The number is measured by `mentions_product()`, a **per-comment**
+test: a comment on exactly the right video saying *"battery lasts two days,
+sound is great"* contains no product token and is counted as
+`no_product_mention`. The category pools two unrelated populations, and a
+per-comment test cannot separate them because it never looks at where the
+comment came from.
+
+`source_url` carries the video id, so a **per-video** test can — offline, zero
+quota. One comment naming the product vouches for the whole video:
+
+```
+of the 2,453 no_product_mention units
+  2,291  (93.4%)  on a video other comments vouch for   -- terse, not contaminated
+    162   (6.6%)  on a video nothing vouches for
+```
+
+**A zero is not automatically evidence.** 42 videos have no comment naming the
+product, but 36 carry fewer than 5 comments, where a zero is unremarkable — at
+the corpus rate `p = 0.445` a 2-comment video shows zero mentions 31% of the
+time by chance. Screening on the observed rate would flag mostly small videos
+and call small-sample noise contamination, which is the *same error* as the
+per-comment measurement, one level up. Requiring `P(0 | n, p) < 0.05` leaves:
+
+```
+5 videos, 127 units  =  2.1% of the YouTube corpus
+```
+
+and the two largest carry 107 of the 127. All five are qualitatively confirmed
+wrong videos:
+
+```
+'Mugen Custom ... Resin Keycaps for Cherry MX'  -> 72 comments about an Indian TV serial
+'Mount Plus MP-L28-400 TV Wall Bracket'         -> 35 comments about DJI Inspire drones
+```
+
+**Consequence for the order of work.** The ceiling on product resolution for
+this problem is **~2% of the YouTube corpus, not 41%**. That does not make it
+worthless — under two-bin f4 an off-topic comment scores *positive* and inflates
+false **agreement**, the dangerous direction — but it is a small bounded win and
+must be scheduled as one, not as the project's biggest lever. The base rate is
+deliberately estimated including the contaminated videos, which biases `p` down
+and makes the test **under**-flag: the safe error, since a false positive would
+discard a product's only second source.
+
+The tool reports and does not purge. Dropping 127 units changes f4 and f5
+inputs, and removal decisions belong in `clean_youtube_cache.py` with their
+justification stated.
+
 ### The standing pattern
 
 Three factors, three different upstream data problems, all invisible until the
@@ -339,7 +394,7 @@ pipeline ran on real data:
 |---|---|---|---|
 | f3 | target population removed by FTC policy in 2016 | nothing to measure | open (step 4) |
 | f4 | 74% of YouTube units unusable | contaminated input | basis resolved; collection fixes pending live verification |
-| f5 | pools two non-overlapping time windows | contaminated basis | **basis fixed**; calibration open |
+| f5 | pools two non-overlapping time windows | contaminated basis | **basis fixed**; **zero point fixed (E7)**; "what is normal" open |
 
 **The factor arithmetic has been correct throughout** -- `verify_trust_math.py`
 passes 82 checks and has never failed. Every problem is in the data reaching the
@@ -597,7 +652,78 @@ option is collecting video descriptions, which changes what the corpus is.
      The tool reads `F5_BURST_WEIGHT` / `F5_SPIKE_WEIGHT` / `F5_SPIKE_DIVISOR`
      and never writes them; picking the new values is yours.
 
-   f5 is unreportable until it is done.
+   **RESOLVED 2026-08-02 (E7) — AND IT WAS NEVER A THRESHOLD.** The constants
+   this section reserved for a modelling decision (`F5_BURST_WEIGHT`,
+   `F5_SPIKE_WEIGHT`, `F5_SPIKE_DIVISOR`) are **unchanged**. Decomposing the
+   null penalty by term settled it:
+
+   ```
+   mean null penalty      0.4064   -> f5 = 0.594
+     burstiness term      0.0152   ( 3.7%)
+     spike term           0.3912   (96.3%)
+
+   raw B_n under the null   mean -0.0015    <- burstiness was correct all along
+   raw spike_ratio          mean 10.15, median 7.70,  100% of null streams > 1.0
+   ```
+
+   `spike_ratio` divided an observed **maximum** window count by the **mean**
+   expected count. A maximum over N overlapping windows exceeds a mean by
+   construction, so a random stream scored 7.70 where 1.0 means "nothing
+   unusual". The term is `clip((spike-1)/3, 0, 1)`, so anything >= 4 saturates:
+   **98.7% of sources took the full 0.4 weight as a constant**, which is exactly
+   why f5 was capped at `1 - 0.4 = 0.6` and did not discriminate. The 5 sources
+   that escaped were the *densest* ones (n~300 over 360-825 d against a median
+   span of 1655 d), so the term's only real variation tracked **collection
+   density**, not manipulation.
+
+   This is the same class as the ECE 3-class/2-class bug and f5's own pooling
+   bug: **two quantities compared that are not comparable.** Not a threshold
+   that needed moving. Fixed by dividing by the EXPECTED MAXIMUM under uniform
+   arrival, estimated by simulation from a fixed seed and memoised on (n, span),
+   ~2.5 ms per source.
+
+   ```
+   f5 on a POISSON null    0.594  ->  0.976     (the zero point, settled)
+   f5 observed, mean       0.391  ->  0.681
+   f5 observed, sd         0.144  ->  0.226     (it discriminates now)
+   f5 observed, range   0.02-0.66 -> 0.05-1.00
+   ```
+
+   **Dropping the term was measured and REJECTED, and the reason is worth
+   recording.** It ties on the null (0.974), and on corpus spread it looks
+   *better* (sd 0.236, rho +0.997 with the old ordering). Both criteria are
+   misleading: spread across a corpus of mostly-honest streams is not detection
+   power, and agreeing with a metric already shown to be broken is not evidence
+   of quality. Against planted campaigns (60 uniform arrivals over a year, plus
+   k inside one day):
+
+   ```
+   k                        0      10      20      40      80
+   spike term FIXED      0.982   0.809   0.562   0.464   0.393
+   spike term DROPPED    0.961   0.928   0.872   0.780   0.654
+   ```
+
+   A +40 campaign sits **25.7 sd** below the honest mean with the term fixed and
+   **2.9 sd** below it without — and at 0.780 it would land near the corpus
+   *average*, i.e. invisible. The original rationale for having a spike term at
+   all ("burstiness can miss a single large spike inside otherwise normal
+   traffic") was right; only its denominator was wrong.
+
+   Side effects, all deliberate: the 0.016 "discretisation floor" this file
+   previously recorded is **gone entirely** rather than reduced, because a
+   metronome scores excess 0.51 — less peaked than chance — once the reference is
+   discretised the same way as the observation. `docs/trust_score_spec.md` and
+   `docs/verify_trust_math.py` are updated (f5 poisson 0.886 -> 0.992, worked
+   example 73.8 -> 75.3, small example 65.2 -> 66.7). The formula had been
+   restated in THREE places, each warning about drift; production, `diagnose_f5`
+   and `calibrate_f5` now share one definition, `factors.f5_penalty`.
+
+   **STILL OPEN, and it must travel with any reported f5.** Observed mean 0.681
+   against a null of 0.976, and 324 of 378 sources fall below the 5th percentile
+   of their own matched null. Real review arrival is genuinely more bursty than
+   random, so a low f5 is not by itself evidence of a campaign. The null settles
+   where zero is; nothing settles what normal is. f5 is now **reportable with
+   that caveat** rather than blocked.
 
 **5. SemEval-2014 -- needs you, briefly. ~10 min.** Salminen and Ott are
 DOWNLOADED and verified (Salminen sha256 matches OSF's published hash; Ott is
@@ -721,10 +847,16 @@ its API".
   *positive* and inflates *agreement*. Two-bin fixes the first and is blind to
   the second. This is why the collection-quality fixes are load-bearing rather
   than tidying.
-- **f5's basis is fixed; its calibration is not.** Pooling two non-overlapping
-  source windows was inflating burstiness by +0.223 in 39/46 products, worth
-  +0.102 of f5. Per-source f5 is 0.354 mean with nothing above 0.532, so the
-  factor still barely discriminates. **Do not report f5 yet.**
+- **f5's basis and zero point are both fixed; "what is normal" is not.** Pooling
+  two non-overlapping source windows was inflating burstiness by +0.223 in 39/46
+  products, worth +0.102 of f5 — fixed by computing per source. Separately, the
+  spike term divided a maximum by a mean, saturated for 98.7% of sources, and
+  capped f5 at 0.6; dividing by the expected maximum instead moves a Poisson
+  stream from 0.594 to **0.976** and raises the observed spread from sd 0.144 to
+  0.226. **f5 is now reportable**, with this caveat attached: real sources
+  average 0.681 against a null of 0.976 and 324/378 fall below their own null's
+  5th percentile, because genuine review arrival is bursty. A low f5 is evidence
+  of concentrated arrival, not of a campaign.
 - **Salminen's "fake" class is GPT-2 output, not human deception.** The detector
   may learn to spot machine-written text rather than lying. E2 exists to measure
   that gap. Report the degradation.

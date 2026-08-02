@@ -52,28 +52,32 @@ class TestPenaltyHelper:
         """
         assert C._penalty_from_days(np.linspace(0.0, 30.0, 20)) is not None
 
-    def test_regular_arrival_keeps_only_the_spike_discretisation_floor(self):
+    def test_regular_arrival_is_penalised_exactly_zero(self):
         """
         Perfectly regular arrival is the opposite of bursty, so the BURSTINESS
-        term is exactly zero (B = -1, and only positive B is penalised).
+        term is exactly zero (B = -1, and only positive B is penalised) -- and
+        since E7 the SPIKE term is zero for it too, so the total is zero.
 
-        The penalty is nonetheless NOT zero, and the residual is worth naming
-        because it feeds straight into the calibration question. `spike_ratio`
-        counts arrivals in a discrete 7-day window and compares against a
-        CONTINUOUS expectation: with 2-day spacing the busiest window holds 4
-        arrivals where uniform arrival predicts 50 * 7 / 98 = 3.57, so the ratio
-        is 1.12 and the spike term contributes 0.4 * (1.12-1)/3 = 0.016 to a
-        metronome.
+        THIS TEST USED TO PIN A FLOOR OF 0.016. The old `spike_ratio` compared a
+        discrete 7-day window count against a continuous MEAN expectation: with
+        2-day spacing the busiest window held 4 arrivals where uniform arrival
+        predicts 50 * 7 / 98 = 3.57, giving a ratio of 1.12 and a penalty of
+        0.4 * (1.12-1)/3 = 0.016 on a metronome. It was pinned so a
+        recalibration would have to confront it rather than absorb it.
 
-        Small here, but it is a floor that never goes away and it is one of the
-        reasons the Poisson null scores ~0.6 rather than ~1.0. Pinned so that a
-        recalibration has to confront it rather than absorb it into a weight.
+        E7 confronted it, and the whole floor is gone rather than reduced --
+        because the denominator was the bug, not the discretisation. Against the
+        EXPECTED MAXIMUM under uniform arrival a metronome scores excess 0.48:
+        LESS concentrated than chance, as a metronome should be, so it takes no
+        spike penalty at all. A discretisation floor cannot survive a reference
+        that is discretised the same way.
         """
-        penalty = C._penalty_from_days(np.arange(0, 100, 2.0))
-        assert penalty == pytest.approx(0.016, abs=1e-3)
+        assert C._penalty_from_days(np.arange(0, 100, 2.0)) == pytest.approx(0.0, abs=1e-9)
 
-        from src.trust.factors import burstiness
-        assert burstiness(_stamps(np.arange(0, 100, 2.0))) == pytest.approx(-1.0, abs=1e-6)
+        from src.trust.factors import burstiness, spike_excess
+        stamps = _stamps(np.arange(0, 100, 2.0))
+        assert burstiness(stamps) == pytest.approx(-1.0, abs=1e-6)
+        assert spike_excess(stamps) < 1.0, "a metronome is less peaked than chance"
 
     def test_a_clump_is_penalised(self):
         clumped = np.concatenate([np.full(20, 10.0), np.arange(0, 120, 12.0)])
@@ -140,10 +144,17 @@ class TestCalibrate:
         A metronomic stream is LESS suspicious than random, so it must land
         above its matched null -- the sign of the comparison has to be right or
         every verdict inverts.
+
+        Compared against the null MEDIAN, not its p95. Since E7 a clean stream
+        scores exactly 1.0, and enough null draws also reach 1.0 that the null's
+        own p95 is 1.0 -- so a strict `>` against p95 cannot hold at the ceiling
+        for any stream whatsoever, however regular. That is saturation, not an
+        inverted sign, and the median keeps the directional claim testable.
         """
         d = C.calibrate(self._corpus())
         regular = next(r for r in d["rows"] if r["product_id"] == "P2")
-        assert regular["f5_observed"] > regular["f5_null_p95"]
+        assert regular["f5_observed"] > regular["f5_null_p50"]
+        assert regular["f5_observed"] >= regular["f5_null_p95"]
 
     def test_constants_are_never_written(self):
         """

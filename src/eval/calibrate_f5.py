@@ -57,7 +57,8 @@ from src.trust.constants import (
     F5_SRC_MIN,
     SEED,
 )
-from src.trust.factors import burstiness, spike_ratio
+from src.trust.factors import burstiness, spike_ratio  # noqa: F401 - re-exported
+from src.trust.factors import f5_penalty as production_f5_penalty
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 OUT_PATH = DATA_DIR / "eval" / "f5_calibration.json"
@@ -69,9 +70,12 @@ def _penalty_from_days(days: np.ndarray) -> Optional[float]:
     """
     f5's penalty term on a bare array of arrival times in days.
 
-    Goes through the REAL burstiness/spike_ratio rather than restating their
-    arithmetic, for the reason diagnose_f5 gives: a diagnostic that drifts from
-    the thing it diagnoses is worse than none.
+    DELEGATES to production `f5_penalty` rather than restating its arithmetic.
+    It used to restate it, which is precisely how this tool came to be
+    calibrating a formula that no longer existed once E7 corrected f5's spike
+    denominator -- the drift its own docstring warned about, by the route it
+    warned about. A calibration of the wrong formula is worse than none, because
+    it looks like evidence.
 
     Timezone-aware UTC, not naive. A naive datetime near day 0 is converted from
     LOCAL time by .timestamp(), so in any zone east of UTC it lands before the
@@ -80,12 +84,7 @@ def _penalty_from_days(days: np.ndarray) -> Optional[float]:
     """
     stamps = [datetime.fromtimestamp(d * 86400.0, tz=timezone.utc)
               for d in np.sort(days)]
-    b = burstiness(stamps)
-    if b is None:
-        return None
-    sp = spike_ratio(stamps)
-    s = 0.0 if sp is None else min(1.0, max(0.0, (sp - 1.0) / F5_SPIKE_DIVISOR))
-    return min(1.0, max(0.0, F5_BURST_WEIGHT * max(0.0, b) + F5_SPIKE_WEIGHT * s))
+    return production_f5_penalty(stamps)
 
 
 def poisson_null(n: int, span_days: float, rng: np.random.Generator,

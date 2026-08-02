@@ -11,6 +11,7 @@ Run:  python -m pytest tests/ -v
 import math
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 
 from src.preprocess.schema import OpinionUnit
@@ -334,6 +335,80 @@ class TestF4Continued:
         assert F.jensen_shannon_divergence((1, 0, 0), (0, 0, 1)) == pytest.approx(1.0, abs=1e-9)
 
 
+# ============================================================ f5 zero point
+class TestSpikeExcess:
+    """
+    E7, 2026-08-02. `spike_ratio` divided an observed MAXIMUM window count by
+    the MEAN expected count. A maximum over overlapping windows exceeds a mean
+    by construction, so a Poisson stream scored 7.70 on a statistic where 1.0
+    means "nothing unusual", the term saturated for 98.7% of real sources, and
+    the resulting flat 0.4 penalty capped f5 at 0.6 and stopped it
+    discriminating. `spike_excess` divides by the EXPECTED MAXIMUM instead.
+
+    These pin the property that makes the statistic meaningful: it must sit at
+    ~1.0 for random arrival, BELOW it for regular arrival, and clearly above it
+    for a campaign. The old one failed the first two.
+    """
+
+    @staticmethod
+    def _stamps(days):
+        return [BASE + timedelta(days=float(d)) for d in sorted(days)]
+
+    def test_random_arrival_sits_near_one(self):
+        """THE regression. The old statistic averaged 10.15 here."""
+        rng = np.random.default_rng(11)
+        vals = [F.spike_excess(self._stamps(rng.uniform(0, 365, 60)))
+                for _ in range(25)]
+        vals = [v for v in vals if v is not None]
+        assert 0.75 < float(np.mean(vals)) < 1.25
+
+    def test_regular_arrival_is_below_one(self):
+        """A metronome is LESS peaked than chance, so it must score under 1.0 --
+        which is what removes the 0.016 penalty floor the old form left."""
+        assert F.spike_excess(self._stamps(np.arange(0, 100, 2.0))) < 1.0
+
+    def test_a_campaign_is_far_above_one(self):
+        base = list(np.random.default_rng(3).uniform(0, 365, 60))
+        assert F.spike_excess(self._stamps(base + [100.0] * 40)) > 3.0
+
+    def test_none_when_the_span_is_one_window(self):
+        """A single window cannot be busier than itself."""
+        assert F.spike_excess(self._stamps([0.0, 1.0, 2.0, 3.0])) is None
+
+    def test_is_deterministic(self):
+        """A trust score that moved between two runs on identical evidence
+        would be indefensible, and the reference is estimated by simulation."""
+        days = list(np.random.default_rng(5).uniform(0, 365, 50))
+        assert F.spike_excess(self._stamps(days)) == F.spike_excess(self._stamps(days))
+
+    def test_old_statistic_is_retained_but_unused(self):
+        """`spike_ratio` stays as the standing witness, and still misbehaves --
+        that is the point of keeping it."""
+        rng = np.random.default_rng(11)
+        s = self._stamps(rng.uniform(0, 365, 60))
+        assert F.spike_ratio(s) > 2.0
+        assert F.spike_excess(s) < 2.0
+
+
+class TestF5PenaltyIsOneDefinition:
+    """
+    Production f5, diagnose_f5 and calibrate_f5 each restated this formula, and
+    each warned in its own docstring about drifting from the others. When E7
+    changed the spike denominator, two of the three silently began measuring a
+    formula that no longer existed. They now delegate.
+    """
+
+    def test_diagnostics_agree_with_production(self):
+        import src.eval.calibrate_f5 as C
+        import src.eval.diagnose_f5 as D
+
+        days = np.sort(np.random.default_rng(2).uniform(0, 400, 40))
+        stamps = [BASE + timedelta(days=float(d)) for d in days]
+        production = F.f5_penalty(stamps)
+        assert D.f5_penalty(stamps) == pytest.approx(production, abs=1e-12)
+        assert C._penalty_from_days(days) == pytest.approx(production, abs=1e-12)
+
+
 # ============================================================ f5
 class TestF5TemporalConsistency:
     def test_regular_arrivals_score_high(self):
@@ -455,8 +530,16 @@ class TestF5PerSourceBasis:
         assert F.f5_temporal_consistency(units) is None
 
     def test_units_without_timestamps_are_ignored(self):
-        units = [make_unit("amazon", phi=0.0, day=d * 2) for d in range(30)]
+        """
+        Built on an IRREGULAR stream on purpose. A metronome scores exactly 1.0
+        since E7, so dropping units from one leaves the value pinned at the
+        ceiling and the test cannot see whether they were ignored or not.
+        """
+        days = [0, 1, 2, 3, 4, 20, 40, 41, 42, 70, 71, 100, 130, 131, 160, 190,
+                191, 192, 220, 250, 251, 280, 310, 311, 340, 370, 371, 400, 430, 431]
+        units = [make_unit("amazon", phi=0.0, day=d) for d in days]
         stamped = F.f5_temporal_consistency(units)
+        assert stamped < 1.0, "the fixture must not sit at the ceiling"
         for u in units[:3]:
             u.timestamp = None
         assert F.f5_temporal_consistency(units) is not None
