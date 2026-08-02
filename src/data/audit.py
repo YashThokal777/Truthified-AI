@@ -287,22 +287,40 @@ def audit_next_steps(missing, corpus) -> None:
         # both not_english and non_latin_script read 0.0% after
         # `python -m src.collect.clean_youtube_cache` purged the 633 legacy
         # records collected before that commit. The language/video-relevance
-        # gate is DONE; what is left is comments on an on-topic VIDEO that
-        # still do not mention the product (no_product_mention, the largest
-        # single category). That is not a quick regex fix -- see
-        # diagnose_f4.py's own conclusion: the real fix is product resolution
-        # (src/resolve/, not wired into this pipeline yet), not a per-comment
-        # keyword filter, which risks discarding genuine opinion that just
-        # does not repeat the product name.
+        # gate is DONE; what is left is `no_product_mention`, the largest
+        # single category.
+        #
+        # THIS STEP USED TO RECOMMEND WIRING UP src/resolve/ ON THAT NUMBER, AND
+        # THE NUMBER DOES NOT SUPPORT IT (E4b, 2026-08-02). The recommendation
+        # contradicted the sentence above it: resolution replaces the WRONG
+        # VIDEO, and this category is dominated by comments on the RIGHT one.
+        # `mentions_product()` is a per-COMMENT test, so a perfectly good
+        # "battery lasts two days" on exactly the right video counts as
+        # no_product_mention. Grouping the same units by their video --
+        # src/eval/diagnose_video_relevance.py, offline, zero quota -- splits
+        # the category:
+        #
+        #     2,291 (93.4%)  on a video other comments vouch for -- terse, fine
+        #       162  (6.6%)  on a video nothing vouches for
+        #
+        # and after correcting for video size (a 2-comment video shows zero
+        # mentions 31% of the time by chance at p=0.445), only 5 videos / 127
+        # units are real evidence of contamination. So the CEILING on product
+        # resolution here is ~2% of the YouTube corpus, not ~41%. Still worth
+        # doing -- under two-bin f4 an off-topic comment inflates false
+        # AGREEMENT, the dangerous direction -- but it is a bounded win, not the
+        # project's biggest lever, and it should be scheduled as one.
         steps.append((f"Improve YouTube usable rate ({pct:.0f}% of units usable)",
                       f"language + video-relevance gate already shipped and the cache "
-                      f"is clean (0% non-English); remaining loss is "
-                      f"{no_mention_pct:.0f}% 'no_product_mention' -- wire up "
-                      "src/resolve/ product resolution rather than adding another "
-                      "regex filter; see src/eval/diagnose_f4.py", "sizeable -- resolution isn't built yet",
-                      f"{100 - pct:.0f}% of every remaining quota-day is currently "
-                      "spent on units that get discarded, and the discards are what "
-                      "make f4 look like disagreement"))
+                      f"is clean (0% non-English); the remaining "
+                      f"{no_mention_pct:.0f}% 'no_product_mention' is 93% terse comments "
+                      "on the RIGHT video -- real contamination is ~2% (5 videos, 127 "
+                      "units). Run src/eval/diagnose_video_relevance.py before "
+                      "spending days on src/resolve/",
+                      "small -- the ceiling is ~2%, not 41%",
+                      "off-topic comments inflate false AGREEMENT under two-bin f4, "
+                      "which is the dangerous direction -- but 127 units is the "
+                      "whole prize, so size the work to match"))
 
     attempted, total = _youtube_remaining()
     if total and attempted < total:
