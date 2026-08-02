@@ -72,6 +72,8 @@ from typing import Iterable, Optional
 
 from src.preprocess.language import looks_english
 from src.preprocess.schema import OpinionUnit
+from src.preprocess.textnorm import SPEC_TOKEN_RE
+from src.preprocess.textnorm import squash as _shared_squash
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 YOUTUBE_CACHE = DATA_DIR / "youtube_cache.jsonl"
@@ -147,24 +149,18 @@ def is_noise(text: str) -> bool:
 # A measurement is not a model number. '32-Inch', '700MB', '3ft', '3Pack' all
 # mix letters and digits and would otherwise be returned as the model code --
 # see _model_number for why that is worse than returning nothing.
-_SPEC_TOKEN_RE = re.compile(
-    r"^\d+(?:\.\d+)?-?"
-    r"(?:inch|in|ft|feet|foot|cm|mm|gb|tb|mb|kb|hz|khz|mhz|ghz|ml|oz|lbs?|kg"
-    r"|pack|pcs|pc|piece|pk|w|v|a|x)?$",
-    re.IGNORECASE,
-)
+#
+# THE DEFINITION LIVES IN src/preprocess/textnorm.py, shared with
+# src/resolve/matcher.py. Two copies of this test drifted: this one lacked
+# l/mah/k/wh and so read '50L' and '24K' as model numbers, while matcher's
+# lacked pack/pcs/oz/a/x and read '3Pack' and '2A' as models on 15 of the 329
+# real titles. Each had units the other needed.
+_SPEC_TOKEN_RE = SPEC_TOKEN_RE
 
 
 def _squash(s: str) -> str:
-    """
-    Lowercase and drop every non-alphanumeric character.
-
-    'Omni-Mount' and 'OmniMount' are the same brand; 'WH-1000XM5' and
-    'WH1000XM5' are the same model. Comparing raw lowercase substrings makes
-    them different, and the failure is silent and one-directional -- see
-    video_is_relevant.
-    """
-    return re.sub(r"[^a-z0-9]+", "", s.lower())
+    """Re-exported from src.preprocess.textnorm -- see that module for why."""
+    return _shared_squash(s)
 
 
 def _token_spans(text: str) -> set[str]:
@@ -212,10 +208,18 @@ def _model_number(title: str) -> Optional[str]:
 
 
 # Catalog filler that carries no identifying power in a video title match.
+#
+# case/cover/cable/charger/adapter were in here until 2026-08-02 and are NOT
+# filler. matcher._STOPWORDS records why with a measured incident: stripping the
+# accessory nouns let "airpods pro 2" resolve at 1.000 to *'Maxjoy for AirPods
+# Pro 2 Case Leather'*, because with them removed the case listing reduced to
+# exactly the query. They are the word that says WHICH OBJECT this is. 99 of the
+# 329 catalogue titles contain one of them, and for every one of those the
+# relevance check was discarding its most identifying noun.
 _GENERIC_TITLE_WORDS = frozenset("""
 with for and the pack set new original genuine compatible inch black white blue
-red silver gold case cover cable charger adapter wireless portable premium
-quality product item model type size color colour
+red silver gold wireless portable premium quality product item model type size
+color colour
 """.split())
 
 

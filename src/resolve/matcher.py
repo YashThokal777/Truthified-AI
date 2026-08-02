@@ -64,6 +64,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Sequence
 
+from src.preprocess.textnorm import SPEC_TOKEN_RE
+from src.preprocess.textnorm import squash as _squash
 from src.trust.constants import SIM_GREY_LOW, SIM_MATCH
 
 # Character n-gram width. 3 is the standard choice and the right one for short
@@ -119,35 +121,19 @@ def accessory_markers(text: str) -> set[str]:
     return _ACCESSORY_MARKERS.intersection(_WORD.findall(text.lower()))
 
 # Tokens that look like a model number but are measurements or capacities.
-# '1200 mm' on a ceiling fan and '1.5 L' on a kettle are specifications shared
-# by every competing product, so treating them as identity would match a Bajaj
-# fan to an Atomberg one.
-#
-# A HYPHEN separates the number from its unit as legitimately as a space does,
-# and model_number tokenises on whitespace so the hyphen survives into the token
-# it tests. Measured 2026-08-02: '32-Inch' was not recognised as a spec, so
-# 'OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger' reported a
-# STRONG model of '32inch' -- a screen-size range shared with every other mount,
-# read as this product's identity.
-_SPEC_TOKEN = re.compile(
-    r"^\d+(\.\d+)?[\s-]*(mm|cm|m|l|ml|g|kg|w|kw|v|hz|khz|mhz|ghz|gb|tb|mb|"
-    r"inch|in|ft|mah|wh|rpm|cmh|k)$",
-    re.IGNORECASE,
-)
+# THE DEFINITION LIVES IN src/preprocess/textnorm.py, shared with the YouTube
+# collector, because two copies of it drifted: this one lacked pack/pcs/oz/a/x
+# and so read '3Pack', '2A', '40Pcs' and '16oz' as STRONG model tokens on 15 of
+# the 329 real titles. A strong token fires the veto below, so those products
+# could not be resolved by name at all.
+_SPEC_TOKEN = SPEC_TOKEN_RE
 
 _WORD = re.compile(r"[a-z0-9]+")
 
 
 def squash(text: str) -> str:
-    """
-    Lowercase, strip every non-alphanumeric character.
-
-    'Zeb-Vita' and 'ZebVita' are the same product; 'WH-CH520' and 'WHCH520' are
-    the same model. Comparing raw lowercase strings makes them different, and
-    the failure is silent -- the product simply never matches and loses its
-    second source.
-    """
-    return re.sub(r"[^a-z0-9]+", "", text.lower())
+    """Re-exported from src.preprocess.textnorm -- see that module for why."""
+    return _squash(text)
 
 
 def tokens(text: str) -> list[str]:
