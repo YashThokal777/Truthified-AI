@@ -385,6 +385,58 @@ The tool reports and does not purge. Dropping 127 units changes f4 and f5
 inputs, and removal decisions belong in `clean_youtube_cache.py` with their
 justification stated.
 
+## E8: f2 holds the largest weight and contributes a near-constant (2026-08-03)
+
+`python -m src.eval.diagnose_f2` (new, +11 tests).
+
+With f1 and f3 unavailable, f2 takes **0.345** of the score when f4 is present
+and **0.568** when it is not — and f4 is uncomputable for 177 of 288 scorable
+products, so for the majority of the corpus f2 *is* the majority of the score.
+Measured across 288 products:
+
+```
+f2   mean 0.473   sd 0.021   min 0.377   max 0.501
+```
+
+In trust-score points that is **13.0–17.3** (with f4) or **21.4–28.5** (without),
+i.e. a total spread of **4.3 / 7.1 points across the entire corpus**. The rest is
+a constant offset dressed as a measurement. This is the objection that rejected
+asserting `f3 = 1.0`, at four times the weight.
+
+**Two construction faults, and the second is the worse one.**
+
+*Shrinkage cannot be outvoted.* `c = (n·c_raw + K·0.5)/(n+K)` with `K_SHRINK=5`,
+while the rubric's maximum n is 4 — so the prior holds ≥ 5/9 for every author in
+the corpus and `c` is confined to `[0.278, 0.722]` by construction. Worse, n is
+not variable: **amazon supplies n=4 for 100% of units**, flipkart n=2 for 100%,
+youtube n=0 for 34% and n=1 for 66%. With n fixed, shrinkage is not adaptive
+regularisation — it is a uniform contraction toward 0.5, and the "author we know
+almost nothing about" it exists to protect against never occurs on Amazon at all.
+
+*The ceiling is in the rubric, not the shrinkage.* Loosening K widens the band
+but **max f2 stays at ~0.50 for every K**:
+
+```
+K      f2 sd    f2 min   f2 max    rho vs K=5
+1      0.051    0.275    0.502     0.9869
+2      0.037    0.316    0.502     0.9955
+5      0.021    0.377    0.501     1.0000
+8      0.015    0.408    0.501     0.9989
+```
+
+No product's author base can score above the prior, because raw credibility
+itself averages 0.421. **f2 never says "credible", only "less incredible".** So
+retuning `K_SHRINK` alone would widen a one-sided scale, not fix it. (Note rho
+is high but not 1.0 — K does re-rank slightly, because the three sources have
+different n and the transform is therefore not uniform for a mixed-source
+product.)
+
+**What this does not decide.** Whether the rubric is miscalibrated or the corpus
+genuinely has mediocre authors. There is no ground truth on author credibility
+here — that is what E5 is for. What is established is enough to act on: a factor
+holding 0.568 of the score varies by 7 points end to end, and that must either be
+fixed or stated plainly in the report.
+
 ### The standing pattern
 
 Three factors, three different upstream data problems, all invisible until the
