@@ -101,18 +101,35 @@ def assess(session, product_id: str) -> None:
               "(run python -m src.intelligence.run_sentiment_batch)")
     print()
 
+    # The DB carries whatever run_sentiment_batch stored. Anything it has not
+    # analysed yet -- a product collected after the last batch, which is the
+    # normal case when a new product is added for a demo -- arrives with
+    # credibility and phi unset, and f1/f2 then silently report unavailable.
+    # Filling them here costs nothing when they are already set and is the
+    # difference between a demo that scores and one that says INSUFFICIENT
+    # EVIDENCE for a product with 56 perfectly good units.
+    from src.intelligence import credibility, fake_detect
+
+    credibility.apply_credibility(units)
+    fake_detect.apply_fabrication(units)
+
     result = compute_trust_score(units)
     print(explain(result))
     print()
     print("-" * 62)
     print("Factor status in this build:")
-    print("  f1 Authenticity             live, PLACEHOLDER phi (deterministic per")
-    print("                              unit, so the CI reflects data not RNG)")
-    print("  f2 Reviewer Credibility     pending src/intelligence/credibility.py")
-    print("  f3 Sponsorship Independence pending src/intelligence/sponsorship.py")
+    print("  f1 Authenticity             live. Detector trained on Ott (human")
+    print("                              deception), CV 0.831 acc / 0.905 AUC.")
+    print("                              TRANSFER TO THIS DOMAIN IS UNVALIDATED.")
+    print("  f2 Reviewer Credibility     live, but near-flat: it varies ~7 score")
+    print("                              points across the whole corpus (E8).")
+    print("  f3 Sponsorship Independence UNAVAILABLE -- 0.027% disclosure after")
+    print("                              the 2016 ban, so nothing to measure.")
     print("  f4 Cross-Platform Agreement live, needs >= 2 sources")
-    print("  f5 Temporal Consistency     live and real")
-    print("  f6 Evidence Sufficiency     live and real")
+    print("  f5 Temporal Consistency     live. Zero point corrected 2026-08-03;")
+    print("                              a low f5 means concentrated arrival,")
+    print("                              not a proven campaign.")
+    print("  f6 Evidence Sufficiency     live, saturated for ~56% of products")
     print("Unavailable factors are dropped and the remaining weights renormalised.")
     print("=" * 62)
 

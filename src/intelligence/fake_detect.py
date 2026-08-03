@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pickle
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -624,17 +625,51 @@ F1_PROVENANCE = (
 )
 
 
-def get_detector() -> Detector:
-    """
-    The process-wide f1 detector, trained once.
+# Bump when anything that changes the model changes: the feature builders, the
+# training protocol, the corpus. A cached model built under a different value is
+# discarded rather than silently reused -- a stale detector would be invisible,
+# because a wrong phi looks exactly like a right one.
+DETECTOR_VERSION = 1
+CACHED_MODEL = MODEL_DIR / "f1_detector.pkl"
 
-    Cached because training costs seconds and scoring is called per product; a
-    per-product retrain would make the demo unusable and, worse, would be
-    non-deterministic across products if the seed ever moved.
+
+def get_detector(cache: Optional[Path] = CACHED_MODEL) -> Detector:
+    """
+    The f1 detector, trained once per process and persisted between them.
+
+    TRAINING COSTS 97 SECONDS. That is irrelevant to a batch score and fatal to
+    the demo, which is a separate process per query -- a panel typing a product
+    name would wait a minute and a half before anything appeared. Measured, not
+    assumed. Loading the pickle instead takes well under a second.
+
+    The cache is keyed on DETECTOR_VERSION and SEED. A mismatch retrains rather
+    than loading, because a stale detector produces a wrong phi that looks
+    exactly like a right one, and phi sets the credible subset for every factor.
     """
     global _DETECTOR
-    if _DETECTOR is None:
-        _DETECTOR = build_f1_detector()
+    if _DETECTOR is not None:
+        return _DETECTOR
+
+    if cache is not None and cache.exists():
+        try:
+            with cache.open("rb") as f:
+                blob = pickle.load(f)
+            if (blob.get("version") == DETECTOR_VERSION
+                    and blob.get("seed") == SEED):
+                _DETECTOR = blob["detector"]
+                return _DETECTOR
+        except Exception:  # noqa: BLE001 - a corrupt cache must not be fatal
+            pass
+
+    _DETECTOR = build_f1_detector()
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with cache.open("wb") as f:
+                pickle.dump({"version": DETECTOR_VERSION, "seed": SEED,
+                             "detector": _DETECTOR}, f)
+        except Exception:  # noqa: BLE001 - failing to cache is not failing
+            pass
     return _DETECTOR
 
 

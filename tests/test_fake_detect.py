@@ -243,3 +243,71 @@ class TestProductionWiring:
         from src.intelligence.fake_detect import apply_fabrication
 
         assert apply_fabrication([]) == 0
+
+
+class TestDetectorCache:
+    """
+    Training costs 97 seconds, measured. That is irrelevant to a batch score and
+    fatal to the demo, which is a fresh process per query -- a panel typing a
+    product name would wait a minute and a half. The cache brings that to ~4s.
+
+    The risk it introduces is a stale model producing a wrong phi that looks
+    exactly like a right one, so the key is version + seed and a mismatch
+    retrains rather than loading.
+
+    EVERY TEST HERE STUBS build_f1_detector. An earlier version did not, and the
+    three miss-paths each fell through to a real 97-second train -- five minutes
+    to test a dictionary lookup, in a suite that runs in seven seconds.
+    """
+
+    @staticmethod
+    def _write(cache, version, seed, payload="STALE"):
+        import pickle
+
+        with cache.open("wb") as f:
+            pickle.dump({"version": version, "seed": seed, "detector": payload}, f)
+
+    @staticmethod
+    def _stub(monkeypatch):
+        """Replace training with a sentinel, so a miss is instant and visible."""
+        import src.intelligence.fake_detect as FD
+
+        monkeypatch.setattr(FD, "build_f1_detector", lambda *a, **k: "TRAINED")
+        monkeypatch.setattr(FD, "_DETECTOR", None)
+        return FD
+
+    def test_a_version_mismatch_retrains(self, tmp_path, monkeypatch):
+        FD = self._stub(monkeypatch)
+        cache = tmp_path / "d.pkl"
+        self._write(cache, FD.DETECTOR_VERSION + 1, FD.SEED)
+        assert FD.get_detector(cache=cache) == "TRAINED"
+
+    def test_a_seed_mismatch_retrains(self, tmp_path, monkeypatch):
+        FD = self._stub(monkeypatch)
+        cache = tmp_path / "d.pkl"
+        self._write(cache, FD.DETECTOR_VERSION, FD.SEED + 1)
+        assert FD.get_detector(cache=cache) == "TRAINED"
+
+    def test_a_corrupt_cache_retrains_instead_of_crashing(self, tmp_path, monkeypatch):
+        """A truncated pickle must not end a live demo."""
+        FD = self._stub(monkeypatch)
+        cache = tmp_path / "d.pkl"
+        cache.write_bytes(b"not a pickle")
+        assert FD.get_detector(cache=cache) == "TRAINED"
+
+    def test_a_matching_cache_is_used(self, tmp_path, monkeypatch):
+        FD = self._stub(monkeypatch)
+        cache = tmp_path / "d.pkl"
+        self._write(cache, FD.DETECTOR_VERSION, FD.SEED, payload="CACHED")
+        assert FD.get_detector(cache=cache) == "CACHED"
+
+    def test_a_miss_writes_the_cache_for_next_time(self, tmp_path, monkeypatch):
+        FD = self._stub(monkeypatch)
+        cache = tmp_path / "sub" / "d.pkl"
+        assert FD.get_detector(cache=cache) == "TRAINED"
+        assert cache.exists(), "the whole point is that the next process is fast"
+
+    def test_cache_none_disables_persistence(self, tmp_path, monkeypatch):
+        FD = self._stub(monkeypatch)
+        assert FD.get_detector(cache=None) == "TRAINED"
+        assert not list(tmp_path.iterdir())
