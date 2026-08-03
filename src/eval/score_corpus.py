@@ -48,7 +48,7 @@ from src.collect.amazon_loader import opinion_unit_from_cache_dict
 from src.data.audit import _load_corpus, f4_eligible_products
 from src.preprocess.schema import OpinionUnit
 from src.trust import factors as F
-from src.trust.constants import D0, N_SRC
+from src.trust.constants import D0, N_MIN, N_SRC
 from src.trust.score import compute_trust_score
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -179,16 +179,33 @@ def main(limit: Optional[int] = None) -> int:
         return 1
     print(f"  sources on disk: {present}")
 
-    eligible = f4_eligible_products(rows)
-    if not eligible:
-        print(f"\n  No product has >= {N_SRC} units in two or more sources, so f4")
-        print("  cannot be computed for any of them. Collect more of the thinner")
-        print("  source: python -m src.collect.youtube_loader")
+    # SCORE EVERY SCORABLE PRODUCT, not only the f4-eligible ones.
+    #
+    # This script filtered to f4-eligible products because it was written to
+    # demonstrate f4 running on real data for the first time, and back then f1
+    # was a hash and f2/f3 were unbuilt, so an f4-less product had nothing left
+    # worth printing. That is no longer true: f1, f2, f5 and f6 all compute, and
+    # F_MIN is 3. Keeping the filter meant reporting 111 products when 288 are
+    # scorable -- and a reader would reasonably take 111 as the ceiling.
+    #
+    # f4-eligibility is still reported, because "which products can be checked
+    # across platforms" is a real and much smaller number, and conflating it
+    # with "which products can be scored" is what the old filter did implicitly.
+    counts: dict[str, int] = defaultdict(int)
+    for r in rows:
+        counts[r["product_id"]] += 1
+    scorable = sorted(p for p, n in counts.items() if n >= N_MIN)
+    f4_ok = set(f4_eligible_products(rows))
+    if not scorable:
+        print(f"\n  No product has >= {N_MIN} units, so none can be scored.")
         return 1
     if limit:
-        eligible = eligible[:limit]
-    print(f"  f4-eligible products: {len(eligible)}")
+        scorable = scorable[:limit]
+    print(f"  scorable products (>= {N_MIN} units): {len(scorable)}")
+    print(f"  ... of which f4-eligible (>= {N_SRC} in 2+ sources): "
+          f"{len(f4_ok & set(scorable))}")
 
+    eligible = scorable
     by_product: dict[str, list[OpinionUnit]] = defaultdict(list)
     wanted = set(eligible)
     for r in rows:
