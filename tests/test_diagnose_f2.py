@@ -13,7 +13,12 @@ CONSTRUCTION rather than about this corpus:
 
 import pytest
 
-from src.eval.diagnose_f2 import contribution_range, f2_with_k, unit_from_row
+from src.eval.diagnose_f2 import (
+    contribution_range,
+    f2_with_k,
+    signal_decomposition,
+    unit_from_row,
+)
 from src.preprocess.schema import OpinionUnit
 from src.trust.constants import CRED_PRIOR, K_SHRINK
 
@@ -122,3 +127,71 @@ class TestF2WithK:
         us = [OpinionUnit(text="t", source="youtube", timestamp=None,
                           author_hash="a", rating=None, product_id="p")]
         assert f2_with_k(us, {}, K_SHRINK) == pytest.approx(CRED_PRIOR)
+
+
+class TestSignalDecomposition:
+    """
+    The explanation for E8: f2 is flat because none of its four signals vary,
+    not because the rubric is mis-normalised and not because the authors are
+    mediocre. raw_credibility renormalises over the signals PRESENT, so a
+    maximally credible author scores exactly 1.0 -- verified below.
+    """
+
+    @staticmethod
+    def _amazon(n=50):
+        out = []
+        for i in range(n):
+            u = OpinionUnit(text=f"review {i} about the build", source="amazon",
+                            timestamp=None, author_hash=f"a{i}", rating=4.0,
+                            product_id="p")
+            u.verified_purchase = True
+            u.helpful_vote = 0
+            out.append(u)
+        return out
+
+    def test_a_perfect_author_scores_one(self):
+        """No normalisation bug: the ceiling is reachable in principle."""
+        import src.intelligence.credibility as C
+
+        total = (C.W_VERIFIED + C.W_N_REVIEWS + C.W_HELPFUL
+                 + C.W_RATING_MODERATION)
+        assert total == pytest.approx(1.0, abs=1e-9)
+
+    def test_missing_signals_are_not_scored_as_zero(self):
+        """Absence must mean 'we did not look', not 'this author has none' --
+        otherwise f2 measures data coverage rather than credibility."""
+        import src.intelligence.credibility as C
+
+        u = OpinionUnit(text="t", source="amazon", timestamp=None,
+                        author_hash="a", rating=None, product_id="p")
+        u.verified_purchase = True          # the only observable signal
+        c_raw, n = C.raw_credibility(u, 0)
+        assert n == 1
+        assert c_raw == pytest.approx(1.0), "one perfect signal must give 1.0"
+
+    def test_reports_every_amazon_signal(self):
+        us = self._amazon()
+        dec = signal_decomposition(us, {u.author_hash: 1 for u in us})
+        assert {d["signal"] for d in dec} == {
+            "verified_purchase", "n_reviews", "helpful_vote", "rating_moderation"}
+        assert all(0.0 <= d["mean"] <= 1.0 for d in dec)
+
+    def test_weights_in_the_decomposition_match_the_rubric(self):
+        import src.intelligence.credibility as C
+
+        us = self._amazon()
+        dec = {d["signal"]: d["weight"]
+               for d in signal_decomposition(us, {u.author_hash: 1 for u in us})}
+        assert dec["verified_purchase"] == C.W_VERIFIED
+        assert dec["n_reviews"] == C.W_N_REVIEWS
+
+    def test_n_reviews_signal_is_pinned_low_by_single_appearance(self):
+        """
+        The defect worth naming: an author seen ONCE scores 0.176 on a signal
+        meant to reward an established history. 93% of Amazon units are in that
+        state, so this measures our sampling rate, not the author.
+        """
+        import src.intelligence.credibility as C
+
+        assert C.log_scale(1, C.CAP_N_REVIEWS) < 0.20
+        assert C.log_scale(C.CAP_N_REVIEWS, C.CAP_N_REVIEWS) == pytest.approx(1.0)

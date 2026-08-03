@@ -127,6 +127,41 @@ def f2_with_k(units, n_reviews, k: float) -> Optional[float]:
     return F.f2_reviewer_credibility(units)
 
 
+_SIGNAL_NAMES = {
+    "W_VERIFIED": "verified_purchase",
+    "W_N_REVIEWS": "n_reviews",
+    "W_HELPFUL": "helpful_vote",
+    "W_RATING_MODERATION": "rating_moderation",
+}
+
+
+def signal_decomposition(units, n_reviews) -> list[dict]:
+    """
+    Mean value of each Amazon signal, which is where f2's flatness comes from.
+
+    The rubric is not mis-normalised -- raw_credibility renormalises over the
+    signals PRESENT, so a maximally credible author scores exactly 1.0. The
+    flatness is that none of the four signals VARY on this data.
+    """
+    import src.intelligence.credibility as C
+
+    lookup = {getattr(C, k): v for k, v in _SIGNAL_NAMES.items()}
+    vals: dict[str, list[float]] = collections.defaultdict(list)
+    amazon = [u for u in units if getattr(u, "source", "") == "amazon"]
+    for u in amazon:
+        for w, v in C._amazon_signals(u, n_reviews.get(u.author_hash, 0)):
+            vals[lookup[w]].append(v)
+
+    weights = {v: getattr(C, k) for k, v in _SIGNAL_NAMES.items()}
+    out = []
+    for name in _SIGNAL_NAMES.values():
+        arr = np.array(vals[name]) if vals[name] else np.array([0.0])
+        out.append({"signal": name, "weight": weights[name],
+                    "mean": float(arr.mean()), "sd": float(arr.std()),
+                    "contributes": weights[name] * float(arr.mean())})
+    return out
+
+
 def contribution_range(lo: float, hi: float) -> dict:
     """f2's span in trust-score POINTS, which is what a reader actually sees."""
     out = {}
@@ -190,6 +225,30 @@ def main() -> int:
     print("  the common case: f2 is the majority of the score and varies by 7")
     print("  points across the entire corpus. That is the same objection that")
     print("  rejected asserting f3 = 1.0, at four times the weight.")
+
+    print("\n--- WHY: every signal in the rubric is near-constant ---")
+    dec = signal_decomposition(units, n_reviews)
+    print(f"  {'signal':<20} {'weight':>7} {'mean':>7} {'sd':>7} {'contributes':>12}")
+    print("  " + "-" * 56)
+    for d in dec:
+        print(f"  {d['signal']:<20} {d['weight']:>7.2f} {d['mean']:>7.3f} "
+              f"{d['sd']:>7.3f} {d['contributes']:>12.3f}")
+    print(f"  {'':<20} {'':<7} {'':<7} {'c_raw':>7} "
+          f"{sum(d['contributes'] for d in dec):>12.3f}")
+
+    counts = np.array([n_reviews.get(u.author_hash, 0)
+                       for u in units if getattr(u, "source", "") == "amazon"])
+    once = float((counts <= 1).mean())
+    print(f"\n  verified_purchase is 1.0 for {dec[0]['mean']:.0%} of units, so it is")
+    print("  nearly a constant despite carrying 40% of the rubric.")
+    print(f"  n_reviews sits at its floor for {once:.0%} of units, because an author")
+    print("  appears ONCE in a 300-review-per-product sample of a 43.9M-review")
+    print("  corpus. IT MEASURES OUR SAMPLING RATE, NOT THE AUTHOR'S HISTORY --")
+    print("  the same class of defect as f5 pooling two collection windows.")
+    print("  helpful_vote is ~0 because votes are sparse; rating_moderation is")
+    print("  ~0 because 62% of the corpus is 5-star, i.e. maximally extreme.")
+    print("\n  So f2 is not reporting that these authors are mediocre. It is")
+    print("  reporting that nothing it can observe about them varies.")
     return 0
 
 

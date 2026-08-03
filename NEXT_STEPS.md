@@ -431,11 +431,42 @@ is high but not 1.0 — K does re-rank slightly, because the three sources have
 different n and the transform is therefore not uniform for a mixed-source
 product.)
 
-**What this does not decide.** Whether the rubric is miscalibrated or the corpus
-genuinely has mediocre authors. There is no ground truth on author credibility
-here — that is what E5 is for. What is established is enough to act on: a factor
-holding 0.568 of the score varies by 7 points end to end, and that must either be
-fixed or stated plainly in the report.
+**AND THE CAUSE IS NEITHER SHRINKAGE NOR MEDIOCRE AUTHORS — every signal in the
+rubric is near-constant on this data.** The rubric is correctly normalised
+(weights sum to 1.0; `raw_credibility` renormalises over the signals *present*,
+so a maximally credible author scores exactly 1.0). Decomposed over 52,000
+Amazon units:
+
+```
+signal                weight    mean      sd   contributes
+verified_purchase       0.40   0.937   0.244        0.375
+n_reviews               0.25   0.187   0.050        0.047
+helpful_vote            0.20   0.046   0.122        0.009
+rating_moderation       0.15   0.157   0.295        0.024
+                                       c_raw        0.454
+```
+
+- `verified_purchase` is **1.0 for 94%** of units — nearly a constant, while
+  carrying 40% of the rubric.
+- `n_reviews` sits at its floor for **93%** of units, because an author appears
+  ONCE in a 300-review-per-product sample of a 43.9M-review corpus.
+  `log_scale(1, 50) = 0.176`. **It measures our sampling rate, not the author's
+  history** — the same class of defect as f5 pooling two collection windows and
+  spike_ratio tracking source density.
+- `helpful_vote` ≈ 0 because votes are sparse in this dump.
+- `rating_moderation` ≈ 0 because 62% of the corpus is 5-star, i.e. maximally
+  extreme.
+
+So f2 is not reporting that these authors are mediocre. **It is reporting that
+nothing it can observe about them varies.** Retuning `K_SHRINK` cannot fix that,
+and neither can dropping any one signal.
+
+**The decision this forces.** Either f2 joins f1 and f3 as unavailable — leaving
+the score on f4, f5, f6 — or it needs signals that actually vary, which for
+`n_reviews` means author history from the full Amazon dump rather than our
+per-product sample. Both are real costs. What is not defensible is leaving a
+factor with 0.568 of the weight contributing 7 points of range and calling it a
+credibility measurement.
 
 ### The standing pattern
 
