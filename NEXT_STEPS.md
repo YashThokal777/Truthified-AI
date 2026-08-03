@@ -468,6 +468,61 @@ per-product sample. Both are real costs. What is not defensible is leaving a
 factor with 0.568 of the weight contributing 7 points of range and calling it a
 credibility measurement.
 
+## E8c: for most products the Trust Score is an f5 score (2026-08-03)
+
+f6 completes the sweep, and it is bracketed by two of OUR OWN parameters rather
+than by the products:
+
+```
+products at the Amazon collection cap (300)   128 / 288   44%
+f6 >= 0.99, i.e. saturated                    160 / 288   55.6%
+
+f6 at the cap    1 - exp(-300/50) = 0.9975    observed max 1.000
+f6 at N_MIN      1 - exp(-20/50)  = 0.3297    observed min 0.329
+```
+
+That is honest for a factor named *Evidence Sufficiency* — saturation is
+explicitly its intended shape — but it means f6 is a constant for 56% of the
+corpus, and its ceiling is `MAX_REVIEWS_PER_PRODUCT`, a collection choice.
+
+**Decomposing the score's variance over the 288 scorable products, in the common
+case where f4 is unavailable (177 of them):**
+
+```
+factor  weight  pts mean  pts sd   share of VARIANCE
+f2       0.568     26.8     1.20         7.9%
+f5       0.312     21.3     6.18        82.2%
+f6       0.120     10.6     2.15        10.3%
+
+trust score: mean 58.7   sd 6.94   range 32.0-70.3
+```
+
+**f5 alone supplies 82% of the discrimination.** f2 holds the largest weight and
+contributes 8%. So for the majority of the corpus the Trust Score is, in effect,
+a temporal-burstiness score with two constants added — and f5 is the factor whose
+zero point was only corrected today (E7) and whose "what counts as normal
+arrival" question is still explicitly open.
+
+*(f4 excluded from this pass: it needs the sentiment layer, which is slow to
+recompute. The 3-factor case measured here IS the common one — f4 is
+uncomputable for 177 of 288 products — but the 111 products that do have f4 will
+be less f5-dominated.)*
+
+**What follows from it.** Any claim that the Trust Score is a six-factor
+composite is not supportable on this corpus. It is currently:
+
+| factor | state |
+|---|---|
+| f1 | unavailable — detector is a machine-text detector (E2 = chance) |
+| f2 | computes, 8% of variance, all four signals near-constant (E8b) |
+| f3 | unavailable — nothing to measure |
+| f4 | **real**, and the project's distinctive contribution — 111 of 329 products |
+| f5 | **real**, 82% of variance, zero point fixed E7, upper calibration open |
+| f6 | saturated for 56%, bounded by our own collection cap |
+
+That is a defensible paper — f4 and f5 are genuine, measured, and their failure
+modes are documented — but it must be *stated*, not discovered by an examiner.
+
 ### The standing pattern
 
 Three factors, three different upstream data problems, all invisible until the
