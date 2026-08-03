@@ -313,15 +313,27 @@ def main(limit: Optional[int] = None) -> int:
     OUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\n  written to {OUT_PATH.relative_to(DATA_DIR.parent)}")
 
-    print("\n  CAVEAT: f1 and f3 are UNAVAILABLE, not defaulted (2026-08-02), so")
-    print("  the score runs on f2, f4, f5 and f6 -- and f4 on only 84 of 329")
-    print("  products. That is a thinner instrument than the six-factor design")
-    print("  promises, and the previous default hid the same gap behind a")
-    print("  placeholder phi derived from a hash of the author id.")
-    print("  f1: the detector exists but is a machine-TEXT detector (E2 on human")
-    print("      deception scores F1 0.017, ROC-AUC 0.518 -- chance).")
+    # Derived, not hardcoded. This block asserted "f1 and f3 are UNAVAILABLE"
+    # and "f4 on only 84 of 329" for a day after both stopped being true, which
+    # is the specific way a hand-written caveat fails: it survives the change it
+    # describes and keeps printing with authority.
+    missing = defaultdict(int)
+    for r in results:
+        for k in (r.get("factors_unavailable") or []):
+            missing[k] += 1
+    n_scored = len(results)
+    print(f"\n  CAVEAT: of {n_scored} scored products, factors unavailable:")
+    for k in sorted(missing):
+        print(f"    {k}  on {missing[k]}/{n_scored}")
+    print("  Everything else was computed. What that is worth, factor by factor:")
+    print("  f1: REAL but its transfer is UNVALIDATED -- trained on Ott (human")
+    print("      deception, hotels, 5-fold CV 0.831 acc / 0.905 AUC), applied to")
+    print("      electronics. Run src/eval/build_f1_validation.py to settle it.")
+    print("      phi also sets the credible subset and omega for f2/f3/f5/f6.")
     print("  f3: 0.027% disclosure post-2016-ban; asserting f3=1.0 would add a")
     print("      flat +13.8 points to every product and shrink the spread 13.8%.")
+    print("  f6: saturated (>= 0.99) for ~56% of products; its ceiling is")
+    print("      MAX_REVIEWS_PER_PRODUCT, a collection choice, not a property.")
     print()
     print("  f2 is built but structurally near-flat. Amazon supplies at most 4")
     print("  signals per unit against K_SHRINK=5, so the prior holds >= 5/9 of the")
