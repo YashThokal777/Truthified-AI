@@ -7,6 +7,8 @@ stylometric confound are. So these pin the machinery that produces the
 comparisons, not the accuracy itself, which depends on a 40k-row download.
 """
 
+import collections
+
 import numpy as np
 import pytest
 
@@ -143,3 +145,41 @@ class TestStratifiedSplit:
         a zero-length calibration split would silently mean fitting on train."""
         y = np.array([0] * 500 + [1] * 500)
         assert len(stratified_split(y)[1]) > 0
+
+
+class TestOttFolds:
+    """
+    Ott ships a 5-fold split and the published protocol is cross-validation over
+    it. load_ott must carry the fold, or cross_validate_ott silently degrades
+    into a random split and the number stops being comparable to the literature.
+    """
+
+    def test_folds_are_carried_and_balanced(self):
+        from src.intelligence.fake_detect import load_ott
+
+        c = load_ott()
+        folds = collections.Counter(c.group.tolist())
+        assert len(folds) == 5, f"expected Ott's 5 folds, got {sorted(folds)}"
+        assert set(folds.values()) == {320}, "Ott's folds are 320 each"
+
+    def test_positive_class_is_human_deception(self):
+        """The whole reason Ott matters: its positive class is people paid to
+        lie, not a language model."""
+        from src.intelligence.fake_detect import load_ott
+
+        c = load_ott()
+        assert int(c.y.sum()) == 800
+        assert int((1 - c.y).sum()) == 800
+
+    def test_a_fold_holdout_leaves_no_overlap(self):
+        """Pinned because a leak here would inflate the only human-deception
+        number the project has."""
+        from src.intelligence.fake_detect import load_ott
+
+        c = load_ott()
+        import numpy as np
+
+        for held in sorted(set(c.group)):
+            test = set(np.where(c.group == held)[0].tolist())
+            rest = set(np.where(c.group != held)[0].tolist())
+            assert test and rest and not (test & rest)
