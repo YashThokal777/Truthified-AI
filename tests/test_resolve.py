@@ -15,6 +15,7 @@ from src.resolve.matcher import (
     accessory_markers,
     brand_of,
     model_number,
+    names_target_of,
     resolve_query,
     similarity,
     squash,
@@ -203,6 +204,40 @@ class TestAccessoryRule:
         s = similarity("boat rockerz 510", "boAt Rockerz 510 Carry Case Pouch",
                        BRANDS)
         assert s <= ACCESSORY_CEILING
+
+    def test_an_accessory_naming_the_device_brand_is_still_capped(self):
+        """
+        REGRESSION, introduced 2026-08-02 by the exemption above and found
+        2026-08-03. The exemption assumed an accessory listing carries the
+        ACCESSORY MAKER's brand, so naming that brand means asking for the
+        accessory. Accessory listings name the DEVICE's brand constantly, for
+        searchability:
+
+            'Road ID for Apple Watch Sport - Apple Watch ID, Apple Watch
+             Accessory, Apple Watch Band'
+
+        brand_of reads 'apple' from both sides though the maker is Road ID,
+        neither side has a model token, so the exemption fired and a query for
+        'Apple Watch' resolved to a wristband ID tag at 1.000.
+        """
+        s = similarity("Apple Watch",
+                       "Road ID for Apple Watch Sport - Apple Watch ID, "
+                       "Apple Watch Accessory, Apple Watch Band", BRANDS)
+        assert s <= ACCESSORY_CEILING
+
+    def test_for_clause_distinguishes_accessory_from_product(self):
+        """An accessory names its target after 'for'; a mount that IS the
+        product puts a size there instead."""
+        assert names_target_of("apple watch", "Road ID for Apple Watch Sport")
+        assert names_target_of("airpods pro 2", "Maxjoy for AirPods Pro 2 Case")
+        assert not names_target_of(
+            "omnimount ocsba",
+            "OmniMount OCSBA Universal Sound Bar Mount for 32-Inch or Larger")
+
+    def test_for_clause_needs_a_majority_of_the_query(self):
+        """One incidental shared word after 'for' must not condemn a listing."""
+        assert not names_target_of("sony wh-ch520",
+                                   "Generic Stand for Sony Speakers")
 
     def test_measurement_with_a_hyphen_is_not_a_model_number(self):
         """'32-Inch' is a size range every mount shares. model_number tokenises

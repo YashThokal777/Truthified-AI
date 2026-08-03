@@ -120,6 +120,34 @@ def accessory_markers(text: str) -> set[str]:
     """Accessory nouns present in a name."""
     return _ACCESSORY_MARKERS.intersection(_WORD.findall(text.lower()))
 
+
+def names_target_of(query: str, listing: str) -> bool:
+    """
+    Does `listing` say it is FOR the thing `query` names?
+
+    English marks the accessory relation explicitly, and that is the cheapest
+    reliable way to tell an accessory FOR a device from a product that merely
+    happens to be a mount or a stand:
+
+        'Road ID FOR Apple Watch Sport'        query 'apple watch'  -> True
+        'Maxjoy FOR AirPods Pro 2 Case'        query 'airpods pro 2' -> True
+        'OmniMount OCSBA ... Mount FOR 32-Inch' query 'omnimount ocsba' -> False
+
+    The last one puts a SIZE after "for", not the queried product, which is why
+    a size spec is skipped when reading what follows.
+
+    True only when a majority of the query's content tokens appear after some
+    "for" -- one incidental shared word should not condemn a listing.
+    """
+    words = _WORD.findall(listing.lower())
+    if "for" not in words:
+        return False
+    after = set(words[words.index("for") + 1:])
+    q = [t for t in tokens(query) if not _SPEC_TOKEN.match(t)]
+    if not q:
+        return False
+    return sum(1 for t in q if t in after) * 2 > len(q)
+
 # Tokens that look like a model number but are measurements or capacities.
 # THE DEFINITION LIVES IN src/preprocess/textnorm.py, shared with the YouTube
 # collector, because two copies of it drifted: this one lacked pack/pcs/oz/a/x
@@ -348,15 +376,51 @@ def similarity(a: str, b: str, known_brands: Sequence[str] = ()) -> float:
     # "an accessory a query for it does not name". The product was reachable
     # only by typing its category noun.
     #
-    # The exemption is deliberately narrow: the query must name THIS LISTING'S
-    # OWN brand, and the model evidence must be either absent from both sides or
-    # strong and agreeing. An accessory listing carries the accessory maker's
-    # brand ('Maxjoy for AirPods Pro 2 Case'), so a user who names that brand is
-    # asking for the accessory, while a user asking for the device names the
-    # device maker and is still capped. Agreement on a WEAK token is not enough
-    # -- 'boat rockerz 510' against a hypothetical 'boAt Rockerz 510 Carry Case'
-    # agrees on brand and on the bare 510, and that is a genuine accessory which
-    # must stay capped.
+    # The exemption is narrow: the query must name THIS LISTING'S OWN brand, the
+    # model evidence must be absent on both sides or strong and agreeing, AND the
+    # query must not be what the listing says it is FOR. Agreement on a WEAK
+    # token is not enough -- 'boat rockerz 510' against 'boAt Rockerz 510 Carry
+    # Case' agrees on brand and on the bare 510, and that is a genuine accessory.
+    #
+    # THE "for" CLAUSE WAS ADDED 2026-08-03 AND THE EXEMPTION WAS WRONG WITHOUT
+    # IT. The original reasoning was that an accessory listing carries the
+    # ACCESSORY MAKER's brand, so naming that brand means asking for the
+    # accessory. That fails whenever the title names the DEVICE's brand instead,
+    # which accessory listings do constantly for searchability. Measured:
+    #
+    #   query 'Apple Watch'
+    #   title 'Road ID for Apple Watch Sport - Apple Watch ID, Apple Watch
+    #          Accessory, Apple Watch Band'
+    #
+    # brand_of reads 'apple' from BOTH sides -- the maker is Road ID -- neither
+    # side has a model token, so the exemption fired and this scored 1.000. It
+    # was found when 6,332 Reddit units keyed by search term were resolved
+    # against the catalogue: 'Apple Watch' landed on a wristband ID tag and
+    # 'Apple AirPods' and 'Apple iPhone' both landed on a MagSafe charger.
+    #
+    # English marks the relation explicitly. An accessory names its target after
+    # "for": 'Road ID FOR Apple Watch', 'Maxjoy FOR AirPods Pro 2 Case'. A
+    # product that merely happens to be a mount does not -- 'OmniMount OCSBA
+    # Universal Sound Bar Mount FOR 32-Inch or Larger' puts a SIZE after "for",
+    # not the queried thing. So the exemption is refused when the query's own
+    # tokens sit after a "for" in the listing.
+    # A listing that says it is FOR the queried thing is an accessory for it,
+    # whether or not it uses a noun from _ACCESSORY_MARKERS. That list cannot be
+    # complete, and the gap is not hypothetical:
+    #
+    #   query 'Apple Watch'
+    #   title 'Road ID for Apple Watch Sport - Apple Watch ID, Apple Watch
+    #          Accessory, Apple Watch Running'
+    #
+    # scored 1.000. It is a wristband ID tag. The title contains no marker --
+    # 'accessory' itself is not one, and adding it would not generalise -- so
+    # the marker rule below never fired, while the query's tokens are stuffed
+    # through the title often enough that trigram and token overlap both
+    # saturate. Found 2026-08-03 when 6,332 Reddit units keyed by search term
+    # were resolved against the catalogue.
+    if names_target_of(a, b) and not accessory_markers(a):
+        return min(base, ACCESSORY_CEILING)
+
     if accessory_markers(b) and not accessory_markers(a):
         models_absent = ma is None and mb is None
         models_confirm = bool(
