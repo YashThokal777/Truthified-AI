@@ -15,12 +15,19 @@ WHAT IT DOES
        interrupted run resumes instead of re-spending an hour of inference.
     4. Computes the full trust score per product and reports the f4 distribution.
 
+f1 SINCE 2026-08-03
+    phi comes from the real detector (fake_detect.build_f1_detector), trained on
+    Ott et al. -- human deception, 1,600 hotel reviews, 5-fold CV 0.831 accuracy
+    / 0.905 ROC-AUC. IT IS APPLIED TO ELECTRONICS REVIEWS AND THAT TRANSFER IS
+    UNVALIDATED. src/eval/build_f1_validation.py is the 100-unit hand check that
+    settles it; until it is run, every f1 here carries that caveat, and phi also
+    sets the credible subset and omega for f2/f3/f5/f6, so the caveat is not
+    confined to f1. Set fake_detect.F1_ENABLED = False to revert.
+
 WHAT IT DOES NOT DO
-    f1 is UNAVAILABLE, not a placeholder (changed 2026-08-02). f2 and f3 are
-    not built either, so they return None and score.py renormalises over what
-    remains. The trust scores printed here are therefore NOT results; they are
-    the first evidence that the pipeline computes at all. Only f4, f5 and f6
-    carry real signal, and only f4 is new information.
+    f3 is not built, so it returns None and score.py renormalises over what
+    remains. f2 is built but near-flat (see src/eval/diagnose_f2.py, E8). The
+    trust scores printed here are therefore still not final results.
 
 Run:  python -m src.eval.score_corpus
       python -m src.eval.score_corpus --limit 5      (a quick smoke test)
@@ -34,6 +41,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional
+
+import numpy as np
 
 from src.collect.amazon_loader import opinion_unit_from_cache_dict
 from src.data.audit import _load_corpus, f4_eligible_products
@@ -200,6 +209,35 @@ def main(limit: Optional[int] = None) -> int:
     for us in by_product.values():
         credibility.apply_credibility(us)
     print(credibility.describe(units))
+
+    # ------------------------------------------------------------ f1 (phi)
+    # Applied here, as a pipeline step, for the same reason credibility is:
+    # compute_trust_score must not carry a heavy model import, and "did a real
+    # phi get used?" should be answerable by reading the pipeline.
+    #
+    # THE CAVEAT THAT TRAVELS WITH EVERY NUMBER BELOW: this detector learned
+    # human deception on Ott's 1,600 HOTEL reviews (5-fold CV 0.831 accuracy,
+    # 0.905 ROC-AUC) and is being applied to ELECTRONICS reviews. That transfer
+    # is unvalidated -- src/eval/build_f1_validation.py is the 100-unit check
+    # that settles it. phi sets the credible subset AND omega for f2/f3/f5/f6,
+    # so if the transfer is bad the damage is not confined to f1.
+    print("\n--- fabrication (f1) ---")
+    from src.intelligence import fake_detect
+
+    if fake_detect.F1_ENABLED:
+        n_scored = 0
+        for us in by_product.values():
+            n_scored += fake_detect.apply_fabrication(us)
+        phis = [u.fabrication_prob for u in units
+                if getattr(u, "fabrication_prob", None) is not None]
+        if phis:
+            arr = np.array(phis)
+            print(f"  scored {n_scored:,} units   mean phi {arr.mean():.4f}   "
+                  f"median {np.median(arr):.4f}")
+            print(f"  flagged at TAU_FAB: {(arr >= 0.5).mean():.2%}")
+        print(f"  {fake_detect.F1_PROVENANCE}")
+    else:
+        print("  F1_ENABLED is False -- f1 will report unavailable.")
 
     print("\n--- trust scores ---")
     results = []

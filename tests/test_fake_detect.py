@@ -183,3 +183,63 @@ class TestOttFolds:
             test = set(np.where(c.group == held)[0].tolist())
             rest = set(np.where(c.group != held)[0].tolist())
             assert test and rest and not (test & rest)
+
+
+class TestProductionWiring:
+    """
+    f1 is applied as a PIPELINE STEP, not from inside compute_trust_score.
+    Same shape as credibility.apply_credibility, and for two reasons: the model
+    is a heavy import and a ~10s train that several hundred unit tests must not
+    trigger, and keeping it a step makes "was a real phi used?" answerable by
+    reading the pipeline rather than by trusting a default.
+    """
+
+    def test_scoring_does_not_import_the_detector(self):
+        """If compute_trust_score ever pulls this in, every test pays for it."""
+        import inspect
+
+        import src.trust.score as S
+
+        src = inspect.getsource(S)
+        assert "build_f1_detector" not in src
+        assert "apply_fabrication" not in src
+
+    def test_existing_phi_is_never_overwritten(self):
+        """A phi from elsewhere -- a fixture, a future detector, a stored
+        analysis -- is not this function's to replace."""
+        from src.intelligence.fake_detect import apply_fabrication
+        from src.preprocess.schema import OpinionUnit
+
+        u = OpinionUnit(text="a review about the battery life", source="amazon",
+                        timestamp=None, author_hash="a", rating=4.0,
+                        product_id="p")
+        u.fabrication_prob = 0.123
+        apply_fabrication([u])
+        assert u.fabrication_prob == 0.123
+
+    def test_disabling_the_flag_scores_nothing(self):
+        from src.preprocess.schema import OpinionUnit
+        import src.intelligence.fake_detect as FD
+
+        u = OpinionUnit(text="a review about the battery life", source="amazon",
+                        timestamp=None, author_hash="a", rating=4.0,
+                        product_id="p")
+        old = FD.F1_ENABLED
+        FD.F1_ENABLED = False
+        try:
+            assert FD.apply_fabrication([u]) == 0
+            assert u.fabrication_prob is None
+        finally:
+            FD.F1_ENABLED = old
+
+    def test_provenance_names_the_unvalidated_transfer(self):
+        """The caveat must travel with the number, not live only in a commit."""
+        from src.intelligence.fake_detect import F1_PROVENANCE
+
+        assert "UNVALIDATED" in F1_PROVENANCE
+        assert "Ott" in F1_PROVENANCE
+
+    def test_empty_input_is_safe(self):
+        from src.intelligence.fake_detect import apply_fabrication
+
+        assert apply_fabrication([]) == 0

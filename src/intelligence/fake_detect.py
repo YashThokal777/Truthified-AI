@@ -600,3 +600,65 @@ def build_f1_detector(seed: int = SEED) -> Detector:
     rng.shuffle(idx)
     n_cal = int(len(idx) * 0.15)
     return train_on(ott, idx[n_cal:], idx[:n_cal], lexical=True, seed=seed)
+
+
+# ------------------------------------------------------- production wiring
+_DETECTOR: Optional[Detector] = None
+
+# f1's transfer from hotels to electronics is UNVALIDATED. Set False to fall
+# back to f1 being unavailable, which is what the code did before 2026-08-03.
+F1_ENABLED = True
+
+# Stamped onto every scoring result that used this detector, so a number can
+# never be quoted without the caveat that produced it travelling alongside.
+F1_PROVENANCE = (
+    "phi from fake_detect.build_f1_detector: XGBoost trained on Ott et al. "
+    "(human deception, 1,600 hotel reviews), 5-fold CV accuracy 0.831 / "
+    "ROC-AUC 0.905. TRANSFER TO ELECTRONICS REVIEWS IS UNVALIDATED -- see "
+    "src/eval/build_f1_validation.py for the 100-unit check that settles it."
+)
+
+
+def get_detector() -> Detector:
+    """
+    The process-wide f1 detector, trained once.
+
+    Cached because training costs seconds and scoring is called per product; a
+    per-product retrain would make the demo unusable and, worse, would be
+    non-deterministic across products if the seed ever moved.
+    """
+    global _DETECTOR
+    if _DETECTOR is None:
+        _DETECTOR = build_f1_detector()
+    return _DETECTOR
+
+
+def apply_fabrication(units: Sequence, batch: int = 4096) -> int:
+    """
+    Fill `fabrication_prob` on units that do not already have one.
+
+    Applied as a SEPARATE STEP by the caller, exactly like
+    credibility.apply_credibility -- not from inside compute_trust_score. Two
+    reasons, and the second is the load-bearing one:
+
+      - the model is a ~10s train and a heavy import; compute_trust_score is
+        called per product and by several hundred unit tests
+      - keeping it a step means "was a real phi used?" is answerable by looking
+        at the pipeline, rather than being a hidden default
+
+    Returns how many units were scored. Existing values are never overwritten:
+    a phi that came from somewhere else is not this function's to replace.
+    """
+    if not F1_ENABLED:
+        return 0
+    todo = [u for u in units if getattr(u, "fabrication_prob", None) is None
+            and getattr(u, "text", None)]
+    if not todo:
+        return 0
+    det = get_detector()
+    for i in range(0, len(todo), batch):
+        chunk = todo[i:i + batch]
+        phi = det.phi([u.text for u in chunk])
+        for u, p in zip(chunk, phi):
+            u.fabrication_prob = float(p)
+    return len(todo)
