@@ -19,7 +19,7 @@ TAU_FAB, TAU_RET, TAU_PROMO = 0.50, 0.30, 0.50
 N_MIN, N_SRC = 20, 10
 D0, KAPPA, K_SHRINK = 0.35, 50.0, 5
 W_FLOOR, W_CEIL, W6_FIXED = 0.10, 0.25, 0.12
-B_BOOT, SIGMA_CAL, CI_MAX = 2000, 0.35, 25.0
+B_BOOT, SIGMA_CAL, CI_MAX = 2000, 0.68, 25.0   # SIGMA_CAL fitted E10
 
 FACTORS = ["f1 Authenticity", "f2 Reviewer credibility", "f3 Sponsorship independence",
            "f4 Cross-platform agreement", "f5 Temporal consistency", "f6 Evidence sufficiency"]
@@ -391,10 +391,13 @@ def ci_with(sig_cal):
 l0, h0 = ci_with(0.0)
 print(f"        units only              [{l0:5.1f}, {h0:5.1f}]  width {h0-l0:5.2f}")
 assert h0 - l0 < 2.0, "unit-only interval should be implausibly narrow"
-for s, want_w in [(0.25, 2.49), (0.50, 4.71)]:
+for s, want_w in [(0.25, 2.49), (0.50, 4.71), (SIGMA_CAL, None)]:
     l, h = ci_with(s)
-    print(f"        + shared bias sd={s:.2f}   [{l:5.1f}, {h:5.1f}]  width {h-l:5.2f}")
-    check(f"CI width at sigma_cal={s}", h - l, want_w, tol=0.25)
+    tag = "  <- FITTED (E10)" if want_w is None else ""
+    print(f"        + shared bias sd={s:.2f}   [{l:5.1f}, {h:5.1f}]  "
+          f"width {h-l:5.2f}{tag}")
+    if want_w is not None:
+        check(f"CI width at sigma_cal={s}", h - l, want_w, tol=0.25)
 print("        -> independent per-unit error averages away; systematic bias does not")
 
 print("\n[13] Band rule")

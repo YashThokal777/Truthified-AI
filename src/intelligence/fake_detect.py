@@ -561,7 +561,12 @@ def cross_validate_ott(seed: int = SEED, lexical: bool = True) -> dict:
         "mean_phi": float(phi.mean()),
         "n": int(len(y)),
     }
-    return {"folds": rows, "pooled": pooled, "lexical": lexical}
+    # phi/y are returned because they are OUT-OF-FOLD predictions, which is
+    # exactly what a reliability diagram needs and the only honestly held-out
+    # calibration data the project has. SIGMA_CAL is fitted from them; see
+    # src/eval/calibrate_sigma.py.
+    return {"folds": rows, "pooled": pooled, "lexical": lexical,
+            "oof_phi": phi, "oof_y": y}
 
 
 def build_f1_detector(seed: int = SEED) -> Detector:

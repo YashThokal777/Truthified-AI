@@ -142,12 +142,34 @@ W6_FIXED = 0.12  # HOW: f6 is deliberately EXCLUDED from entropy weighting.
 
 # --------------------------------------------------------------- bootstrap
 B_BOOT = 2000     # HOW: interval stable to +/-0.1 pt
-SIGMA_CAL = 0.35  # HOW: shared calibration bias on the logit scale. MUST BE
-                  # REFITTED as the sd of the logit-scale residual across
-                  # reliability-diagram bins once the detector is calibrated.
-                  # This term is what makes the interval honest: independent
-                  # per-unit error averages away across 140 units, a systematic
-                  # bias does not.
+# Shared calibration bias on the logit scale. This term is what makes the
+# interval honest: independent per-unit error averages away across 140 units, a
+# systematic bias does not.
+#
+# FITTED 2026-08-03 (E10), replacing the 0.35 placeholder. The instruction this
+# constant carried -- "refit as the sd of the logit-scale residual across
+# reliability-diagram bins once the detector is calibrated" -- became executable
+# the moment f1's detector shipped, because before that phi was a hash and there
+# were no residuals to take an sd of. Measured on 1,600 OUT-OF-FOLD Ott
+# predictions (src/eval/calibrate_sigma.py):
+#
+#   count-weighted sd over bins   0.6806   <- this value
+#   unweighted sd over bins       0.6015
+#   mean residual                +0.0093   (weighted +0.0455)
+#
+# The mean sitting at ~0 is the part worth reading: the detector is not BIASED,
+# isotonic removed that. What is left is genuine uncertainty about the mapping,
+# which is precisely what this term is for -- and it is nearly twice the guess,
+# so every interval the project previously printed was too narrow.
+#
+# Count-weighted rather than unweighted because a bin holding 43 units gives a
+# residual as noisy as its sample, and an unweighted sd would let that noise set
+# the width of every interval in the project.
+#
+# CAVEAT: measured on Ott (hotels) and applied to electronics reviews -- the
+# same unvalidated transfer f1 itself carries. A fitted basis, not a validated
+# one. src/eval/build_f1_validation.py is what would settle it.
+SIGMA_CAL = 0.68
 
 # --------------------------------------------------------------- presentation
 CI_MAX = 25.0  # HOW: wider than a whole score band, so the number is hidden
