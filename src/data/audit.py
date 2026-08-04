@@ -182,7 +182,7 @@ def audit_components() -> None:
         # measured, and deliberately disabled is a different state from absent,
         # and an audit that prints "NOT BUILT" hides the measurement.
         ("f1 Authenticity", "src/intelligence/fake_detect.py", "XGBoost",
-         "BUILT, DISABLED (E9b)", "Ott CV 0.905 / ours 0.550", "E9b human replication"),
+         "CLOSED (E2/E9b/E14)", "ours 0.550-0.613, chance", "3 negatives; needs human labels"),
         ("f2 Credibility", "src/intelligence/credibility.py", "rubric",
          "BUILT", "n/a - deterministic", "-"),
         # Built 2026-08-04 on the YouTube creator-declared paid-promotion flag,

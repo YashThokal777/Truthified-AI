@@ -947,6 +947,61 @@ arrival rate is normal") more load-bearing than it was**, and that question is
 still open. If there is one more modelling investment after E5, it is that one --
 not f1 and not f2.
 
+## E14: the in-domain weak label fails too. f1 is closed. (2026-08-04)
+
+`python -m src.eval.f1_verified_purchase` (new, +11 tests). E13 pre-registered
+this and it does not pass.
+
+The last available route was a label from THIS corpus rather than a third
+published one: Amazon marks `verified_purchase`, and "reviewed it without buying
+it" is close to Ott's actual construct.
+
+```
+LENGTH ALONE predicts verified/unverified   ROC-AUC 0.678
+in-domain CV, UNMATCHED                     ROC-AUC 0.679
+in-domain CV, LENGTH-MATCHED                ROC-AUC 0.588
+on E9b's 100 labels                         ROC-AUC 0.613  95% CI [0.482, 0.743]
+bar to clear (E9b, the Ott detector)                0.550
+```
+
+**THE SECOND LINE IS THE RESULT.** Uncontrolled performance is 0.679 against a
+length-only baseline of 0.678 — **the classifier was the confound, essentially
+in its entirety.** The pre-registration named this before the run precisely
+because unverified reviews are 2.24x longer (610 vs 273 chars), and an
+uncontrolled number here would have looked like a working detector. Match on
+length and it falls to 0.588.
+
+**FAIL, and note exactly how it fails.** On E9b's labels the point estimate
+0.613 clears 0.550, and the interval [0.482, 0.743] contains both that bar and
+chance. E13 required the interval, not the point estimate, and this is why:
+reading the point estimate alone is how a failed experiment gets talked into
+being a success. Pinned by
+`test_a_point_estimate_above_the_bar_is_not_a_pass`.
+
+**Why unverified is a loose proxy, confirmed by the length gap itself.** It
+captures gifts, bought-elsewhere, and Amazon Vine — free product, honest review,
+usually a long careful one, which is very likely *why* the lengths differ. So the
+label's biggest signal is a population that is not deceptive at all.
+
+### f1 is now closed on three measured negatives
+
+| attempt | domain | construct | result |
+|---|---|---|---|
+| Salminen | right | wrong (GPT-2 machine text) | E2: chance on human deception |
+| Ott | wrong (hotels) | right | E9b: 0.550 [0.419, 0.681] on ours |
+| verified_purchase | **right** | **weak proxy** | E14: 0.613 [0.482, 0.743], fails |
+
+**This is a result, not a gap.** Two published fake-review corpora and one
+in-domain weak label, measured three ways, none of which detects fabrication in
+electronics reviews. Report it as the finding it is — with the standing caveat
+that E9b's validation labels are LLM-produced, so the *strength* of all three
+negatives rests on a validation set that still wants the human replication.
+
+**Do not attempt a fourth.** YelpChi is cross-domain with algorithmic labels — a
+repeat of the axis that already failed twice. The remaining honest route is
+in-domain human deception labels, which is annotation, and the annotator hours
+are committed to E5 (the long pole). That trade is not close.
+
 ## Order of work (revised)
 
 **1. Collection-quality fixes -- DONE 2026-07-28, but unverified against the live API.**
