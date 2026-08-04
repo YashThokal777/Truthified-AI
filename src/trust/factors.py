@@ -25,6 +25,7 @@ import numpy as np
 from src.trust.constants import (
     CRED_PRIOR,
     D0,
+    F3_SRC_MIN,
     F5_BURST_WEIGHT,
     F5_NULL_SIMS,
     F5_SPIKE_DIVISOR,
@@ -195,7 +196,7 @@ def f2_reviewer_credibility(credible: Sequence) -> Optional[float]:
 
 
 # ======================================================================= f3
-def f3_sponsorship_independence(credible: Sequence) -> Optional[float]:
+def f3_sponsorship_independence(units: Sequence) -> Optional[float]:
     """
     f3 = 1 - sum_C(omega * sigma) / sum_C(omega),  sigma = P(promo) * (1 - disclosed)
 
@@ -204,35 +205,167 @@ def f3_sponsorship_independence(credible: Sequence) -> Optional[float]:
     RAG retrieval (see source_sentiment_distributions), because disclosure fixes
     honesty, not commercial independence.
 
-    RETURNS None ON THIS CORPUS, AND THAT IS THE DECISION (2026-08-02), not an
-    unfinished feature. `src.eval.diagnose_f3` measured the population f3 exists
-    to detect: 14 explicitly disclosed units in 52,000 Amazon reviews (0.027%),
-    0 of 3,181 on YouTube, and 13.8x lower after Amazon's 2016 incentivised-
-    review ban, which 70% of this corpus postdates. There is nothing to measure.
+    RETURNS None ON THIS CORPUS, AND THAT IS THE DECISION -- but NOT for the
+    reason this docstring gave until 2026-08-04. The old text cited E3b's
+    disclosure prevalence (15 units in 66,689) and concluded "there is nothing
+    to measure". That is the wrong term and it would not survive an examiner who
+    greps the corpus for hype language, because there IS some and it does vary.
 
-    NEXT_STEPS proposed the cheap alternative -- assert f3 = 1.0 and let entropy
-    weighting neutralise a non-varying factor. MEASURED AND REJECTED: entropy
-    weighting cannot neutralise it, because weights are clipped to [W_FLOOR,
-    W_CEIL] = [0.10, 0.25] and a constant therefore cannot fall below 0.10. A
-    constant pinned at the MAXIMUM value 1.0 would take 13.8% of the weight,
-    add a flat +13.8 points to every product alike, and shrink the score's
-    spread by 13.8% -- strictly worse than being absent, since renormalise()
-    already redistributes an absent factor honestly.
+    WHY IT ACTUALLY RETURNS None. sigma has two factors and E3b measured the
+    second one. The first, P(promo), IS SIMPLY NEVER COMPUTED -- `promo_prob` is
+    declared in the schema, the DB model and the bootstrap, and no code in the
+    project assigns it. Note also that near-zero disclosure does not kill f3, it
+    SIMPLIFIES it: (1 - disclosed) ~ 1, so sigma ~ P(promo).
 
-    So None is right: it says "we did not measure this", which is true, instead
-    of "we measured it and everything passed", which is not.
+    WHAT E11 MEASURED (`src.eval.diagnose_f3_promo`, 66,689 units, 286 products).
+    Three lexicons, three different answers, and the differences are the result:
+
+        hype ("game-changer", "blown away")   1.34% of units, and it VARIES
+              per-product rate sd 0.0169, range 0.000-0.138, 26.2% at zero
+        affiliate ("use my link", promo code) 0.03%, 93.0% of products at ZERO
+        disclosure                            0.03%, 93.7% at zero (confirms E3b)
+
+    So the tempting alternative -- rebuild f3 on commercial INTENT, which is
+    closer to what "sponsorship independence" actually names than tone is -- is
+    dead on arrival: there is no affiliate content in retail reviews.
+
+    AND f3 IS NOT A RESTATEMENT OF f1. This was the real risk, since the Ott
+    detector learned "written by someone who never used the product" and hype is
+    a plausible surface form of that. Measured, and it is not:
+
+        product level  r(hype rate, f1) = +0.043   n=286
+        unit level     r(hype flag, phi) = -0.004  n=12,000
+        mean phi       flagged 0.161   clean 0.169
+
+    phi is blind to promotional register. f3-on-hype would be genuinely
+    independent information. That is why this is a harder call than E3b made it.
+
+    IT IS STILL NOT WORTH ITS WEIGHT, and that is the decision. Running
+    f3 = 1 - hype_rate through the production weights over all 286 products:
+
+        f3            mean 0.9867   sd 0.0169   range 0.862-1.000
+        weight taken  0.1697        (renormalise redistributes to it)
+        contributes   16.75 points, sd 0.287
+        VARIANCE SHARE                    0.33%
+        effect on TS  +5.69 points flat, and the spread SHRINKS 13.6%
+
+    17% of the weight for 0.33% of the discrimination, bought by compressing
+    every product's score toward the mean. This is the same failure the old
+    docstring correctly identified for "assert f3 = 1.0" -- the weight floor
+    W_FLOOR = 0.10 means a near-constant cannot be neutralised by entropy
+    weighting, only diluted into. A real but tiny factor triggers it just as a
+    fake one does.
+
+    AND IT CANNOT BE RESCALED HONESTLY. f5 escaped exactly this trap by taking
+    its zero point from OUTSIDE the corpus (a Poisson null), so the obvious move
+    is an external anchor: what hype rate does text known to be written to sell
+    actually have? Measured on both labelled corpora, and there is no anchor
+    there:
+
+        Ott       deceptive 5.88%  vs truthful 4.25%   ratio 1.38x
+        Salminen  fake      1.75%  vs real     1.61%   ratio 1.09x
+
+    People paid to write convincing fake reviews are barely hypier than people
+    describing a real stay. The lexicon does not separate deception from
+    enthusiasm, so normalising by it would be normalising by noise -- and
+    rescaling to this corpus's own spread instead is the "define normal as
+    whatever this corpus does" trap that calibrate_f5 exists to refuse.
+
+    (Salminen's DISCLOSURE rate does separate its classes, 2.64% vs 0.98%. Not
+    usable: Salminen's fake half is GPT-2 output, so that is a language model
+    reproducing disclosure boilerplate, not evidence about human sponsorship.)
+
+    So None is right ON THE HYPE BASIS, and for a reason that holds: promotional
+    register is real, is independent of f1, and is too rare to carry a factor --
+    not absent.
+
+    ================================================================
+    REBUILT 2026-08-04 ON DECLARED VIDEO SPONSORSHIP -- f3 NOW RETURNS A NUMBER
+    ================================================================
+
+    E11 asked "is this TEXT promotional". That is the wrong object. Sponsorship
+    is a property of the CREATOR and it is declared on the VIDEO, so f3 now reads
+    YouTube's own `paidProductPlacementDetails.hasPaidProductPlacement` --
+    the creator's declaration -- joined to comments by video id:
+
+        sigma(u) = 1 if u's video declared paid promotion else 0
+        f3       = 1 - sum(omega * sigma) / sum(omega),  over YouTube units
+
+    GROUND TRUTH, NOT A CLASSIFIER. No threshold, no lexicon, no calibration --
+    which is why this escapes the trap E11 documented above. Measured over the
+    corpus: 10 of 374 videos declared (2.7%), and at product level over the 134
+    products with >= 10 YouTube units:
+
+        f3   mean 0.991   sd 0.0614   min 0.401     (VARY_SD_MIN = 0.01)
+
+        B07B3TX6MF            91/152 units sponsored   f3 = 0.401
+        IN-BOAT-RKZ255PRO     22/75                    f3 = 0.707
+        IN-SONY-WHCH520       17/67                    f3 = 0.746
+        IN-PTRON-BASSBUDSDUO   1/17                    f3 = 0.941
+
+    SPARSE AND STRONG, WHERE THE HYPE BASIS WAS DENSE AND WEAK. That is the
+    distinction that reverses E11's verdict, and it is not a matter of degree.
+    Hype gave every product 0.986-1.000 with sd 0.017 -- a constant wearing a
+    factor's name, discriminating between nothing. This gives exactly 1.0 to 130
+    of 134 products and then drops to 0.40, because those four products really
+    do draw most of their second-source evidence from advertising. A factor that
+    is silent until it has something to say is not the same defect as a factor
+    that never has anything to say.
+
+    COMPUTED OVER ALL UNITS, NOT THE CREDIBLE SUBSET -- same reason f1 is.
+    `credible_subset` drops units with promo_prob > TAU_PROMO; measuring the
+    sponsored share of a set the sponsored units were already removed from
+    returns 1.0 for everyone. (Video sponsorship is carried on `video_sponsored`
+    rather than `promo_prob` precisely so it does NOT evict units from f2/f4/f5/
+    f6 -- see src/intelligence/sponsorship.py.)
+
+    THE DISCLOSURE EXEMPTION IS DELIBERATELY NOT APPLIED. `(1 - disclosed)`
+    exempts a unit whose OWN AUTHOR disclosed, on the reasoning that the reader
+    can discount it. Here the declaration belongs to the video's creator, not to
+    the commenter, who disclosed nothing and whose sentiment is still measured
+    under an ad. Applying it literally is also self-defeating: the declaration IS
+    the detector, so disclosed = 1 exactly when sponsorship is detected, sigma
+    collapses to 0, and f3 is 1.0 everywhere.
+
+    IT UNDER-COUNTS, AND THAT CAVEAT IS PART OF THE NUMBER. The flag is
+    self-declared: a creator who takes money and does not tick the box is
+    invisible. So a high f3 means "no DECLARED sponsorship", never "no
+    sponsorship". The error direction is the safe one -- sponsorship is never
+    invented -- but the claim must be stated in the weaker form.
+
+    THE DESCRIPTION-REGEX ALTERNATIVE WAS MEASURED AND REJECTED. Over the 364
+    videos without the flag, AFFILIATE_RE matches 171 (47%) because every tech
+    channel links Amazon, and SPONSORED_RE's 20 hits are negations and business
+    solicitations -- "I am in NO WAY affiliated or sponsored by Logitech". Do not
+    add it back as a recall improvement; its hits are the opposite of its
+    construct.
+
+    SCOPED TO YOUTUBE ONLY (decision, 2026-08-04). Amazon's incentivised-review
+    population was removed by FTC-driven platform policy in October 2016 --
+    before this project existed. There is no structural way for undisclosed
+    sponsorship to appear in Amazon review text: the population that would
+    carry it was deleted at the source, years ago. Any nonzero promo_prob a
+    future classifier assigned to an Amazon unit would be noise, not signal,
+    and folding it into sigma would let false positives on a source that
+    cannot carry the phenomenon dilute a factor meant to measure a source that
+    can. YouTube is different: sponsorship disclosure is a live, ongoing
+    practice on that platform (a creator's video description, "#ad" / "sponsored
+    by"), so a promo_prob computed there is measuring something that can
+    actually occur. Filtering to source == "youtube" here is what makes that
+    distinction structural rather than a note in a docstring someone can miss.
     """
-    scored = [u for u in credible if getattr(u, "promo_prob", None) is not None]
-    if not scored:
+    scored = [
+        u for u in units
+        if getattr(u, "source", None) == "youtube"
+        and getattr(u, "video_sponsored", None) is not None
+    ]
+    # f3 is a SHARE, so its resolution is 1/n: ungated, three comments on one
+    # sponsored video score 0.000 -- the factor's most extreme value, off three
+    # units. Same gate, same value and same reason as N_SRC and F5_SRC_MIN.
+    if len(scored) < F3_SRC_MIN:
         return None
     om = np.array([effective_weight(u) for u in scored], dtype=float)
-    sig = np.array(
-        [
-            u.promo_prob * (0.0 if getattr(u, "is_disclosed", False) else 1.0)
-            for u in scored
-        ],
-        dtype=float,
-    )
+    sig = np.array([1.0 if u.video_sponsored else 0.0 for u in scored], dtype=float)
     if om.sum() == 0:
         return None
     return 1.0 - float((om * sig).sum() / om.sum())
@@ -781,7 +914,9 @@ def compute_all_factors(units: Sequence, credible: Optional[Sequence] = None) ->
     return {
         "f1": f1_authenticity(units),
         "f2": f2_reviewer_credibility(credible),
-        "f3": f3_sponsorship_independence(credible),
+        # ALL units, like f1 -- measuring the sponsored share of a set the
+        # sponsored units were already filtered out of returns 1.0 for everyone.
+        "f3": f3_sponsorship_independence(units),
         "f4": f4_cross_platform_agreement(credible),
         "f5": f5_temporal_consistency(credible),
         "f6": f6_evidence_sufficiency(credible),

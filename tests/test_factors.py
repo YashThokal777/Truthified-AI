@@ -16,7 +16,7 @@ import pytest
 
 from src.preprocess.schema import OpinionUnit
 from src.trust import factors as F
-from src.trust.constants import D0, LAMBDA, N_MIN
+from src.trust.constants import D0, F3_SRC_MIN, LAMBDA, N_MIN
 from src.trust.score import compute_trust_score, placeholder_fabrication_probability
 from src.trust.weights import DEFAULT_WEIGHTS, fit_weights, renormalise
 
@@ -24,7 +24,8 @@ BASE = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
 
 def make_unit(source="amazon", phi=None, sigma=None, cred=None, day=0,
-              label="positive", scores=None, author=None, disclosed=False):
+              label="positive", scores=None, author=None, disclosed=False,
+              sponsored=None):
     return OpinionUnit(
         text="a review of reasonable length about the product",
         source=source,
@@ -38,6 +39,7 @@ def make_unit(source="amazon", phi=None, sigma=None, cred=None, day=0,
         promo_prob=sigma,
         is_disclosed=disclosed,
         author_credibility=cred,
+        video_sponsored=sponsored,
     )
 
 
@@ -210,16 +212,107 @@ class TestF2ReviewerCredibility:
 
 # ============================================================ f3
 class TestF3SponsorshipIndependence:
-    def test_disclosed_promotion_does_not_penalise(self):
-        disclosed = [make_unit(phi=0.0, sigma=0.95, disclosed=True)]
-        assert F.f3_sponsorship_independence(disclosed) == pytest.approx(1.0, abs=1e-6)
+    """
+    f3 is scoped to YouTube only (2026-08-04): Amazon's incentivised-review
+    population was removed by FTC-driven platform policy in 2016, so there is
+    no structural way for undisclosed sponsorship to appear in Amazon review
+    text. make_unit() defaults to source="amazon" -- every unit below sets
+    source="youtube" explicitly so these tests exercise the platform the
+    factor actually applies to, not the one it is scoped away from.
+    """
 
-    def test_undisclosed_promotion_penalises_heavily(self):
-        undisclosed = [make_unit(phi=0.0, sigma=0.95, disclosed=False)]
-        assert F.f3_sponsorship_independence(undisclosed) == pytest.approx(0.05, abs=1e-6)
+    @staticmethod
+    def _yt(n, sponsored, start=0):
+        """n YouTube units, enough to clear F3_SRC_MIN unless said otherwise."""
+        return [make_unit(source="youtube", phi=0.0, sponsored=sponsored,
+                          day=start + d) for d in range(n)]
+
+    def test_a_declared_sponsored_video_penalises_in_full(self):
+        assert F.f3_sponsorship_independence(
+            self._yt(12, True)) == pytest.approx(0.0, abs=1e-6)
+
+    def test_an_undeclared_video_does_not_penalise(self):
+        assert F.f3_sponsorship_independence(
+            self._yt(12, False)) == pytest.approx(1.0, abs=1e-6)
+
+    def test_f3_is_the_unsponsored_share_of_evidence_mass(self):
+        """Fifteen clean units and five sponsored -> f3 = 0.75, by evidence mass."""
+        units = self._yt(15, False) + self._yt(5, True, start=15)
+        assert F.f3_sponsorship_independence(units) == pytest.approx(0.75, abs=1e-6)
 
     def test_none_without_estimates(self):
-        assert F.f3_sponsorship_independence([make_unit(sigma=None)]) is None
+        """'Never asked' is not 'not sponsored' -- an unset flag yields None."""
+        assert F.f3_sponsorship_independence(self._yt(12, None)) is None
+
+    def test_below_the_gate_returns_none(self):
+        """
+        f3 is a SHARE, so its resolution is 1/n. Ungated, three comments on one
+        sponsored video score 0.000 -- the most extreme value the factor can
+        take, off three units. Measured on the real corpus: 6 of the 10
+        penalised products had fewer than 10 YouTube units and two scored
+        exactly 0.000 on 3 and 7. Same gate, value and reason as F5_SRC_MIN.
+        """
+        assert F.f3_sponsorship_independence(self._yt(F3_SRC_MIN - 1, True)) is None
+        assert F.f3_sponsorship_independence(
+            self._yt(F3_SRC_MIN, True)) == pytest.approx(0.0, abs=1e-6)
+
+    def test_the_gate_counts_resolved_units_not_all_youtube_units(self):
+        """
+        A product with 50 YouTube comments of which 4 resolve to a video
+        declaration has 4 units of evidence about sponsorship, not 50. Counting
+        the unresolved ones would clear the gate on units that tell f3 nothing.
+        """
+        units = self._yt(4, True) + self._yt(46, None, start=4)
+        assert F.f3_sponsorship_independence(units) is None
+
+    def test_amazon_units_excluded_even_when_flagged(self):
+        """
+        The scoping decision, locked in: an Amazon unit must not enter f3 --
+        that source cannot structurally carry the signal, so any flag on it is
+        noise, not evidence.
+        """
+        amazon = [make_unit(source="amazon", phi=0.0, sponsored=True, day=d)
+                  for d in range(12)]
+        assert F.f3_sponsorship_independence(amazon) is None
+
+    def test_amazon_units_do_not_dilute_youtube_signal(self):
+        """Mixed sources: only the YouTube units should count toward f3."""
+        mixed = [make_unit(source="amazon", phi=0.0, sponsored=True, day=d)
+                 for d in range(12)] + self._yt(12, False, start=12)
+        assert F.f3_sponsorship_independence(mixed) == pytest.approx(1.0, abs=1e-6)
+
+    def test_creator_disclosure_does_not_exempt_the_commenter(self):
+        """
+        `(1 - disclosed)` exempts a unit whose OWN AUTHOR disclosed. The paid
+        declaration belongs to the video's CREATOR; the commenter disclosed
+        nothing and is still speaking under an ad.
+
+        Applying the exemption here would also be self-defeating: the
+        declaration IS the detector, so disclosed would be true exactly when
+        sponsorship is detected and f3 would be 1.0 everywhere.
+        """
+        units = [make_unit(source="youtube", phi=0.0, sponsored=True,
+                           disclosed=True, day=d) for d in range(12)]
+        assert F.f3_sponsorship_independence(units) == pytest.approx(0.0, abs=1e-6)
+
+    def test_computed_over_all_units_not_the_credible_subset(self):
+        """
+        THE REGRESSION THAT MAKES f3 MEAN ANYTHING. credible_subset drops units
+        with promo_prob > TAU_PROMO. If f3 were measured over that subset, the
+        sponsored units would already be gone and every product would score 1.0
+        -- the trap f1_authenticity's docstring names.
+
+        Here the sponsored unit also carries a high promo_prob, so it IS absent
+        from the credible subset; f3 must still see it.
+        """
+        units = self._yt(6, False) + [
+            make_unit(source="youtube", phi=0.0, sponsored=True, sigma=0.99,
+                      day=6 + d) for d in range(6)
+        ]
+        credible = F.credible_subset(units)
+        assert len(credible) == 6, "precondition: the sponsored units are filtered out"
+        assert F.f3_sponsorship_independence(units) == pytest.approx(0.5, abs=1e-6)
+        assert F.compute_all_factors(units, credible)["f3"] == pytest.approx(0.5, abs=1e-6)
 
 
 # ============================================================ f4

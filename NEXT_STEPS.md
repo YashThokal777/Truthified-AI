@@ -520,6 +520,14 @@ composite is not supportable on this corpus. It is currently:
 | f5 | **real**, 82% of variance, zero point fixed E7, upper calibration open |
 | f6 | saturated for 56%, bounded by our own collection cap |
 
+> **f1's row is doubly superseded (2026-08-04).** It was written when f1 ran on
+> the placeholder phi. f1 was then switched on with the real Ott-trained
+> detector (2026-08-03) — so "unavailable" stopped being true — and **E9b then
+> measured that detector at AUC 0.550 on this corpus**, so the row's verdict is
+> right for a reason it did not give. E2's finding is not the operative one:
+> the detector was retrained on Ott (human deception) precisely to answer E2,
+> and it is *that* retrained detector E9b fails. See the E9b section.
+
 That is a defensible paper — f4 and f5 are genuine, measured, and their failure
 modes are documented — but it must be *stated*, not discovered by an examiner.
 
@@ -540,6 +548,404 @@ formula. That is worth a paragraph in the report: it is the honest version of
 "we built it, then found out what it actually does", and it is a stronger result
 than a clean run would have been, because a clean run on this corpus would have
 meant the diagnostics were not looking hard enough.
+
+## E11: f3 closes -- but E3b closed it on the wrong term (2026-08-04)
+
+E3b measured **disclosure** and concluded "nothing to measure". f3 has two terms:
+
+```
+sigma(u) = P(promotional | text) * (1 - disclosed(u))
+```
+
+and it returns `None` because of the **first** one. `promo_prob` is declared in
+the schema, the DB model and the bootstrap, and **no code in the project ever
+assigns it**. Confirmed: 0 of 286 scored products carry an f3.
+
+Note the arithmetic runs opposite to E3b's conclusion — near-zero disclosure
+does not kill f3, it *simplifies* it, because `(1 - disclosed) ~ 1` leaves
+`sigma ~ P(promo)`. That quantity had never been measured.
+`python -m src.eval.diagnose_f3_promo` measures it, over 66,689 units.
+
+**Gate A — does promotional register vary?** Three lexicons, three answers:
+
+| lexicon | prevalence | per-product sd | products at zero | verdict |
+|---|---|---|---|---|
+| hype ("game-changer", "blown away") | 1.34% | 0.0169 | 26.2% | **varies** |
+| affiliate ("use my link", promo code) | 0.03% | 0.0030 | 93.0% | near-constant |
+| disclosure | 0.03% | 0.0035 | 93.7% | near-constant (confirms E3b) |
+
+The affiliate row kills the tempting alternative — rebuild f3 on commercial
+*intent*, which is closer to what "sponsorship independence" names than tone
+is. There is no affiliate content in retail reviews.
+
+**Gate B — is it just f1 again?** This was the real risk: the Ott detector
+learned "written by someone who never used the product", and hype is a
+plausible surface form of that. It is not:
+
+```
+product level   r(hype rate, f1)  = +0.043    n=286
+unit level      r(hype flag, phi) = -0.004    n=12,000
+mean phi        flagged 0.161     clean 0.169
+```
+
+**phi is blind to promotional register**, so f3-on-hype would be genuinely
+independent information. That is what makes this a harder call than E3b made it.
+
+**It is still not worth its weight.** `f3 = 1 - hype_rate` through the
+production weights, all 286 products:
+
+```
+f3             mean 0.9867   sd 0.0169   range 0.862-1.000
+weight taken   0.1697
+contributes    16.75 points, sd 0.287
+VARIANCE SHARE                   0.33%
+effect on TS   +5.69 points flat, and the spread SHRINKS 13.6%
+```
+
+17% of the weight for 0.33% of the discrimination, bought by compressing every
+score toward the mean. `W_FLOOR = 0.10` means entropy weighting cannot
+neutralise a near-constant, only dilute into it — **and a real but tiny factor
+trips that floor exactly as a fake one does.** This is the same arithmetic the
+old docstring got right about `assert f3 = 1.0`.
+
+**And it cannot be rescaled honestly.** f5 escaped this trap with an external
+zero point (a Poisson null), so the obvious move is an external anchor: what
+hype rate does text *written to sell* have? There is no anchor there:
+
+```
+Ott        deceptive 5.88%  vs truthful 4.25%   ratio 1.38x
+Salminen   fake      1.75%  vs real     1.61%   ratio 1.09x
+```
+
+People paid to write convincing fake reviews are barely hypier than people
+describing a real stay. Normalising by that would be normalising noise, and
+rescaling to this corpus's own spread instead is the "define normal as whatever
+this corpus does" trap `calibrate_f5` exists to refuse.
+
+*(Salminen's disclosure rate does separate its classes, 2.64% vs 0.98%. Not
+usable — Salminen's fake half is GPT-2 output, so that is a language model
+reproducing disclosure boilerplate, not evidence about human sponsorship.)*
+
+**Report it as this, not as E3b's version:** promotional register is real, is
+independent of f1, and is too rare to carry a factor. Not absent. An examiner
+who greps the corpus for hype language will find some, and "nothing to measure"
+would look unchecked.
+
+**Also fixed here:** `TAU_PROMO` was documented `# HOW: F1-optimal on the
+300-unit hand-labelled gold set`. **That gold set does not exist.** The
+threshold was never fitted, and an unfitted constant documented as F1-optimal
+survives review by looking finished — the same class of defect as the old
+`SIGMA_CAL` placeholder, but worse for being dressed as a result.
+
+## E9b: phi does not transfer, and f1 is switched ON while it doesn't (2026-08-04)
+
+`python -m src.eval.build_f1_validation --score`, 100 labelled units.
+
+f1 was switched on 2026-08-03 on the strength of the detector's Ott numbers
+(5-fold CV 0.831 accuracy, 0.905 ROC-AUC) with the transfer to electronics
+recorded as unvalidated. E9b is the check that settles it. It does not clear.
+
+```
+precision 0.300   recall 0.119   F1 0.170
+AUC of phi against the labels   0.550    (0.5 = chance)
+```
+
+**The band comparison is the finding, not the precision figure.**
+
+| band | n | judged NOT real use | mean phi (real use) | mean phi (not) |
+|---|---|---|---|---|
+| flagged (phi >= `TAU_FAB`) | 40 | **30%** | 0.701 | 0.687 |
+| borderline | 30 | 23% | 0.358 | 0.348 |
+| clean (phi < 0.20) | 30 | 23% | 0.033 | 0.055 |
+
+The three bands are cleanly separated by phi — 0.70, 0.35, 0.03 — and are
+**indistinguishable on the thing phi is supposed to measure**: 30% against 23%,
+on 40 and 30 units. Inside the flagged band mean phi is *fractionally higher for
+the units judged genuine*. That is a detector reproducing its Ott training
+distribution, not one reading deception in electronics reviews.
+
+**The labelling did not cause it.** 10 of the 26 "not real use" labels are
+off-topic YouTube comments — jokes, a college-admissions question, channel
+donation spam. Those are not fabricated reviews, they are *not reviews*, and
+scoring them as fabrications pools two populations under one label — the defect
+E4b found in `no_product_mention`, one level up. Removing them moves AUC to
+0.611 and precision **down** to 0.222:
+
+```
+                   n    AUC    95% CI (Hanley-McNeil)   precision  recall
+all rows         100   0.550      [0.419, 0.681]          0.300     0.119
+excl. off-topic   90   0.611      [0.452, 0.770]          0.222     0.167
+amazon only       77   0.592      [0.385, 0.798]          0.133     0.145
+```
+
+**State the interval, not the point estimate.** 100 units cannot distinguish
+0.55 from 0.68. What all three cuts *do* establish is the pair of statements
+that matters: every interval contains 0.5, and every interval excludes the
+**0.905** measured on Ott. The check cannot say phi is worthless here; it can say
+phi has lost the discrimination it was switched on for, under every cut.
+
+**WHO LABELLED THIS, AND IT MUST TRAVEL WITH THE NUMBER.** The 100 labels were
+produced by an LLM (Claude Opus 5), **not by a human annotator**, and
+`build_f1_validation.py`'s docstring specifies a human hand-check. Recorded in
+full in `data/annotation/f1_validation_provenance.md`. Three deviations:
+one rater, so inter-annotator agreement is undefined rather than small; no
+domain grounding; and — the one that would matter if the result had gone the
+other way — **a language model was asked to judge text for signs of having been
+written without real experience of the product**, which is not a neutral
+instrument. If phi and the rater share a blind spot, that bias runs toward
+*clearing* a detector a human would fail. It came out negative anyway, which is
+the direction the bias does not explain. Blinding held: the key was not opened
+until all 100 labels were written and saved.
+
+**This is not a clean negative and should not be reported as one.** Redo it with
+the three human annotators before any claim rests on it.
+
+**Why this reached every factor, not just f1.** phi does not only feed f1: at
+`TAU_FAB = 0.50` it sets **credible-subset membership and omega for f2, f4, f5
+and f6**. With it on, ~8% of units were dropped from every factor on a cut that
+ranks genuine and non-genuine text about equally — and the drop is not random
+with respect to writing style, which is worse than dropping 8% at random.
+
+**Retuning `TAU_FAB` was not an option.** Moving the threshold reallocates units
+between bands that are already indistinguishable on the label; no cut point
+recovers discrimination the score does not have.
+
+### RESOLVED 2026-08-04: f1 is switched OFF
+
+`F1_ENABLED = False` (`fake_detect.py`). Same shape of decision as E11 took for
+f3: the factor is not reported rather than reported with a number that does not
+mean what its name says. The alternative — keep it on and print AUC 0.550
+[0.419, 0.681] beside the 0.905 — is not defensible while the 100 labels behind
+the 0.550 are LLM-produced.
+
+Disabling is well-defined rather than a hole, which is why it was the cheap move:
+`credible_subset` keeps units whose phi is `None` ("absence of evidence of
+fabrication is not evidence of fabrication") and `effective_weight` falls back to
+`source_weight`, so f2/f4/f5/f6 revert to plain `lambda_s` weighting and
+`f1_authenticity` returns `None`. Verified end to end: 40 units in, 0 scored,
+`factors_unavailable = ['f1', 'f3', 'f4']`, full credible subset retained.
+
+Pinned by `test_f1_is_disabled_until_a_human_replication_clears_it`, so switching
+it back on is a deliberate edit that has to confront the test rather than a flag
+that drifts True again. `F1_PROVENANCE` now carries **both** numbers — 0.905 and
+0.550 — and `test_provenance_names_the_measured_transfer` requires both, because
+quoting the 0.905 alone is the specific misreading available here.
+
+**`data/eval/corpus_scores.json` (289 products) was produced with f1 ON and is
+now stale.** Re-run `score_corpus` before quoting any score from it. Every
+factor moves, not only the one that disappears — phi was in omega for all of
+them. The Trust Score now runs on **f2, f4, f5, f6**.
+
+### The standing pattern, extended
+
+The file already records three factors broken by upstream data problems. E9b is
+a fourth entry in a *different* pattern that now has two members — **a model
+measured on one population and deployed on another**:
+
+| model | measured on | deployed on | outcome |
+|---|---|---|---|
+| sentiment | Amazon reviews, English, star weak labels (E3a, 0.940) | YouTube comments, 19.9% unreadable | caveat recorded, language gate added |
+| f1 phi | Ott, 1,600 hotel reviews (0.905 AUC) | 66,633 electronics reviews | **AUC 0.550, E9b** |
+
+Both were flagged as caveats *before* being measured, and in both cases the
+caveat was the real finding. Worth a line in the report: the project's own
+docstrings named this risk correctly each time, and the value came from spending
+the day to measure it rather than from having predicted it.
+
+## E12: f3 is REBUILT and returns a number -- on ground truth (2026-08-04)
+
+E11 closed f3 by measuring promotional REGISTER in comment text. That is the
+wrong object. Sponsorship is a property of the CREATOR and it is declared on the
+VIDEO; a comment is written by a viewer, and a viewer is not sponsored. E11's
+affiliate lexicon found 19 units corpus-wide and 17 of them were the creator's
+own pinned ad -- an advertisement sitting in the comments, not a sponsored
+opinion.
+
+**The right object is reachable, and it carries ground truth.** YouTube requires
+creators to declare paid promotion and exposes it as
+`paidProductPlacementDetails.hasPaidProductPlacement`. `source_url` already
+carries the video id, so the join is offline for everything already collected.
+
+```
+f3(p) = 1 - sum(omega * sigma) / sum(omega)   over p's YouTube units
+sigma(u) = 1 if u's video declared paid promotion else 0
+```
+
+**No threshold, no lexicon, no calibration.** That is what escapes E11's trap,
+which was fundamentally about an unfittable constant on a weak signal.
+
+```
+374 videos, 10 declared paid (2.7%)      7,480 / 7,480 units joined, zero misses
+f3 computable   134 products (>= F3_SRC_MIN youtube units)
+f3   mean 0.9910   sd 0.0614   min 0.4013      (VARY_SD_MIN = 0.01, clears 6x)
+
+B07B3TX6MF            91/152 units sponsored   f3 = 0.401
+IN-BOAT-RKZ255PRO     22/75                    f3 = 0.707
+IN-SONY-WHCH520       17/67                    f3 = 0.746
+IN-PTRON-BASSBUDSDUO   1/17                    f3 = 0.941
+```
+
+**SPARSE AND STRONG, WHERE E11'S BASIS WAS DENSE AND WEAK -- that is the
+distinction that reverses the verdict, and it is not a matter of degree.** Hype
+gave every product 0.986-1.000 at sd 0.017: a constant wearing a factor's name.
+This gives exactly 1.0 to 130 of 134 products and then drops to 0.40, because
+those four really do draw most of their second-source evidence from advertising.
+A factor that is silent until it has something to say is not the same defect as
+one that never has anything to say. **Note three of the four are the India demo
+products**, so f3 will visibly do something in front of the panel.
+
+**Four design decisions, each of which could have silently broken it:**
+
+1. **A separate `video_sponsored` field, NOT `promo_prob`.** `credible_subset`
+   drops units with `promo_prob > TAU_PROMO`, so routing it there would evict 91
+   of B07B3TX6MF's 152 units from f2/f4/f5/f6 -- a far larger change than
+   building f3 -- and would then defeat f3 by deleting exactly what it measures.
+2. **Computed over ALL units, not the credible subset**, for the same reason f1
+   is. Measuring the sponsored share of a set the sponsored units were already
+   removed from returns 1.0 for everyone.
+3. **The disclosure exemption is deliberately NOT applied.** `(1 - disclosed)`
+   exempts a unit whose OWN AUTHOR disclosed; here the declaration belongs to the
+   creator, not the commenter, who disclosed nothing and is still measured under
+   an ad. Applying it literally is self-defeating anyway -- the declaration IS
+   the detector, so `disclosed = 1` exactly when sponsorship is found and f3
+   collapses to 1.0 everywhere.
+4. **`F3_SRC_MIN = 10`**, same value and reason as `N_SRC` / `F5_SRC_MIN`.
+   f3 is a SHARE, so its resolution is 1/n. Ungated it penalised 10 products,
+   but 6 had fewer than 10 YouTube units and **two scored exactly 0.000 off 3 and
+   7 units** -- the factor's most extreme value from almost no evidence.
+
+**THE DESCRIPTION-REGEX ALTERNATIVE WAS MEASURED AND REJECTED.** Over the 364
+videos WITHOUT the flag, `AFFILIATE_RE` matches 171 (47%) because every tech
+channel links Amazon, and `SPONSORED_RE`'s 20 hits are negations and business
+solicitations:
+
+```
+"This Giveaway is conducted by TrakinTech and is NOT sponsored by YouTube"
+"I am in NO WAY affiliated or sponsored by Logitech"
+"For Sponsorship - contact@technicohimanshu.com"
+```
+
+A detector that reads "I am in no way sponsored by Logitech" as sponsorship is
+worse than no detector. Do not add it back as a recall improvement.
+
+**CAVEAT THAT MUST TRAVEL WITH THE NUMBER: it UNDER-counts.** The flag is
+self-declared, so a creator who takes money and does not tick the box is
+invisible. A high f3 means "no DECLARED sponsorship", never "no sponsorship".
+The error direction is the safe one -- sponsorship is never invented -- but the
+claim must be stated in the weaker form.
+
+**Open follow-up, deliberately not bundled:** sponsored units still feed
+f4/f5/f6. Excluding them is arguably right (an audience under an ad is weaker
+evidence) but would change every existing f4 number, which is a separate
+decision. Quota cost of the whole thing: **8 units**, and it does not touch the
+`search.list` ceiling. New: `src/collect/youtube_video_meta.py`,
+`src/intelligence/sponsorship.py`, `tests/test_sponsorship.py` (+19).
+
+## E13: what to do about f1 and f2 -- both measured, neither worth its fix
+
+Both factors stay in the score. Neither gets the expensive repair its own
+diagnosis proposed, and in both cases that is because the repair was **measured**
+rather than argued about.
+
+### f2: the E8 fix buys half a point. Do not spend the day.
+
+E8 concluded f2 needs "author history from the full Amazon dump rather than our
+per-product sample". Bounded before committing: `n_reviews` replaced by a
+uniform full-range spread, which is **better than reality would supply**.
+
+```
+f2 as built             sd 0.0314   =  1.78 trust-score points of spread
+f2 with n_reviews fixed sd 0.0411   =  2.33 points            (1.31x)
+```
+
+Half a trust-score point, for a pass over 43.9M reviews to look up **49,985**
+distinct authors -- and the dump is not on disk (`raw_cache.jsonl` is the 45k
+sample). It is small because **the ceiling is not in `n_reviews`**:
+`verified_purchase` holds 0.40 of the rubric and is 1.0 for 94% of units. Fixing
+one signal cannot rescue a rubric whose heaviest signal is a constant, which is
+what E8 itself found and this measurement confirms.
+
+**Decision: f2 stays, unrepaired, and its flatness is REPORTED rather than
+fixed.** "f2 computes for every product and varies 1.8 points across the whole
+corpus, because every signal in its rubric is near-constant on this data" is an
+honest sentence. Quietly leaving it at 0.568 of the weight while it contributes
+8% of the variance is not.
+
+### f1: stop retraining. Two failures, and they are complementary.
+
+| training set | domain | construct | result |
+|---|---|---|---|
+| Salminen | **right** -- Amazon product reviews | **wrong** -- GPT-2 machine text | E2: chance on human deception |
+| Ott | **wrong** -- hotel reviews | **right** -- human deception | E9b: chance on electronics |
+
+**There is no corpus that is both**, and YelpChi -- the reserve option this file
+records -- is a third attempt along the same axis: cross-domain (restaurants)
+with labels that are Yelp's own filter output rather than ground truth.
+
+**WHY OTT IS HOTELS, AND WHY THAT IS THE WHOLE PROBLEM.** Ott et al. needed
+reviews they *knew* were fake, so they commissioned them: MTurk workers paid ~$1
+to write a convincing review of a Chicago hotel they had never visited, against
+truthful TripAdvisor reviews of the same 20 hotels. (Visible in the corpus layout
+itself: `deceptive_from_MTurk` / `truthful_from_Web`.) **Hotels were chosen
+because anyone can fake one** -- no expertise needed, which is what made the
+collection possible at all. So the cues learned are the cues of *imagined
+experience in a domain requiring no knowledge*: narrative, emotion, scene-setting,
+few concrete details. Electronics reviews fail in the opposite direction --
+model numbers, firmware, port compatibility. **The property that made Ott
+buildable is the property that makes it non-transferable.** That is a better
+sentence for the report than "cross-domain degradation", and it predicts the
+result rather than describing it.
+
+### The one in-domain signal, and the test that decides it
+
+Amazon marks `verified_purchase`, and "reviewed it without buying it" is close to
+Ott's actual construct:
+
+```
+verified=True    48,700  (93.7%)   mean text 235 chars
+verified=False    3,300  ( 6.3%)   mean text 566 chars
+```
+
+3,300 in-domain weak labels, free, the same device E3a validated for sentiment.
+
+**IT IS A MUCH LOOSER PROXY THAN STARS->SENTIMENT, AND THE CONFOUND IS VISIBLE
+ABOVE.** Unverified reviews are **2.4x longer**, so a classifier can reach good
+accuracy by learning "long = unverified", which is not deception. `unverified`
+also captures gifts, bought-elsewhere, and Amazon Vine -- free product, honest
+review. So this is a *testable* plan, not a promising one.
+
+**Pre-register the test before running it, so the result cannot be talked into
+being a success:**
+
+1. Train on verified vs unverified, in-domain, controlling for length (match on
+   length, or report performance within length bands -- an uncontrolled number
+   here is uninterpretable).
+2. Validate against **E9b's 100 blind labels**, which are the only judgements of
+   the actual construct we possess.
+3. **Success = ROC-AUC on those labels clearly above 0.550**, E9b's figure, with
+   an interval that excludes it. Anything else and f1 stays off.
+4. If it fails, **stop**. Two negatives plus a third is a result: published
+   fake-review corpora do not transfer to this domain, measured three ways.
+
+Cost: hours, not days, and it needs no annotation budget -- which matters,
+because the annotator hours are committed to E5 and E5 is the long pole.
+
+**And the cheap thing first, regardless: the E9b human replication.** ~2 hours,
+the same 100 units, 3 annotators, blind. It converts "an LLM says the detector is
+at chance" into a defensible result and is the only outstanding item on f1 as it
+stands. Do that before the retrain, not after -- it is also the validation set
+the retrain would be scored against, and an LLM-labelled validation set cannot
+settle a question about whether a model detects what humans detect.
+
+### The risk of leaning further on f5
+
+E8c measured f5 at 82% of the variance when f4 is absent (177 of 288 products).
+f1 off and f2 flat means that share grows: for the common case the Trust Score is
+close to a temporal-burstiness score with f6 added. That is not a reason to keep
+a broken factor as ballast, but it does make **f5's upper calibration ("what
+arrival rate is normal") more load-bearing than it was**, and that question is
+still open. If there is one more modelling investment after E5, it is that one --
+not f1 and not f2.
 
 ## Order of work (revised)
 
@@ -713,26 +1119,17 @@ report has to explain two collection regimes. Your call -- it is a real cost
 either way, and the alternative is filtering those units at read time and
 saying so.
 
-**4. Decide what to do about f3 -- but do NOT build the Gemini pipeline first.**
-`python -m src.eval.diagnose_f3` measured the prevalence f3 exists to detect:
+**4. ~~Decide what to do about f3~~ RESOLVED 2026-08-04 by E11 -- see below.**
+f3 stays `None`, but for a different and more defensible reason than E3b gave.
+Do NOT build the Gemini pipeline. Full evidence in the E11 section above and in
+`f3_sponsorship_independence`'s docstring.
 
-```
-explicit disclosure   14 / 52,000 Amazon = 0.027%,   0 / 3,181 YouTube
-    <= 2016  0.0761%      > 2016  0.0055%      13.8x lower
-    70% of the corpus is post-ban
-```
-
-Amazon banned incentivized reviews in October 2016, so f3's target population
-was removed by policy before this corpus existed. Building the specified
-detector (Gemini ordinal + isotonic regression on 300 hand-labels) would spend
-4-5 h, an API bill, and annotation budget to measure a quantity that does not
-vary. Worse, a disclosure-language detector measures *honesty*, not
-sponsorship: a corpus of skilled undisclosed shills would score as maximally
-independent.
-
-Entropy weighting already neutralises a non-varying factor, so the cheap option
--- accept f3 ~ 1.0, state it in the report -- is defensible. The expensive
-option is collecting video descriptions, which changes what the corpus is.
+> **SUPERSEDED 2026-08-04 by E12.** f3 is REBUILT and returns a number. E11 is
+> still right about what it measured -- promotional *register* in comment text
+> cannot carry a factor -- but that was the wrong object. Sponsorship belongs to
+> the creator and is declared on the video, and YouTube exposes the declaration
+> as ground truth. "Do NOT build the Gemini pipeline" still stands, and more
+> firmly: no classifier was needed at all. See the E12 section.
 
 **4b. ~~Fix f5's basis~~ DONE — now decide its calibration.**
 
@@ -895,7 +1292,16 @@ from OSF. Ten minutes of registration is the cheaper price.
 Note the Ott landing page (myleott.com/op-spam.html) now 404s; the archive is
 still served directly and the registry URL has been corrected.
 
-**6. Fake detector** -- 8-12 h. Replaces the placeholder phi.
+**6. ~~Fake detector~~ BUILT and switched on 2026-08-03 — but see E9b.** The
+placeholder phi is gone; `fake_detect.build_f1_detector()` (XGBoost on Ott,
+human deception) supplies it — but `F1_ENABLED = False` since 2026-08-04,
+because E9b measures that detector at AUC 0.550 on our own text. **This step is
+not closed by the switch-off**, which is the conservative holding position, not
+an answer. What remains is not more detector engineering: replicate the 100-unit
+check with human annotators, then either leave f1 off for good or switch it back
+on with its transfer number attached. Retraining a third time is the expensive
+option and nothing yet says it would land differently; Ott was already the
+retrain that answered E2.
 
 **7. The 60-product annotation** -- 25-30 h, 3 annotators, start in parallel.
 Sheets already generated in `data/annotation/`.
@@ -1016,6 +1422,55 @@ its API".
   weighting allocates by *relative* variance — an uncalibrated f5 sitting in a
   compressed 0.13–0.53 band would be handed too little weight for a reason that
   is about its thresholds rather than about the products.
-- **Trust scores from `score_corpus` are pipeline evidence, not results.** f1 is
-  a placeholder and f2/f3 are not built, so the score renormalises over three
-  real factors.
+
+  **Status 2026-08-04 (E7 + E11):** the f3 leg is now cleared, though not the
+  way this note anticipated — f3 does not gain signal, it is **permanently
+  absent**, so it never enters the refit matrix and cannot be handed weight for
+  a contaminated reason. f5's zero point is also fixed (E7), which was the
+  compression this note worried about: observed spread is now sd 0.226, not the
+  0.13–0.53 band. **The refit is no longer blocked on f3 or on f5's basis.**
+  What remains is a judgement call rather than a blocker: f5's *upper*
+  calibration ("what arrival rate is normal") is still open, and refitting now
+  allocates weight using an f5 whose spread is trusted but whose zero is
+  argued-for rather than externally validated. Refit over **f1, f2, f4, f5**
+  (f3 absent, f6 fixed at `W6_FIXED` by rubric) and state that caveat, or wait
+  for the f5 upper calibration — but do not keep describing this as blocked on
+  f3.
+
+  **Status 2026-08-04 (E9b): f1 should not enter the refit matrix as it
+  stands.** This note's own rule is that a factor varying for a contaminated
+  reason must not be handed weight by entropy weighting, and phi is near-chance
+  on this corpus (AUC 0.550) — so f1's variance across products is not
+  measurement, and a refit would allocate weight to it exactly as it would to a
+  contaminated f4 or an uncalibrated f5. Either resolve f1 first (human
+  replication, then on or off) or refit over **f2, f4, f5** and say why f1 is
+  excluded. The ordering rule has not changed; f1 has just joined the list it
+  applies to.
+- **f3 is real, is ground truth, and UNDER-counts (E12).** It reads YouTube's
+  creator-declared paid-promotion flag, not a classifier: 10 of 374 videos, and
+  at product level mean 0.991 / sd 0.061 / min 0.401 over 134 products. Three of
+  the four penalised products are the India demo products. Because the flag is
+  self-declared, a high f3 means **"no DECLARED sponsorship", never "no
+  sponsorship"** — state it in that weaker form. The description-regex
+  alternative was measured and rejected: 47% affiliate boilerplate, and its
+  disclosure hits are negations.
+- **f2 is not repaired, and the repair was measured rather than assumed (E13).**
+  E8's proposed fix — real author history from the full 43.9M-review dump —
+  buys **sd 0.0314 → 0.0411, half a trust-score point**, because the ceiling is
+  `verified_purchase` at 0.40 of the rubric and 94% constant, not `n_reviews`.
+  Report f2's flatness; do not spend the day.
+- **f1's detector does not transfer to this corpus (E9b).** Cross-validated at
+  0.905 ROC-AUC on Ott, it scores **AUC 0.550, 95% CI [0.419, 0.681]** against
+  100 blind labels of our own text — flagged units are 30% "not real use"
+  against 23% for units the detector called clean. Every cut's interval contains
+  0.5 and excludes 0.905. **f1 is switched off as of 2026-08-04**
+  (`F1_ENABLED = False`), so the Trust Score runs on f2/f4/f5/f6. Because phi
+  also set the credible subset and omega, `data/eval/corpus_scores.json` is stale
+  in *every* factor and must be regenerated, not just have f1 removed from it.
+  **The 100 labels are LLM-produced, not the specified human hand-check** —
+  replicate with the three annotators before reporting the number, and switch f1
+  back on only if that replication clears it.
+- **Trust scores from `score_corpus` are pipeline evidence, not results.** f1
+  runs on the real Ott-trained detector as of 2026-08-03, but E9b shows that phi
+  is near-chance on this text; f2 is near-flat (E8) and f3 is permanently absent
+  (E11). The score renormalises over what remains.

@@ -176,12 +176,23 @@ def audit_components() -> None:
         sentiment_acc = f"acc {e3a['accuracy']:.4f} ECE {e3a['ece']:.4f}"
 
     rows = [
+        # "NOT BUILT" was stale twice over: the detector was built and switched
+        # on 2026-08-03, then E9b measured its transfer to this corpus at
+        # ROC-AUC 0.550 [0.419, 0.681] and it was switched off again. Built,
+        # measured, and deliberately disabled is a different state from absent,
+        # and an audit that prints "NOT BUILT" hides the measurement.
         ("f1 Authenticity", "src/intelligence/fake_detect.py", "XGBoost",
-         "NOT BUILT", "none", "E1, E2"),
+         "BUILT, DISABLED (E9b)", "Ott CV 0.905 / ours 0.550", "E9b human replication"),
         ("f2 Credibility", "src/intelligence/credibility.py", "rubric",
          "BUILT", "n/a - deterministic", "-"),
-        ("f3 Sponsorship", "src/intelligence/sponsorship.py", "regex+LLM",
-         "NOT BUILT", "none", "gold subset"),
+        # Built 2026-08-04 on the YouTube creator-declared paid-promotion flag,
+        # NOT on the "regex+LLM" this row used to name -- E11 killed the lexicon
+        # basis and the description regex was measured and rejected separately
+        # (47% affiliate boilerplate; disclosure hits are negations). Ground
+        # truth, so there is no accuracy to report and nothing to fit; what
+        # limits it is coverage, since the flag is self-declared.
+        ("f3 Sponsorship", "src/intelligence/sponsorship.py", "declared flag",
+         "BUILT (youtube only)", "ground truth - self-declared", "coverage, not accuracy"),
         ("f4 Agreement", "src/trust/factors.py", "JSD",
          "BUILT", "n/a - deterministic", "needs 2 sources"),
         ("f5 Temporal", "src/trust/factors.py", "burstiness",
@@ -195,12 +206,20 @@ def audit_components() -> None:
         ("Resolution", "src/resolve/", "embeddings",
          "NOT BUILT", "none", "E4"),
     ]
-    print(f"  {'component':<17}{'status':<11}{'accuracy':<22}{'evaluation'}")
-    print("  " + "-" * 68)
+    # Widths are derived, not hand-set: f1's "BUILT, DISABLED (E9b)" overran the
+    # old <11 status column and ran three fields together into an unreadable
+    # line. A table whose columns are constants silently breaks the first time a
+    # status gets more honest than it used to be.
+    w_name = max(len("component"), *(len(r[0]) for r in rows)) + 2
+    w_stat = max(len("status"), *(len(r[3]) for r in rows), len("MISSING FILE")) + 2
+    w_acc = max(len("accuracy"), *(len(r[4]) for r in rows)) + 2
+    print(f"  {'component':<{w_name}}{'status':<{w_stat}}"
+          f"{'accuracy':<{w_acc}}{'evaluation'}")
+    print("  " + "-" * (w_name + w_stat + w_acc + len("evaluation")))
     for name, path, kind, status, acc, ev in rows:
         exists = (ROOT / path).exists()
         shown = status if exists or status == "NOT BUILT" else "MISSING FILE"
-        print(f"  {name:<17}{shown:<11}{acc:<22}{ev}")
+        print(f"  {name:<{w_name}}{shown:<{w_stat}}{acc:<{w_acc}}{ev}")
 
     print()
     if e3a is None:

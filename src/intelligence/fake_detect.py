@@ -611,17 +611,45 @@ def build_f1_detector(seed: int = SEED) -> Detector:
 # ------------------------------------------------------- production wiring
 _DETECTOR: Optional[Detector] = None
 
-# f1's transfer from hotels to electronics is UNVALIDATED. Set False to fall
-# back to f1 being unavailable, which is what the code did before 2026-08-03.
-F1_ENABLED = True
+# OFF SINCE 2026-08-04 (E9b). It was True from 2026-08-03, on the detector's Ott
+# numbers, with the transfer to electronics recorded as unvalidated. E9b measured
+# that transfer and it does not hold:
+#
+#   AUC of phi against 100 blind labels of our own text   0.550  [0.419, 0.681]
+#   flagged band (phi >= TAU_FAB)   30% judged "not real use"
+#   clean band   (phi <  0.20)      23% judged "not real use"
+#
+# The bands are separated by phi (0.70 / 0.35 / 0.03) and indistinguishable on
+# the thing phi claims to measure. Retuning TAU_FAB cannot help: there is no cut
+# point that recovers discrimination the score does not have.
+#
+# THIS IS NOT ONLY ABOUT f1. phi sets credible-subset membership and omega for
+# f2, f4, f5 and f6, so leaving it on drops ~8% of units from every factor on a
+# cut that ranks genuine and fabricated text about equally -- and not at random
+# with respect to writing style, which is worse than dropping 8% at random.
+#
+# Disabling is well-defined rather than a hole: credible_subset keeps units whose
+# phi is None ("absence of evidence of fabrication is not evidence of
+# fabrication") and effective_weight falls back to source_weight, so f2/f4/f5/f6
+# revert to lambda_s weighting and f1_authenticity returns None.
+#
+# NOT A CLEAN NEGATIVE. The 100 labels are LLM-produced, not the human hand-check
+# build_f1_validation.py specifies -- see data/annotation/f1_validation_provenance.md.
+# Set True again if the human replication clears it; nothing else should flip this.
+F1_ENABLED = False
 
 # Stamped onto every scoring result that used this detector, so a number can
 # never be quoted without the caveat that produced it travelling alongside.
 F1_PROVENANCE = (
     "phi from fake_detect.build_f1_detector: XGBoost trained on Ott et al. "
     "(human deception, 1,600 hotel reviews), 5-fold CV accuracy 0.831 / "
-    "ROC-AUC 0.905. TRANSFER TO ELECTRONICS REVIEWS IS UNVALIDATED -- see "
-    "src/eval/build_f1_validation.py for the 100-unit check that settles it."
+    "ROC-AUC 0.905. THE TRANSFER TO ELECTRONICS REVIEWS WAS MEASURED (E9b, "
+    "src/eval/build_f1_validation.py) AND DOES NOT HOLD: ROC-AUC 0.550, 95% CI "
+    "[0.419, 0.681] against 100 blind labels of this corpus -- an interval that "
+    "contains chance and excludes the 0.905 above. f1 is DISABLED as of "
+    "2026-08-04 (F1_ENABLED). Those 100 labels are LLM-produced, not the "
+    "specified human hand-check, so the finding is UNVALIDATED in its own right "
+    "and awaits human replication."
 )
 
 

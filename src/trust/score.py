@@ -131,26 +131,39 @@ def compute_trust_score(
     meant every score silently included an authenticity factor derived from a
     hash of the author id.
 
-    The real detector exists (`src.intelligence.fake_detect`, E1 accuracy 0.946)
-    and is deliberately NOT wired in here. It is a machine-generated-text
-    detector, not a deception detector, and E2 says so without ambiguity: on Ott
-    -- human beings paid to write convincing lies -- it scores F1 0.017 and
-    ROC-AUC 0.518, which is chance. Stylometry alone reaches 92.7% in-domain, so
-    what it separates is GPT-2 output from human writing. Every unit in this
-    corpus is human-written.
+    The detector is still deliberately NOT wired in here, but THE REASON CHANGED
+    TWICE and the current one is not E2's. History, because the two failures
+    look alike and are not:
 
-    Switching it on would flag 12.74% of units as fabricated on a basis E2 shows
-    is invalid, and its output correlates with SOURCE (amazon 0.159, youtube
-    0.114, flipkart 0.013) while omega = LAMBDA[source] * (1 - phi) already
-    carries a source term -- so it would add a second, unjustified source-level
-    weighting to f2, f3, f5, f6 and the sentiment distributions.
+      - Until 2026-08-03 the objection was E2: the Salminen-trained model was a
+        machine-generated-text detector, scoring F1 0.017 / ROC-AUC 0.518 on Ott
+        -- chance against human beings paid to write convincing lies. What it
+        separated was GPT-2 output from human writing, and every unit here is
+        human-written.
+      - That was answered by RETRAINING on Ott itself (5-fold CV 0.831 accuracy
+        / 0.905 ROC-AUC), and f1 was switched on 2026-08-03 with the
+        hotels-to-electronics transfer flagged as unvalidated.
+      - E9b then measured that transfer: ROC-AUC **0.550**, 95% CI
+        [0.419, 0.681], against 100 blind labels of this corpus. The flagged
+        band is 30% "not real use" and the clean band 23%. So the retrained
+        detector fails too -- not for E2's reason, but because deception cues
+        learned on hotel reviews do not appear in electronics reviews.
 
-    CONSEQUENCE, which must travel with any reported score: the Trust Score now
-    runs on f2, f4, f5 and f6, with f3 unavailable (see
-    f3_sponsorship_independence) and f4 computable for only 84 of 329 products.
-    That is a thinner instrument than the six-factor design promises, and saying
-    so is the point of the change -- the previous default hid the same gap
-    behind a number.
+    Switching it on drops ~8% of units from EVERY factor, not just f1: phi sets
+    credible-subset membership and omega = LAMBDA[source] * (1 - phi) for f2,
+    f3, f5, f6 and the sentiment distributions. A cut that ranks genuine and
+    fabricated text about equally, applied to all of them, is worse than no cut.
+
+    CONSEQUENCE, which must travel with any reported score: the Trust Score runs
+    on f2, f3, f4, f5 and f6, with f1 unavailable (E9b). f3 was rebuilt
+    2026-08-04 on YouTube's creator-declared paid-promotion flag (E12) and is
+    computable wherever a product has enough YouTube evidence. That is still a
+    thinner instrument than the six-factor design promises, and saying so is the
+    point -- a default that hid the gap behind a number is what this replaced.
+
+    E9b's 100 labels are LLM-produced rather than the specified human
+    hand-check, so f1's disablement is the conservative reading of a finding
+    that is itself awaiting replication.
 
     Pass use_placeholder=True to restore the old behaviour for a demo or a
     regression test; nothing in the scoring path does.

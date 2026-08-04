@@ -49,12 +49,26 @@ SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
 # --------------------------------------------------------------- thresholds
 TAU_FAB = 0.50    # HOW: F1-optimal on the calibration split. Credible-subset cut.
 TAU_RET = 0.30    # HOW: smallest tau giving precision(genuine) >= 0.95 -> measured 0.9975
-TAU_PROMO = 0.50  # HOW: F1-optimal on the 300-unit hand-labelled gold set
+TAU_PROMO = 0.50  # UNFITTED. See below -- this is a nominal value, not a result.
 
 # TAU_FAB and TAU_RET differ because the costs differ. In scoring, wrongly
 # dropping a genuine review and wrongly keeping a fake one are roughly equally
 # bad. In retrieval, letting a fabricated review into the generation context is
 # much worse than losing a genuine one, so we buy precision with recall.
+#
+# TAU_PROMO CARRIED A FALSE PROVENANCE NOTE until 2026-08-04. It read "F1-optimal
+# on the 300-unit hand-labelled gold set". THAT GOLD SET DOES NOT EXIST -- the
+# only sheets in data/annotation are the 60-product trust ratings and the f1
+# validation set, neither of which labels promotional content. The threshold was
+# never fitted, and describing an unfitted constant as F1-optimal is worse than
+# leaving it undocumented, because it survives review by looking finished.
+#
+# It is also currently INERT: every consumer of it (factors.py, score.py) gates
+# on `promo_prob is not None`, and nothing in the project computes promo_prob.
+# It is kept, at a nominal 0.50, because E11 did not find that promotional
+# content is absent -- it found the factor built on it is not worth its weight
+# (see f3_sponsorship_independence). If f3 is ever revived this needs fitting,
+# not inheriting.
 
 # --------------------------------------------------------------- refusal gate
 N_MIN = 20  # HOW: bootstrap CI width on f1 alone is 11.0 pts at N=20 and 21.0 at
@@ -118,6 +132,23 @@ F5_SPIKE_DIVISOR = 3.0  # s = clip((excess - 1) / 3, 0, 1)
 # (n, window count), so a score is reproducible to the bit.
 F5_NULL_SIMS = 200
 F5_SRC_MIN = 10  # HOW: per-source gate, same value and same reason as N_SRC.
+
+# --------------------------------------------------------------------- f3 gate
+# HOW: same value and same reason as N_SRC and F5_SRC_MIN.
+#
+# f3 is a SHARE, so its resolution is 1/n. Ungated, a product whose entire
+# YouTube presence is 3 comments on one sponsored video scores f3 = 0.000 --
+# the most extreme value the factor can take, off three units of evidence.
+# Measured 2026-08-04: 10 of 221 products are penalised without a gate, and 6 of
+# those 10 have fewer than 10 YouTube units. Two score exactly 0.000 on 3 and 7
+# units.
+#
+# That is the same defect f5 added F5_SRC_MIN for and the same one E9b's
+# rate-1.000 products showed: a ratio computed over a handful of units is not a
+# measurement of the product, it is a measurement of how little we collected.
+# Below the gate f3 returns None and the score renormalises, which is the
+# project's standard way of saying "not enough evidence" rather than guessing.
+F3_SRC_MIN = 10
                  # burstiness() computes from 5 timestamps (4 gaps), but the
                  # sd/mean ratio at n=5 has enormous variance even with the
                  # Kim & Jo finite-size correction. Below 10 a per-source

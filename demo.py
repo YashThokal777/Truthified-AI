@@ -108,23 +108,34 @@ def assess(session, product_id: str) -> None:
     # Filling them here costs nothing when they are already set and is the
     # difference between a demo that scores and one that says INSUFFICIENT
     # EVIDENCE for a product with 56 perfectly good units.
-    from src.intelligence import credibility, fake_detect
+    from src.intelligence import credibility, fake_detect, sponsorship
 
     credibility.apply_credibility(units)
     fake_detect.apply_fabrication(units)
+    # f3 reads the video-level paid-promotion declaration, which lives in
+    # data/youtube_video_cache.jsonl rather than in the DB -- so it has to be
+    # attached here, from source_url, exactly like credibility and phi.
+    sponsorship.apply_sponsorship(units)
 
     result = compute_trust_score(units)
     print(explain(result))
     print()
     print("-" * 62)
     print("Factor status in this build:")
-    print("  f1 Authenticity             live. Detector trained on Ott (human")
-    print("                              deception), CV 0.831 acc / 0.905 AUC.")
-    print("                              TRANSFER TO THIS DOMAIN IS UNVALIDATED.")
+    print("  f1 Authenticity             UNAVAILABLE since 2026-08-04 (E9b). The")
+    print("                              Ott-trained detector scores 0.905 AUC on")
+    print("                              hotel reviews and 0.550 [0.419, 0.681]")
+    print("                              on ours -- chance. Switched off rather")
+    print("                              than reported, because phi also sets the")
+    print("                              credible subset for f2/f4/f5/f6.")
     print("  f2 Reviewer Credibility     live, but near-flat: it varies ~7 score")
     print("                              points across the whole corpus (E8).")
-    print("  f3 Sponsorship Independence UNAVAILABLE -- 0.027% disclosure after")
-    print("                              the 2016 ban, so nothing to measure.")
+    print("  f3 Sponsorship Independence UNAVAILABLE, by decision (E11). Promo")
+    print("                              register is real (1.3% of units) and is")
+    print("                              independent of f1 -- but at sd 0.017 it")
+    print("                              would take 17% of the weight for 0.33%")
+    print("                              of the discrimination and shrink the")
+    print("                              score's spread 13.6%.")
     print("  f4 Cross-Platform Agreement live, needs >= 2 sources")
     print("  f5 Temporal Consistency     live. Zero point corrected 2026-08-03;")
     print("                              a low f5 means concentrated arrival,")

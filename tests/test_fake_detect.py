@@ -232,12 +232,32 @@ class TestProductionWiring:
         finally:
             FD.F1_ENABLED = old
 
-    def test_provenance_names_the_unvalidated_transfer(self):
-        """The caveat must travel with the number, not live only in a commit."""
+    def test_provenance_names_the_measured_transfer(self):
+        """
+        The caveat must travel with the number, not live only in a commit.
+
+        Strengthened 2026-08-04: the transfer is no longer merely unvalidated,
+        it is MEASURED AND FAILED (E9b, AUC 0.550). Quoting the 0.905 without
+        the 0.550 beside it is the specific misreading this pins against, so
+        both numbers are required, not just the word "unvalidated".
+        """
         from src.intelligence.fake_detect import F1_PROVENANCE
 
-        assert "UNVALIDATED" in F1_PROVENANCE
         assert "Ott" in F1_PROVENANCE
+        assert "0.905" in F1_PROVENANCE
+        assert "0.550" in F1_PROVENANCE
+        assert "UNVALIDATED" in F1_PROVENANCE  # now the LLM labels, not the transfer
+
+    def test_f1_is_disabled_until_a_human_replication_clears_it(self):
+        """
+        E9b: phi is near-chance on this corpus and phi is not confined to f1 --
+        it sets the credible subset and omega for f2/f4/f5/f6. This pins the
+        DEFAULT so switching f1 back on has to be a deliberate edit that
+        confronts this test, rather than a flag that drifts True again.
+        """
+        import src.intelligence.fake_detect as FD
+
+        assert FD.F1_ENABLED is False
 
     def test_empty_input_is_safe(self):
         from src.intelligence.fake_detect import apply_fabrication

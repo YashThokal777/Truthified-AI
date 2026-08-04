@@ -55,6 +55,11 @@ class OpinionUnit:
     fabrication_prob: Optional[float] = None  # phi(u)  -- calibrated XGBoost
     promo_prob: Optional[float] = None  # P(promotional | text)
     is_disclosed: bool = False  # explicit sponsorship disclosure found
+    # Video-level, YouTube only: did the CREATOR declare paid promotion? A
+    # separate field from promo_prob on purpose -- that one is a claim about
+    # this unit's TEXT, this one is a claim about the VIDEO it sits under, and
+    # only promo_prob is wired to credible_subset. None = never established.
+    video_sponsored: Optional[bool] = None
     author_credibility: Optional[float] = None  # c(u), after shrinkage
     shap_top: Optional[list] = None  # top-5 attributions for the phi judgement
 

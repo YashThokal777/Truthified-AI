@@ -15,19 +15,25 @@ WHAT IT DOES
        interrupted run resumes instead of re-spending an hour of inference.
     4. Computes the full trust score per product and reports the f4 distribution.
 
-f1 SINCE 2026-08-03
-    phi comes from the real detector (fake_detect.build_f1_detector), trained on
-    Ott et al. -- human deception, 1,600 hotel reviews, 5-fold CV 0.831 accuracy
-    / 0.905 ROC-AUC. IT IS APPLIED TO ELECTRONICS REVIEWS AND THAT TRANSFER IS
-    UNVALIDATED. src/eval/build_f1_validation.py is the 100-unit hand check that
-    settles it; until it is run, every f1 here carries that caveat, and phi also
-    sets the credible subset and omega for f2/f3/f5/f6, so the caveat is not
-    confined to f1. Set fake_detect.F1_ENABLED = False to revert.
+f1 SINCE 2026-08-04 -- OFF
+    phi came from the real detector (fake_detect.build_f1_detector, trained on
+    Ott: human deception, 1,600 hotel reviews, 5-fold CV 0.831 accuracy / 0.905
+    ROC-AUC) between 2026-08-03 and 2026-08-04, with the transfer to electronics
+    flagged as unvalidated. build_f1_validation.py has now been run and the
+    transfer does not hold: ROC-AUC 0.550, 95% CI [0.419, 0.681], against 100
+    blind labels of this corpus. fake_detect.F1_ENABLED is False, so f1 reports
+    unavailable here.
+
+    THE SCORES IN data/eval/corpus_scores.json PREDATE THAT and were produced
+    with f1 on. Re-run before quoting them: phi did not only feed f1, it set the
+    credible subset and omega for f2/f4/f5/f6, so every factor moves, not just
+    the one that disappears.
 
 WHAT IT DOES NOT DO
-    f3 is not built, so it returns None and score.py renormalises over what
-    remains. f2 is built but near-flat (see src/eval/diagnose_f2.py, E8). The
-    trust scores printed here are therefore still not final results.
+    f1 is unavailable (E9b) and f3 is unavailable by decision (E11), so both
+    return None and score.py renormalises over what remains -- f2, f4, f5, f6.
+    f2 is built but near-flat (see src/eval/diagnose_f2.py, E8). The trust scores
+    printed here are therefore still not final results.
 
 Run:  python -m src.eval.score_corpus
       python -m src.eval.score_corpus --limit 5      (a quick smoke test)
@@ -48,7 +54,7 @@ from src.collect.amazon_loader import opinion_unit_from_cache_dict
 from src.data.audit import _load_corpus, f4_eligible_products
 from src.preprocess.schema import OpinionUnit
 from src.trust import factors as F
-from src.trust.constants import D0, N_MIN, N_SRC
+from src.trust.constants import D0, N_MIN, N_SRC, SIGMA_CAL
 from src.trust.score import compute_trust_score
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -256,6 +262,24 @@ def main(limit: Optional[int] = None) -> int:
     else:
         print("  F1_ENABLED is False -- f1 will report unavailable.")
 
+    # f3 (sponsorship) -- ground truth, not a classifier: YouTube's own
+    # creator-declared paid-promotion flag, joined to comments by video id.
+    print("\n--- sponsorship (f3) ---")
+    from src.intelligence import sponsorship
+
+    n_spon = 0
+    for us in by_product.values():
+        n_spon += sponsorship.apply_sponsorship(us)
+    if n_spon:
+        flagged = sum(1 for u in units if getattr(u, "video_sponsored", None))
+        print(f"  resolved {n_spon:,} YouTube units to a video declaration")
+        print(f"  from a DECLARED paid promotion: {flagged:,} "
+              f"({flagged / max(n_spon, 1):.2%})")
+        print(f"  {sponsorship.F3_PROVENANCE}")
+    else:
+        print("  No video declarations resolved -- f3 will report unavailable.")
+        print("  Run: python -m src.collect.youtube_video_meta")
+
     print("\n--- trust scores ---")
     results = []
     for pid in eligible:
@@ -324,7 +348,8 @@ def main(limit: Optional[int] = None) -> int:
         if widths:
             widths.sort()
             print(f"  CI width     median {widths[len(widths)//2]:.1f} points "
-                  f"(SIGMA_CAL is still a placeholder -- these are not final)")
+                  f"(SIGMA_CAL = {SIGMA_CAL}, fitted on out-of-fold Ott\n"
+                  f"               residuals -- a fitted basis, not a validated one)")
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
@@ -343,12 +368,17 @@ def main(limit: Optional[int] = None) -> int:
     for k in sorted(missing):
         print(f"    {k}  on {missing[k]}/{n_scored}")
     print("  Everything else was computed. What that is worth, factor by factor:")
-    print("  f1: REAL but its transfer is UNVALIDATED -- trained on Ott (human")
-    print("      deception, hotels, 5-fold CV 0.831 acc / 0.905 AUC), applied to")
-    print("      electronics. Run src/eval/build_f1_validation.py to settle it.")
-    print("      phi also sets the credible subset and omega for f2/f3/f5/f6.")
-    print("  f3: 0.027% disclosure post-2016-ban; asserting f3=1.0 would add a")
-    print("      flat +13.8 points to every product and shrink the spread 13.8%.")
+    print("  f1: OFF since 2026-08-04 (E9b). The Ott-trained detector scores")
+    print("      0.905 AUC on hotel reviews and 0.550 [0.419, 0.681] on 100 blind")
+    print("      labels of THIS corpus -- an interval containing chance. Switched")
+    print("      off rather than reported, because phi also set the credible")
+    print("      subset and omega for f2/f4/f5/f6, so a near-chance cut was")
+    print("      dropping ~8% of units from every factor, not just from f1.")
+    print("  f3: REBUILT 2026-08-04 (E12) on YouTube's creator-declared paid-")
+    print("      promotion flag -- ground truth, not a classifier. Computable")
+    print("      for products with >= F3_SRC_MIN youtube units. It UNDER-counts:")
+    print("      the flag is self-declared, so a high f3 means 'no DECLARED")
+    print("      sponsorship', never 'no sponsorship'.")
     print("  f6: saturated (>= 0.99) for ~56% of products; its ceiling is")
     print("      MAX_REVIEWS_PER_PRODUCT, a collection choice, not a property.")
     print()
