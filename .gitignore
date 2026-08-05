@@ -4,6 +4,16 @@ __pycache__/
 # Leading slash: anchor to the repo root. A bare `data/` also matched
 # `src/data/`, which silently kept audit.py and registry.py out of the repo.
 /data/
+
+# Corpora that arrive OUTSIDE data/ because a download unpacked them wherever
+# the browser put them. `/data/` does not cover those, and `git add -A` will
+# happily commit several MB of licensed corpus -- which happened once with
+# "ABSA kaggle/" (SemEval-2014, CC BY-NC-SA 3.0, non-commercial). Datasets
+# belong in data/ and stay out of the repo; the registry records where each one
+# came from so it can be re-fetched.
+/ABSA kaggle/
+/*.xml
+!docs/**/*.xml
 .env
 .claude/
 .obsidian/
