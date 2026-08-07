@@ -40,12 +40,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, Sequence
 
 import numpy as np
 
+from src.eval.sheet_io import find_sheet, read_sheet, sheet_conflicts
 from src.trust.constants import SEED
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -53,9 +55,21 @@ ANNOTATION_DIR = DATA_DIR / "annotation"
 SCORES = DATA_DIR / "eval" / "corpus_scores.json"
 OUT = DATA_DIR / "eval" / "e5_annotation.json"
 
-SHEETS = ("annotation_a.csv", "annotation_b.csv", "annotation_c.csv")
+# Stems, not filenames: annotators return .csv or .xlsx depending on what they
+# opened the sheet in, and both are read natively. See src/eval/sheet_io.py for
+# why this is not solved by converting once to CSV.
+SHEET_STEMS = ("annotation_a", "annotation_b", "annotation_c")
+SHEETS = SHEET_STEMS  # back-compat for callers passing explicit sheet names
 ALPHA_FLOOR = 0.60  # RUBRIC.txt, stated before any data was collected
 RATING_COL = "trust_rating_1_7"
+
+
+def _stem(name: str) -> str:
+    return name.replace(".csv", "").replace(".xlsx", "")
+
+
+def _who(stem: str) -> str:
+    return _stem(stem).replace("annotation_", "")
 
 
 def load_ratings(directory: Optional[Path] = None,
@@ -64,23 +78,21 @@ def load_ratings(directory: Optional[Path] = None,
     directory = directory or ANNOTATION_DIR
     out: dict[str, dict[str, float]] = {}
     for name in sheets:
-        path = directory / name
-        if not path.exists():
+        path = find_sheet(directory, _stem(name))
+        if path is None:
             continue
-        who = name.replace("annotation_", "").replace(".csv", "")
         got: dict[str, float] = {}
-        with path.open(encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                raw = (row.get(RATING_COL) or "").strip()
-                if not raw:
-                    continue
-                try:
-                    v = float(raw)
-                except ValueError:
-                    continue
-                if 1 <= v <= 7:
-                    got[row["product_id"]] = v
-        out[who] = got
+        for row in read_sheet(path):
+            raw = str(row.get(RATING_COL) or "").strip()
+            if not raw:
+                continue
+            try:
+                v = float(raw)
+            except ValueError:
+                continue
+            if 1 <= v <= 7:
+                got[str(row["product_id"]).strip()] = v
+        out[_who(name)] = got
     return out
 
 
@@ -199,12 +211,10 @@ def load_sheet_rows(directory: Optional[Path] = None,
     directory = directory or ANNOTATION_DIR
     out: dict[str, list[dict]] = {}
     for name in sheets:
-        path = directory / name
-        if not path.exists():
+        path = find_sheet(directory, _stem(name))
+        if path is None:
             continue
-        who = name.replace("annotation_", "").replace(".csv", "")
-        with path.open(encoding="utf-8") as f:
-            out[who] = list(csv.DictReader(f))
+        out[_who(name)] = read_sheet(path)
     return out
 
 
@@ -251,6 +261,84 @@ def spearman_with_ci(x: Sequence[float], y: Sequence[float], seed: int = SEED):
 # judgement made after seeing whose ratings they were.
 QA_NUNITS_CONFOUND_MAX = 0.70  # above this they rated evidence VOLUME
 QA_MIN_SCALE_POINTS = 4        # below this the 7-point scale was not engaged
+QA_UNSUPPORTED_MAX = 0.08      # share of justifications describing absent evidence
+
+# --------------------------------------------------------------- packet checks
+#
+# ADDED 2026-08-07 after the first three-annotator run, because the checks above
+# ALL PASSED for an annotator whose ratings were unusable. Scale engagement,
+# n_units correlation and justification distinctness are properties of the
+# RATINGS; none of them looks at whether the justification describes the
+# evidence the annotator was actually given.
+#
+# The failure that motivated it: a product with `amazon:1, youtube:72` (and the
+# YouTube half about an unrelated cartoon) justified as "many verified buyers
+# ... praise its storage and comfort", rated 6. Another with ZERO Amazon units
+# justified as "thousands of customer opinions", rated 7.
+#
+# This is deliberately NOT a plagiarism or authorship test. It asks one narrow,
+# checkable question: does the justification assert evidence the packet does not
+# contain? That is answerable from the sheet's own `sources` and `n_units`
+# columns, with no reference to the Trust Score -- which matters, because
+# screening annotators by agreement with the system would guarantee a good
+# validation and mean nothing.
+_VERIFIED_CLAIM = re.compile(
+    r"verified (?:buyer|purchas|review)|amazon (?:buyer|purchas)", re.I)
+_VOLUME_CLAIM = re.compile(
+    r"thousands|hundreds of (?:review|customer|opinion)|extensive review|"
+    r"plenty of (?:review|customer)|many (?:verified|customer) (?:buyer|review|opinion)",
+    re.I)
+# Scarcity language means the annotator is NOTING the absence, not claiming
+# abundance -- "only one verified Amazon review" is a correct observation and
+# must not be flagged. This is what separates a real check from a word search.
+_SCARCITY = re.compile(
+    r"\bonly\b|\bfew\b|\bsingle\b|\bjust one\b|limited|\bno\b|without|"
+    r"\black\b|sparse|thin|scarce|handful", re.I)
+
+_AMAZON_COUNT = re.compile(r"amazon:(\d+)")
+
+
+def unsupported_claims(rows: list[dict]) -> list[dict]:
+    """
+    Rows whose justification asserts evidence the packet does not contain.
+
+    Two checks, both against the sheet's own metadata:
+      - claims verified/Amazon buyers where the product has < 5 Amazon units
+      - claims large volume where the product has < 30 units in total
+    Either is ignored when the sentence also uses scarcity language.
+    """
+    out = []
+    for r in rows:
+        just = str(r.get("justification") or "")
+        if not just.strip():
+            continue
+        sources = str(r.get("sources") or "")
+        m = _AMAZON_COUNT.search(sources)
+        n_amazon = int(m.group(1)) if m else 0
+        try:
+            n_units = int(float(r.get("n_units") or 0))
+        except (TypeError, ValueError):
+            n_units = 0
+
+        # Scarcity is scoped to the SENTENCE making the claim, not the whole
+        # justification. "many verified buyers ... while a few mention
+        # durability" is an abundance claim followed by an unrelated hedge, and
+        # vetoing on the whole text let exactly that case through.
+        why = None
+        for sentence in re.split(r"(?<=[.!?])\s+", just):
+            if _SCARCITY.search(sentence):
+                continue
+            if n_amazon < 5 and _VERIFIED_CLAIM.search(sentence):
+                why = f"claims verified/Amazon buyers, but sources are {sources}"
+                break
+            if n_units < 30 and _VOLUME_CLAIM.search(sentence):
+                why = f"claims large review volume, but n_units = {n_units}"
+                break
+        if why:
+            out.append({"product_id": r.get("product_id"),
+                        "rating": r.get(RATING_COL), "why": why,
+                        "justification": " ".join(just.split())[:120]})
+    return out
 
 
 def annotator_qa(directory: Optional[Path] = None,
@@ -308,6 +396,13 @@ def annotator_qa(directory: Optional[Path] = None,
                 f"only {len(set(just))} distinct justifications for "
                 f"{len(just)} ratings -- templated rather than considered")
 
+        unsupported = unsupported_claims([r for _, r in rated])
+        if len(unsupported) > max(1, QA_UNSUPPORTED_MAX * len(rated)):
+            problems.append(
+                f"{len(unsupported)} of {len(rated)} justifications describe "
+                f"evidence the packet does not contain -- these ratings were "
+                f"not made from the evidence and are not usable")
+
         out[who] = {
             "n_rated": len(rated),
             "n_total": len(rows),
@@ -319,6 +414,7 @@ def annotator_qa(directory: Optional[Path] = None,
             "spearman_rating_vs_n_units": rho_units,
             "distinct_justifications": len(set(just)),
             "mean_justification_words": float(np.mean([len(j.split()) for j in just])),
+            "unsupported_claims": unsupported,
             "problems": problems,
             "passes": not problems,
         }
@@ -466,6 +562,14 @@ def main() -> int:
     ap.add_argument("--dir", type=Path, default=None)
     args = ap.parse_args()
 
+    # A sheet present as BOTH .csv and .xlsx means one of them is stale, and
+    # picking silently is how an analysis reports ratings nobody gave.
+    conflicts = sheet_conflicts(args.dir or ANNOTATION_DIR, SHEET_STEMS)
+    if conflicts:
+        print(f"  !! {conflicts} exist as BOTH .csv and .xlsx.")
+        print("     Reading the .csv. Delete whichever is not the annotator's")
+        print("     real submission before trusting these numbers.\n")
+
     ratings = load_ratings(args.dir)
     ratings = {k: v for k, v in ratings.items() if v}
     if not ratings:
@@ -494,6 +598,13 @@ def main() -> int:
               f"   (confound limit {QA_NUNITS_CONFOUND_MAX})")
         print(f"       justifications: {q['distinct_justifications']} distinct, "
               f"mean {q['mean_justification_words']:.0f} words")
+        # ALWAYS shown, not only when over threshold. This is a weak lexical
+        # signal whose job is to surface candidates for a human to read, not to
+        # adjudicate an annotator. Hiding sub-threshold hits would have hidden
+        # the three that mattered.
+        for x in q.get("unsupported_claims", []):
+            print(f"       ?  [{x['rating']}] {x['why']}")
+            print(f"          \"{x['justification'][:88]}\"")
         for p in q["problems"]:
             print(f"       !! {p}")
     failing = [w for w, q in qa.items() if q.get("n_rated") and not q["passes"]]

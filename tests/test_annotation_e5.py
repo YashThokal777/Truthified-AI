@@ -24,6 +24,7 @@ from src.eval.score_annotation import (
     load_ratings,
     per_factor_correlations,
     refusal_gate_analysis,
+    unsupported_claims,
 )
 
 BASE = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -333,3 +334,87 @@ class TestLoadRatings:
 
     def test_missing_sheet_is_not_an_error(self, tmp_path):
         assert load_ratings(tmp_path, sheets=("annotation_a.csv",)) == {}
+
+
+class TestSheetIO:
+    """
+    B and C came back as .xlsx because annotators open the sheets in Excel.
+    Converting once to CSV would create a second copy that goes stale the
+    moment anyone re-opens the original -- so the loader reads the real file.
+    """
+
+    def test_reads_an_xlsx_sheet(self, tmp_path):
+        import zipfile
+
+        ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        shared = ('<?xml version="1.0"?><sst xmlns="%s" count="4" uniqueCount="4">'
+                  "<si><t>product_id</t></si><si><t>trust_rating_1_7</t></si>"
+                  "<si><t>P1</t></si><si><t>5</t></si></sst>" % ns)
+        sheet = ('<?xml version="1.0"?><worksheet xmlns="%s"><sheetData>'
+                 '<row r="1"><c r="A1" t="s"><v>0</v></c>'
+                 '<c r="B1" t="s"><v>1</v></c></row>'
+                 '<row r="2"><c r="A2" t="s"><v>2</v></c>'
+                 '<c r="B2"><v>5</v></c></row>'
+                 "</sheetData></worksheet>" % ns)
+        p = tmp_path / "annotation_a.xlsx"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("xl/sharedStrings.xml", shared)
+            z.writestr("xl/worksheets/sheet1.xml", sheet)
+        got = load_ratings(tmp_path, sheets=("annotation_a",))
+        assert got["a"] == {"P1": 5.0}
+
+    def test_csv_wins_when_both_formats_exist(self, tmp_path):
+        from src.eval.sheet_io import find_sheet
+
+        (tmp_path / "annotation_a.csv").write_text("x", encoding="utf-8")
+        (tmp_path / "annotation_a.xlsx").write_text("y", encoding="utf-8")
+        assert find_sheet(tmp_path, "annotation_a").suffix == ".csv"
+
+    def test_both_formats_present_is_reported_not_resolved_silently(self, tmp_path):
+        from src.eval.sheet_io import sheet_conflicts
+
+        (tmp_path / "annotation_b.csv").write_text("x", encoding="utf-8")
+        (tmp_path / "annotation_b.xlsx").write_text("y", encoding="utf-8")
+        assert sheet_conflicts(tmp_path, ("annotation_a", "annotation_b")) == ["annotation_b"]
+
+
+class TestUnsupportedClaims:
+    """
+    Every other QA check passed for an annotator whose ratings were unusable,
+    because they all look at the RATINGS. This one asks whether the
+    justification describes the evidence the annotator was given.
+    """
+
+    def test_flags_verified_buyers_where_there_are_none(self):
+        rows = [{"product_id": "P1", "sources": "amazon:1,youtube:72",
+                 "n_units": "73", "trust_rating_1_7": "6",
+                 "justification": "Reviews come from many verified buyers over a "
+                                  "good time span."}]
+        assert len(unsupported_claims(rows)) == 1
+
+    def test_scarcity_language_is_not_a_claim(self):
+        """'only one verified Amazon review' is a correct observation."""
+        rows = [{"product_id": "P1", "sources": "amazon:1,youtube:72",
+                 "n_units": "73", "trust_rating_1_7": "2",
+                 "justification": "Only one verified Amazon review; the rest is "
+                                  "unrelated YouTube discussion."}]
+        assert unsupported_claims(rows) == []
+
+    def test_scarcity_is_scoped_to_the_sentence(self):
+        """
+        A hedge in a LATER sentence must not excuse an abundance claim in an
+        earlier one -- vetoing on the whole justification let exactly this
+        case through.
+        """
+        rows = [{"product_id": "P1", "sources": "amazon:1,youtube:72",
+                 "n_units": "73", "trust_rating_1_7": "6",
+                 "justification": "Reviews come from many verified buyers. "
+                                  "A few mention durability concerns."}]
+        assert len(unsupported_claims(rows)) == 1
+
+    def test_a_well_supported_claim_is_not_flagged(self):
+        rows = [{"product_id": "P1", "sources": "amazon:300", "n_units": "300",
+                 "trust_rating_1_7": "6",
+                 "justification": "Many verified buyers across several years, "
+                                  "with specific and consistent detail."}]
+        assert unsupported_claims(rows) == []
