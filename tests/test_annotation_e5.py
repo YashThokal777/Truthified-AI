@@ -19,8 +19,11 @@ from src.eval.build_annotation_packets import (
 from src.eval.score_annotation import (
     ALPHA_FLOOR,
     analyse,
+    annotator_qa,
     krippendorff_alpha_ordinal,
     load_ratings,
+    per_factor_correlations,
+    refusal_gate_analysis,
 )
 
 BASE = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -169,6 +172,151 @@ class TestAnalyse:
         out = analyse(r, {f"p{i}": 10 * ((i % 7) + 1) for i in range(40)})
         assert out["alpha_passes"] is True
         assert out["spearman_human_vs_score"] > 0.95
+
+
+def write_sheet(tmp_path, name, rows):
+    p = tmp_path / name
+    with p.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, ["product_id", "title", "n_units", "sources",
+                               "trust_rating_1_7", "justification", "notes"])
+        w.writeheader()
+        w.writerows(rows)
+    return p
+
+
+def sheet_rows(ratings, units=None, just=None):
+    out = []
+    for i, r in enumerate(ratings):
+        out.append({"product_id": f"p{i}", "title": f"T{i}",
+                    "n_units": (units[i] if units else 50 + i),
+                    "sources": "amazon:50",
+                    "trust_rating_1_7": r,
+                    "justification": (just[i] if just else f"reason number {i} here"),
+                    "notes": ""})
+    return out
+
+
+class TestAnnotatorQA:
+    """
+    QA runs BEFORE agreement. Catching a misread rubric at that point is the
+    difference between a fixable problem and a contaminated study -- and with a
+    fixed deadline it is also the difference between re-rating and not shipping.
+    """
+
+    def test_a_good_annotator_passes(self, tmp_path):
+        write_sheet(tmp_path, "annotation_a.csv",
+                    sheet_rows([(i % 7) + 1 for i in range(40)]))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert q["passes"]
+        assert q["scale_points_used"] == 7
+
+    def test_rating_evidence_volume_is_caught(self, tmp_path):
+        """
+        THE CLASSIC FAILURE of this construct, and it cannot be caught by eye
+        because it correlates with the real thing -- more evidence genuinely IS
+        more trustworthy. Annotator A measured +0.38, the right magnitude.
+        """
+        ratings = [(i % 7) + 1 for i in range(40)]
+        units = [r * 100 for r in ratings]  # rating IS volume
+        write_sheet(tmp_path, "annotation_a.csv", sheet_rows(ratings, units=units))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert not q["passes"]
+        assert any("n_units" in p for p in q["problems"])
+
+    def test_an_unengaged_scale_is_caught(self, tmp_path):
+        write_sheet(tmp_path, "annotation_a.csv",
+                    sheet_rows([4, 4, 4, 5, 4, 5] * 6))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert not q["passes"]
+        assert any("scale points" in p for p in q["problems"])
+
+    def test_templated_justifications_are_caught(self, tmp_path):
+        write_sheet(tmp_path, "annotation_a.csv",
+                    sheet_rows([(i % 7) + 1 for i in range(40)],
+                               just=["looks fine to me"] * 40))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert not q["passes"]
+        assert any("distinct justifications" in p for p in q["problems"])
+
+    def test_missing_justifications_are_caught(self, tmp_path):
+        write_sheet(tmp_path, "annotation_a.csv",
+                    sheet_rows([(i % 7) + 1 for i in range(40)],
+                               just=[""] * 40))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert any("no justification" in p for p in q["problems"])
+
+    def test_an_unstarted_sheet_is_not_a_failure(self, tmp_path):
+        write_sheet(tmp_path, "annotation_a.csv", sheet_rows([""] * 20))
+        q = annotator_qa(tmp_path, sheets=("annotation_a.csv",))["a"]
+        assert q["n_rated"] == 0
+
+
+class TestRefusalGate:
+    """
+    The 10 products with no trust score are not lost data. A refusal is a
+    first-class output of compute_trust_score, and this is the only direct test
+    of whether it is a CORRECT one.
+    """
+
+    def test_detects_that_refusals_are_rated_lower(self):
+        human = {f"r{i}": 2.0 + (i % 3) * 0.5 for i in range(10)}
+        human.update({f"s{i}": 4.0 + (i % 3) * 0.5 for i in range(50)})
+        trust = {f"s{i}": 60.0 for i in range(50)}
+        g = refusal_gate_analysis(human, trust)
+        assert g["testable"]
+        assert g["difference"] > 0
+        assert g["gate_agrees_with_humans"]
+        assert g["difference_ci"][0] > 0
+
+    def test_reports_no_agreement_when_ratings_do_not_differ(self):
+        human = {f"r{i}": 4.0 for i in range(10)}
+        human.update({f"s{i}": 4.0 for i in range(50)})
+        g = refusal_gate_analysis(human, {f"s{i}": 60.0 for i in range(50)})
+        assert not g["gate_agrees_with_humans"]
+
+    def test_not_testable_without_refusals(self):
+        human = {f"s{i}": 4.0 for i in range(50)}
+        assert refusal_gate_analysis(human, {f"s{i}": 60.0 for i in range(50)})[
+            "testable"] is False
+
+
+class TestPerFactorCorrelations:
+    def test_reports_n_and_an_interval_per_factor(self):
+        human = {f"p{i}": (i % 7) + 1.0 for i in range(50)}
+        factors = {f"p{i}": {"f2": (i % 7) / 7.0,
+                             "f5": 1.0 - (i % 7) / 7.0,
+                             # f4 present on only a few, as in the real sample
+                             "f4": 0.5 if i < 15 else None}
+                   for i in range(50)}
+        out = per_factor_correlations(human, factors)
+        assert out["f2"]["n"] == 50 and out["f2"]["rho"] > 0.9
+        assert out["f5"]["rho"] < -0.9
+        assert out["f2"]["ci"][0] <= out["f2"]["rho"] <= out["f2"]["ci"][1]
+
+    def test_a_constant_factor_is_named_not_reported_as_nan(self):
+        """
+        f3 is 1.0 for every product without a declared sponsored video, so on a
+        60-product sample it is very nearly constant. Spearman is UNDEFINED
+        there, not zero, and a bare NaN hides the reason.
+        """
+        human = {f"p{i}": (i % 7) + 1.0 for i in range(30)}
+        factors = {f"p{i}": {"f3": 1.0} for i in range(30)}
+        out = per_factor_correlations(human, factors)
+        assert out["f3"]["testable"] is False
+        assert "constant" in out["f3"]["reason"]
+
+    def test_small_n_yields_a_wide_interval(self):
+        """
+        f4 is available on ~15 of the annotated products. The interval has to
+        make that visible -- this is the E9b/E14 lesson applied to E5.
+        """
+        import random
+        random.seed(0)
+        human = {f"p{i}": float(random.randint(1, 7)) for i in range(15)}
+        factors = {f"p{i}": {"f4": random.random()} for i in range(15)}
+        out = per_factor_correlations(human, factors)
+        assert out["f4"]["n"] == 15
+        assert (out["f4"]["ci"][1] - out["f4"]["ci"][0]) > 0.5
 
 
 class TestLoadRatings:

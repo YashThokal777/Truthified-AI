@@ -46,6 +46,8 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from src.trust.constants import SEED
+
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 ANNOTATION_DIR = DATA_DIR / "annotation"
 SCORES = DATA_DIR / "eval" / "corpus_scores.json"
@@ -176,6 +178,241 @@ def load_trust_scores(path: Optional[Path] = None) -> dict[str, float]:
             if r.get("trust_score") is not None}
 
 
+def load_factors(path: Optional[Path] = None) -> dict[str, dict]:
+    """{product_id: {f2: .., f3: .., ...}} for the per-factor diagnostics."""
+    path = path or SCORES
+    if not path.exists():
+        return {}
+    return {r["product_id"]: (r.get("factors") or {})
+            for r in json.loads(path.read_text(encoding="utf-8"))}
+
+
+def load_sheet_rows(directory: Optional[Path] = None,
+                    sheets: Sequence[str] = SHEETS) -> dict[str, list[dict]]:
+    """
+    {annotator: [full row, ...]} -- the whole sheet, not just the rating.
+
+    QA needs `n_units` and `justification`, which load_ratings deliberately
+    drops. Kept separate rather than widening load_ratings, because the analysis
+    path should not carry columns it must not look at.
+    """
+    directory = directory or ANNOTATION_DIR
+    out: dict[str, list[dict]] = {}
+    for name in sheets:
+        path = directory / name
+        if not path.exists():
+            continue
+        who = name.replace("annotation_", "").replace(".csv", "")
+        with path.open(encoding="utf-8") as f:
+            out[who] = list(csv.DictReader(f))
+    return out
+
+
+def bootstrap_ci(values_fn, n: int, n_boot: int = 2000, seed: int = SEED,
+                 percentiles: tuple[float, float] = (2.5, 97.5)):
+    """
+    Percentile interval for a statistic over n paired observations.
+
+    `values_fn(idx)` returns the statistic for a resampled index array.
+
+    EVERY coefficient in this module carries one of these, and that is not
+    decoration. f4 is available on 15 of the 50 scorable annotated products and
+    f3 on 22. A Spearman point estimate at n=15 is exactly the trap E9b and E14
+    were built to avoid -- 0.613 looked like it beat 0.550 until the interval
+    showed it contained chance.
+    """
+    if n < 4:
+        return float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        v = values_fn(idx)
+        if v == v:  # skip NaN draws (zero-variance resamples)
+            out.append(v)
+    if len(out) < 2:
+        return float("nan"), float("nan")
+    lo, hi = np.percentile(np.array(out), list(percentiles))
+    return float(lo), float(hi)
+
+
+def spearman_with_ci(x: Sequence[float], y: Sequence[float], seed: int = SEED):
+    """(rho, lo, hi, n) -- the only correlation reporting form used here."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    n = len(x)
+    if n < 3:
+        return float("nan"), float("nan"), float("nan"), n
+    rho = _spearman(x, y)
+    lo, hi = bootstrap_ci(lambda idx: _spearman(x[idx], y[idx]), n, seed=seed)
+    return rho, lo, hi, n
+
+
+# QA thresholds. Stated as constants so a failing annotator is a rule, not a
+# judgement made after seeing whose ratings they were.
+QA_NUNITS_CONFOUND_MAX = 0.70  # above this they rated evidence VOLUME
+QA_MIN_SCALE_POINTS = 4        # below this the 7-point scale was not engaged
+
+
+def annotator_qa(directory: Optional[Path] = None,
+                 sheets: Sequence[str] = SHEETS) -> dict[str, dict]:
+    """
+    Per-annotator quality checks, run BEFORE agreement.
+
+    Annotator A was checked by hand; B and C must get the identical treatment
+    reproducibly, and catching a misread rubric before alpha is computed is the
+    difference between a fixable problem and a contaminated study.
+
+    The `n_units` check is the important one. "Rated how much evidence there is"
+    is the classic failure of this construct, and it correlates with the real
+    thing -- more evidence genuinely IS more trustworthy, which is what f6
+    encodes -- so it cannot be caught by eye. A's value was +0.38, which is the
+    right magnitude; +0.9 would mean the rubric was not applied.
+    """
+    out: dict[str, dict] = {}
+    for who, rows in load_sheet_rows(directory, sheets).items():
+        rated = []
+        for r in rows:
+            raw = (r.get(RATING_COL) or "").strip()
+            try:
+                v = float(raw)
+            except ValueError:
+                continue
+            if 1 <= v <= 7:
+                rated.append((v, r))
+        if not rated:
+            out[who] = {"n_rated": 0, "complete": False}
+            continue
+
+        vals = [v for v, _ in rated]
+        units = [float(r.get("n_units") or 0) for _, r in rated]
+        just = [(r.get("justification") or "").strip() for _, r in rated]
+        rho_units = _spearman(vals, units) if len(set(units)) > 1 else float("nan")
+        scale_points = len(set(vals))
+
+        problems = []
+        if rho_units == rho_units and abs(rho_units) > QA_NUNITS_CONFOUND_MAX:
+            problems.append(
+                f"rating correlates {rho_units:+.2f} with n_units -- this reads "
+                f"as rating evidence VOLUME rather than trustworthiness")
+        if scale_points < QA_MIN_SCALE_POINTS:
+            problems.append(
+                f"only {scale_points} of 7 scale points used -- the scale was "
+                f"not engaged")
+        missing_just = sum(1 for j in just if not j)
+        if missing_just:
+            problems.append(
+                f"{missing_just} ratings have no justification -- the sentence "
+                f"is what lets disagreements be adjudicated")
+        if len(set(just)) < len(just) * 0.9:
+            problems.append(
+                f"only {len(set(just))} distinct justifications for "
+                f"{len(just)} ratings -- templated rather than considered")
+
+        out[who] = {
+            "n_rated": len(rated),
+            "n_total": len(rows),
+            "complete": len(rated) == len(rows),
+            "mean": float(np.mean(vals)),
+            "sd": float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0,
+            "scale_points_used": scale_points,
+            "distribution": {int(v): vals.count(v) for v in sorted(set(vals))},
+            "spearman_rating_vs_n_units": rho_units,
+            "distinct_justifications": len(set(just)),
+            "mean_justification_words": float(np.mean([len(j.split()) for j in just])),
+            "problems": problems,
+            "passes": not problems,
+        }
+    return out
+
+
+def refusal_gate_analysis(mean_human: dict[str, float],
+                          trust: dict[str, float],
+                          seed: int = SEED) -> dict:
+    """
+    Does the system decline exactly where humans say the evidence is too thin?
+
+    10 of the 60 annotated products have NO trust score -- they fell below
+    N_MIN and `compute_trust_score` refused them. Those products otherwise drop
+    out of every correlation, so this turns the sample-size limitation into the
+    cleanest result available: a refusal is a first-class output of the system
+    and this is the only direct test of whether it is a CORRECT one.
+
+    Preliminary with annotator A alone: refused 2.90 vs scored 4.34, and no
+    refused product rated above 4.
+    """
+    refused = [v for p, v in mean_human.items() if p not in trust]
+    scored = [v for p, v in mean_human.items() if p in trust]
+    if len(refused) < 2 or len(scored) < 2:
+        return {"n_refused": len(refused), "n_scored": len(scored),
+                "testable": False}
+
+    r = np.asarray(refused, float)
+    s = np.asarray(scored, float)
+    diff = float(s.mean() - r.mean())
+
+    rng = np.random.default_rng(seed)
+    draws = [float(rng.choice(s, len(s)).mean() - rng.choice(r, len(r)).mean())
+             for _ in range(2000)]
+    lo, hi = np.percentile(np.array(draws), [2.5, 97.5])
+
+    return {
+        "n_refused": len(refused), "n_scored": len(scored),
+        "mean_refused": float(r.mean()), "mean_scored": float(s.mean()),
+        "max_refused": float(r.max()),
+        "difference": diff, "difference_ci": [float(lo), float(hi)],
+        # The interval excluding zero is the claim: refusals are not arbitrary.
+        "gate_agrees_with_humans": bool(lo > 0),
+        "testable": True,
+    }
+
+
+def per_factor_correlations(mean_human: dict[str, float],
+                            factors: dict[str, dict],
+                            seed: int = SEED) -> dict[str, dict]:
+    """
+    Which factors actually track human judgement?
+
+    The most informative analysis available, because it scores each factor
+    against an EXTERNAL target rather than against the other factors. Entropy
+    weighting allocates by relative variance and cannot tell a factor that
+    measures trustworthiness from one that merely varies.
+
+    n IS REPORTED FOR EVERY COEFFICIENT AND IS NOT THE SAME ACROSS THEM. f4 is
+    available on ~15 of the annotated-and-scored products, f3 on ~22, the rest
+    on ~50. Comparing a rho at n=15 against one at n=50 as though they were
+    equally supported is the specific misreading the intervals exist to block.
+    """
+    out: dict[str, dict] = {}
+    for key in ("f1", "f2", "f3", "f4", "f5", "f6"):
+        pairs = [(mean_human[p], factors[p][key])
+                 for p in mean_human
+                 if p in factors and factors[p].get(key) is not None]
+        if len(pairs) < 3:
+            out[key] = {"n": len(pairs), "rho": float("nan"),
+                        "ci": [float("nan"), float("nan")], "testable": False}
+            continue
+        h = [a for a, _ in pairs]
+        f = [b for _, b in pairs]
+        # A factor that is CONSTANT over the annotated products has no rank
+        # order to correlate, and Spearman is undefined rather than zero. f3 is
+        # exactly this case: it is 1.0 for every product without a declared
+        # sponsored video, so on a 60-product sample it is very nearly a
+        # constant. Reporting NaN hides the reason; this names it.
+        if len(set(f)) < 2:
+            out[key] = {"n": len(pairs), "rho": float("nan"),
+                        "ci": [float("nan"), float("nan")], "testable": False,
+                        "reason": "factor is constant over these products -- "
+                                  "no rank order to correlate"}
+            continue
+        rho, lo, hi, n = spearman_with_ci(h, f, seed=seed)
+        out[key] = {"n": n, "rho": rho, "ci": [lo, hi],
+                    "testable": True,
+                    # Does the interval exclude zero? At n=15 it usually will
+                    # not, and that is the honest answer rather than a failure.
+                    "excludes_zero": bool(lo == lo and (lo > 0 or hi < 0))}
+    return out
+
+
 def analyse(ratings, trust) -> dict:
     per_unit = defaultdict(list)
     for per_annotator in ratings.values():
@@ -197,6 +434,15 @@ def analyse(ratings, trust) -> dict:
     mean_human = [float(np.mean(per_unit[p])) for p in matched]
     system = [trust[p] for p in matched]
 
+    # Mean human rating over EVERY completely-rated product, including the ones
+    # the system refused -- the refusal analysis needs exactly those.
+    mean_by_product = {p: float(np.mean(per_unit[p])) for p in complete}
+
+    if len(matched) >= 3:
+        rho, rho_lo, rho_hi, _ = spearman_with_ci(mean_human, system)
+    else:
+        rho = rho_lo = rho_hi = float("nan")
+
     return {
         "n_annotators": len(ratings),
         "rated_per_annotator": {k: len(v) for k, v in ratings.items()},
@@ -206,9 +452,12 @@ def analyse(ratings, trust) -> dict:
         "alpha_floor": ALPHA_FLOOR,
         "alpha_passes": bool(alpha == alpha and alpha >= ALPHA_FLOOR),
         "pairwise_spearman": pairwise,
-        "spearman_human_vs_score": _spearman(mean_human, system) if len(matched) >= 3 else float("nan"),
+        "spearman_human_vs_score": rho,
+        "spearman_ci": [rho_lo, rho_hi],
         "pearson_human_vs_score": _pearson(mean_human, system) if len(matched) >= 3 else float("nan"),
         "mean_human_rating": float(np.mean(mean_human)) if mean_human else float("nan"),
+        "refusal_gate": refusal_gate_analysis(mean_by_product, trust),
+        "per_factor": per_factor_correlations(mean_by_product, load_factors()),
     }
 
 
@@ -232,13 +481,40 @@ def main() -> int:
     print(f"\n  annotators {r['n_annotators']}   rated {r['rated_per_annotator']}")
     print(f"  products rated by all: {r['n_products_all_rated']}")
 
+    # ---------------------------------------------------------- STEP 0: QA
+    print("\n  STEP 0 -- ANNOTATOR QA (run before agreement, not after)")
+    qa = annotator_qa(args.dir)
+    for who, q in sorted(qa.items()):
+        if not q.get("n_rated"):
+            continue
+        print(f"    {who}: {q['n_rated']}/{q['n_total']} rated   "
+              f"mean {q['mean']:.2f} sd {q['sd']:.2f}   "
+              f"{q['scale_points_used']}/7 scale points")
+        print(f"       spearman(rating, n_units) {q['spearman_rating_vs_n_units']:+.3f}"
+              f"   (confound limit {QA_NUNITS_CONFOUND_MAX})")
+        print(f"       justifications: {q['distinct_justifications']} distinct, "
+              f"mean {q['mean_justification_words']:.0f} words")
+        for p in q["problems"]:
+            print(f"       !! {p}")
+    failing = [w for w, q in qa.items() if q.get("n_rated") and not q["passes"]]
+    if failing:
+        print(f"\n    QA FAILED for {failing}. Resolve before trusting alpha --")
+        print("    agreement computed over a misread rubric is not agreement.")
+    r["annotator_qa"] = qa
+
     print("\n  STEP 1 -- AGREEMENT (this gates everything below)")
     print(f"    Krippendorff's alpha (ordinal)  {r['krippendorff_alpha_ordinal']:.4f}"
           f"   floor {r['alpha_floor']}")
     for k, v in r["pairwise_spearman"].items():
         print(f"    pairwise spearman {k}          {v:+.4f}")
 
-    if not r["alpha_passes"]:
+    if r["n_annotators"] < 2:
+        # Distinct from failing the floor: with one rater there is nothing to
+        # agree WITH. Saying "below the floor" here would report a study as
+        # failed when it has merely not finished.
+        print("\n    UNDEFINED -- agreement needs at least two annotators.")
+        print("    Everything below is PRELIMINARY and must not be reported.")
+    elif not r["alpha_passes"]:
         print("\n    BELOW THE FLOOR. The construct is not being measured")
         print("    consistently, so the score has no stable target to be")
         print("    validated against. RUBRIC.txt's remedy: revisit the rubric")
@@ -246,13 +522,50 @@ def main() -> int:
         print("\n    The score correlation is deliberately NOT the headline here.")
         print("    Reporting one on top of poor agreement is not a result.")
 
-    print(f"\n  STEP 2 -- VALIDITY   (n = {r['n_matched_to_score']} products)")
-    print(f"    spearman(mean human, Trust Score)  {r['spearman_human_vs_score']:+.4f}")
+    # -------------------------------------------- STEP 2a: the refusal gate
+    g = r["refusal_gate"]
+    print("\n  STEP 2a -- REFUSAL GATE  (the products with no score at all)")
+    if not g.get("testable"):
+        print(f"    not testable: {g['n_refused']} refused, {g['n_scored']} scored")
+    else:
+        print(f"    refused by the system  n={g['n_refused']:<3} "
+              f"mean human {g['mean_refused']:.2f}   max {g['max_refused']:.1f}")
+        print(f"    scored by the system   n={g['n_scored']:<3} "
+              f"mean human {g['mean_scored']:.2f}")
+        print(f"    difference {g['difference']:+.2f}  "
+              f"95% CI [{g['difference_ci'][0]:+.2f}, {g['difference_ci'][1]:+.2f}]")
+        if g["gate_agrees_with_humans"]:
+            print("    -> the interval excludes zero: the system declines where")
+            print("       humans also judge the evidence too thin. A refusal is a")
+            print("       first-class output, and this is the test that it is a")
+            print("       CORRECT one.")
+        else:
+            print("    -> the interval contains zero: refusals are not")
+            print("       distinguishable from scored products on human rating.")
+
+    print(f"\n  STEP 2b -- VALIDITY   (n = {r['n_matched_to_score']} products)")
+    print(f"    spearman(mean human, Trust Score)  {r['spearman_human_vs_score']:+.4f}"
+          f"   95% CI [{r['spearman_ci'][0]:+.4f}, {r['spearman_ci'][1]:+.4f}]")
     print(f"    pearson                            {r['pearson_human_vs_score']:+.4f}")
     if r["alpha_passes"]:
         print("\n    Alpha cleared the floor, so this correlation is interpretable.")
     else:
         print("\n    Interpret only after alpha clears the floor.")
+
+    # ------------------------------------------ STEP 2c: per-factor diagnostics
+    print("\n  STEP 2c -- WHICH FACTORS TRACK HUMAN JUDGEMENT")
+    print(f"    {'factor':<8}{'n':>5}{'rho':>9}{'95% CI':>22}")
+    for key, d in r["per_factor"].items():
+        if not d["testable"]:
+            why = d.get("reason", "not available on enough products")
+            print(f"    {key:<8}{d['n']:>5}       -- {why}")
+            continue
+        star = " *" if d["excludes_zero"] else ""
+        print(f"    {key:<8}{d['n']:>5}{d['rho']:>+9.3f}"
+              f"   [{d['ci'][0]:+.3f}, {d['ci'][1]:+.3f}]{star}")
+    print("\n    * = interval excludes zero. n DIFFERS BY FACTOR and comparing")
+    print("    a rho at n=15 against one at n=50 as though equally supported is")
+    print("    the specific misreading these intervals exist to block.")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(r, indent=2), encoding="utf-8")
