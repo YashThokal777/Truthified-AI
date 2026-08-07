@@ -149,6 +149,32 @@ F5_SRC_MIN = 10  # HOW: per-source gate, same value and same reason as N_SRC.
 # Below the gate f3 returns None and the score renormalises, which is the
 # project's standard way of saying "not enough evidence" rather than guessing.
 F3_SRC_MIN = 10
+
+# ------------------------------------------- sentiment calibration uncertainty
+# The shared logit offset the bootstrap applies to sentiment_scores.
+#
+# IT IS NOT SIGMA_CAL, AND USING SIGMA_CAL HERE WAS MEASURABLY WRONG.
+# SIGMA_CAL = 0.68 was fitted on out-of-fold OTT RESIDUALS -- it is the
+# FABRICATION model's calibration uncertainty. The sentiment model is a
+# different model with its own measured calibration, and it is far better
+# calibrated: E3a reports ECE 0.0117 over 17,466 units (renormalised over
+# {positive, negative}, which is the same directional axis the bootstrap
+# perturbs). Reusing phi's sigma for sentiment produced corpus CI widths of
+# 8-17 points -- wider than the entire corpus spread of 7.7 -- which is the
+# same class of error as f5's spike term: a quantity borrowed from one
+# comparison and applied to another it does not describe.
+#
+# HOW: delta-method conversion of the measured ECE onto the logit scale.
+#   dp = p(1-p) * d_logit  =>  d_logit = ECE / (p(1-p))
+# The eval's decisions concentrate at high confidence; at p = 0.90 this gives
+# 0.0117 / 0.09 = 0.130, and at p = 0.80 it gives 0.073. 0.13 is taken as the
+# conservative end of that range -- it is the WIDER interval, and widening a
+# confidence interval on an argued basis is the safe direction when the
+# alternative is a number that claims more precision than was measured.
+#
+# NOT independently validated: ECE is an average miscalibration, and treating
+# it as the sd of a systematic offset is an approximation. State it as such.
+SIGMA_SENT = 0.13
                  # burstiness() computes from 5 timestamps (4 gaps), but the
                  # sd/mean ratio at n=5 has enormous variance even with the
                  # Kim & Jo finite-size correction. Below 10 a per-source

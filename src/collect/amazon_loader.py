@@ -127,6 +127,23 @@ def opinion_unit_from_cache_dict(d: dict) -> OpinionUnit:
         source_url=d.get("source_url"),
         verified_purchase=d.get("verified_purchase"),
         helpful_vote=d.get("helpful_vote"),
+        # `like_count` was collected, persisted and READ BY NOBODY. The YouTube
+        # collector writes it (youtube_loader:592) and its own reader maps it
+        # (youtube_loader:335), but THIS is the shared reader -- score_corpus,
+        # diagnose_f4 and every eval tool go through here -- and it dropped the
+        # field on the floor. credibility._youtube_signals then found no signal
+        # for any YouTube unit, returned [], and every YouTube author scored
+        # exactly CRED_PRIOR.
+        #
+        # Consequences, both of which looked like properties of the data:
+        #   - f2 was a constant 0.5 for every YouTube unit, which the module
+        #     docstring rationalised as "correct behaviour -- we do not know".
+        #     We did know: like_count 910 and 295 sit in the cache.
+        #   - YouTube-only products had ZERO-WIDTH confidence intervals. With
+        #     f2, f3 and f6 all constant under resampling and f4/f5 pinned,
+        #     nothing varied, so the bootstrap returned the point estimate
+        #     twice. All 13 affected products were the India demo set.
+        like_count=d.get("like_count"),
     )
 
 

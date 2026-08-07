@@ -285,10 +285,28 @@ def compute_trust_score(
         if not sub_credible:
             return None
         vals = F.compute_all_factors(sample, sub_credible)
-        # Hold f4/f5 at the point estimate: they are properties of the source
-        # composition and the arrival process, which stratified resampling
-        # preserves by construction rather than re-estimates.
-        vals["f4"] = factor_values["f4"]
+        # f5 STAYS PINNED. f4 NO LONGER IS, and the asymmetry is the point.
+        #
+        # Both were pinned as "properties of the source composition and the
+        # arrival process, which stratified resampling preserves by construction
+        # rather than re-estimates". That reasoning holds for f5 and does not
+        # hold for f4.
+        #
+        # f5: resampling WITH REPLACEMENT duplicates timestamps, and duplicates
+        # are zero-length gaps. Burstiness is a statistic about gaps, so the
+        # bootstrap would manufacture bursts that are an artefact of the
+        # resampling scheme rather than uncertainty about the product. Pinning
+        # it is correct.
+        #
+        # f4: duplicates create no such artefact -- resampling a distribution is
+        # simply re-estimating it, which is what a bootstrap is for. Stratified
+        # resampling preserves per-source COUNTS, not each source's sentiment
+        # distribution Q_s, and Q_s is exactly what f4 measures. Pinning it meant
+        # THE HEADLINE FACTOR CONTRIBUTED ZERO UNCERTAINTY to the interval, and
+        # combined with level 2 having gone inert (see bootstrap.shift_sentiment)
+        # left every CI reflecting only f2/f3/f6 -- the three most stable
+        # factors. That is how the corpus median reached 0.44 points against a
+        # 7.7-point corpus spread.
         vals["f5"] = factor_values["f5"]
         value, _ = _weighted_sum(vals, weights)
         return value

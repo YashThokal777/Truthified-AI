@@ -39,7 +39,7 @@ from typing import Callable, Optional, Sequence
 
 import numpy as np
 
-from src.trust.constants import B_BOOT, SEED, SIGMA_CAL
+from src.trust.constants import B_BOOT, SEED, SIGMA_CAL, SIGMA_SENT
 
 
 def _logit(p: np.ndarray) -> np.ndarray:
@@ -51,19 +51,57 @@ def _sigmoid(z: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-z))
 
 
+def shift_sentiment(scores: dict, delta: float) -> dict:
+    """
+    Apply a shared calibration offset to one unit's sentiment distribution.
+
+    ADDED 2026-08-05, because level 2 had become INERT. It shifted only phi and
+    sigma, and after f1 was disabled (E9b) and f3 was rebuilt on a declared flag
+    rather than promo_prob (E12), BOTH ARE None ON EVERY UNIT. So the shared
+    calibration bias -- the level this module's docstring calls the one that
+    matters -- was multiplying an empty set, and every interval collapsed to the
+    unit-resampling-only width the same docstring calls "not believable". Median
+    CI across the corpus fell from 3.4 points to 0.44, which on a score whose
+    corpus spread is 7.7 points claims ~18x more precision than the measurement
+    has.
+
+    Sentiment is now the corpus's only remaining per-unit MODEL output, and it
+    has a measured calibration (E3a: ECE 0.0117), so it is the right thing to
+    perturb.
+
+    THE SHIFT IS ON THE DIRECTIONAL AXIS ONLY, matching how f4 consumes these
+    scores. f4 marginalises neutral away and compares P(positive | expressed a
+    valence), so a calibration error that matters to f4 is one that tilts
+    positive against negative. Shifting all three bins jointly would move
+    neutral mass that f4 has already decided to ignore, i.e. inject noise into
+    a quantity no factor reads.
+    """
+    pos = float(scores.get("positive", 0.0))
+    neg = float(scores.get("negative", 0.0))
+    neu = float(scores.get("neutral", 0.0))
+    directional = pos + neg
+    if directional <= 0.0:
+        return dict(scores)
+    p = _sigmoid(_logit(np.array([pos / directional])) + delta)[0]
+    return {"positive": p * directional, "neutral": neu,
+            "negative": (1.0 - p) * directional}
+
+
 class _ShiftedUnit:
     """
-    A lightweight view over a unit with phi/sigma replaced for one bootstrap
-    iteration. Avoids mutating the real units, which would corrupt later
-    iterations and any caller holding a reference.
+    A lightweight view over a unit with phi/sigma/sentiment replaced for one
+    bootstrap iteration. Avoids mutating the real units, which would corrupt
+    later iterations and any caller holding a reference.
     """
 
-    __slots__ = ("_u", "fabrication_prob", "promo_prob")
+    __slots__ = ("_u", "fabrication_prob", "promo_prob", "sentiment_scores")
 
-    def __init__(self, unit, phi: Optional[float], sigma: Optional[float]):
+    def __init__(self, unit, phi: Optional[float], sigma: Optional[float],
+                 sentiment: Optional[dict] = None):
         self._u = unit
         self.fabrication_prob = phi
         self.promo_prob = sigma
+        self.sentiment_scores = sentiment
 
     def __getattr__(self, name):
         return getattr(self._u, name)
@@ -74,6 +112,7 @@ def bootstrap_confidence_interval(
     score_fn: Callable[[Sequence], Optional[float]],
     n_iterations: int = B_BOOT,
     sigma_cal: float = SIGMA_CAL,
+    sigma_sent: float = SIGMA_SENT,
     seed: int = SEED,
     percentiles: tuple[float, float] = (2.5, 97.5),
 ) -> Optional[tuple[float, float]]:
@@ -110,6 +149,14 @@ def bootstrap_confidence_interval(
     )
     has_phi = ~np.isnan(phi0)
     has_sig = ~np.isnan(sig0)
+    sent0 = [getattr(u, "sentiment_scores", None) for u in units]
+
+    # If NOTHING model-derived is present, level 2 has nothing to act on and the
+    # interval is unit-resampling only -- which this module's own docstring calls
+    # not believable. That must be visible to the caller rather than silently
+    # producing a narrow number, because a narrow interval reads as precision.
+    calibration_reaches_something = bool(
+        has_phi.any() or has_sig.any() or any(s for s in sent0))
 
     scores: list[float] = []
     for _ in range(n_iterations):
@@ -118,8 +165,12 @@ def bootstrap_confidence_interval(
             [rng.choice(s, size=s.size, replace=True) for s in stratum_indices]
         )
 
-        # Level 2: ONE shared calibration offset for the whole iteration.
-        if sigma_cal > 0:
+        # Level 2: ONE shared calibration offset for the whole iteration,
+        # applied to every MODEL-DERIVED quantity present -- phi, sigma AND
+        # sentiment. Sentiment was missing here until 2026-08-05, which made
+        # this whole level inert once f1 was disabled and f3 moved off
+        # promo_prob; see shift_sentiment's docstring.
+        if sigma_cal > 0 or sigma_sent > 0:
             delta = float(rng.normal(0.0, sigma_cal))
             phi = phi0[idx].copy()
             sig = sig0[idx].copy()
@@ -129,15 +180,25 @@ def bootstrap_confidence_interval(
                 phi[m_phi] = _sigmoid(_logit(phi[m_phi]) + delta)
             if m_sig.any():
                 sig[m_sig] = _sigmoid(_logit(sig[m_sig]) + delta)
+            # A SEPARATE offset, drawn from SIGMA_SENT, not from sigma_cal.
+            # phi and sentiment are different models with separately measured
+            # calibrations; sharing one sd would apply the fabrication model's
+            # uncertainty to the sentiment model. Drawn independently because
+            # nothing ties the two models' biases together.
+            d_sent = float(rng.normal(0.0, sigma_sent))
+            sent = [shift_sentiment(sent0[j], d_sent) if sent0[j] else None
+                    for j in idx]
         else:
             phi = phi0[idx]
             sig = sig0[idx]
+            sent = [sent0[j] for j in idx]
 
         sample = [
             _ShiftedUnit(
                 units[j],
                 None if np.isnan(phi[k]) else float(phi[k]),
                 None if np.isnan(sig[k]) else float(sig[k]),
+                sent[k],
             )
             for k, j in enumerate(idx)
         ]
