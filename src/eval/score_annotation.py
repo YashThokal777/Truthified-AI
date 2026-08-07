@@ -292,8 +292,11 @@ _VOLUME_CLAIM = re.compile(
 # abundance -- "only one verified Amazon review" is a correct observation and
 # must not be flagged. This is what separates a real check from a word search.
 _SCARCITY = re.compile(
-    r"\bonly\b|\bfew\b|\bsingle\b|\bjust one\b|limited|\bno\b|without|"
-    r"\black\b|sparse|thin|scarce|handful", re.I)
+    r"\bonly\b|\bfew\b|\bsingle\b|\bjust one\b|limit(?:ed|ing)|\bno\b|without|"
+    # `lack` needed its inflections: "the evidence LACKS verified purchase
+    # context" is an annotator correctly noting an absence, and the bare stem
+    # missed the -s form, flagging a correct observation as a false claim.
+    r"\blacks?\b|\blacking\b|sparse|thin|scarce|handful|absent|missing", re.I)
 
 _AMAZON_COUNT = re.compile(r"amazon:(\d+)")
 
