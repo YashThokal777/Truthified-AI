@@ -121,6 +121,15 @@ def assess(session, product_id: str) -> None:
     print(explain(result))
     print()
     print("-" * 62)
+    # DERIVED from what this product actually produced, not hand-written. The
+    # previous static block still called f3 "UNAVAILABLE, by decision (E11)"
+    # after f3 was rebuilt (E12) and was printing that line directly underneath
+    # f3's contribution -- the same failure score_corpus's caveat block was
+    # derived to prevent, on the one screen a panel actually looks at.
+    got = {k: v for k, v in (result.get("factors") or {}).items() if v is not None}
+    print(f"For THIS product: computed {sorted(got)}, "
+          f"unavailable {sorted(result.get('factors_unavailable') or [])}")
+    print()
     print("Factor status in this build:")
     print("  f1 Authenticity             UNAVAILABLE since 2026-08-04 (E9b). The")
     print("                              Ott-trained detector scores 0.905 AUC on")
@@ -130,12 +139,13 @@ def assess(session, product_id: str) -> None:
     print("                              credible subset for f2/f4/f5/f6.")
     print("  f2 Reviewer Credibility     live, but near-flat: it varies ~7 score")
     print("                              points across the whole corpus (E8).")
-    print("  f3 Sponsorship Independence UNAVAILABLE, by decision (E11). Promo")
-    print("                              register is real (1.3% of units) and is")
-    print("                              independent of f1 -- but at sd 0.017 it")
-    print("                              would take 17% of the weight for 0.33%")
-    print("                              of the discrimination and shrink the")
-    print("                              score's spread 13.6%.")
+    print("  f3 Sponsorship Independence REBUILT 2026-08-04 (E12) on YouTube's")
+    print("                              creator-declared paid-promotion flag --")
+    print("                              GROUND TRUTH, not a classifier. Needs")
+    print("                              >= 10 YouTube units. It UNDER-counts:")
+    print("                              the flag is self-declared, so a high f3")
+    print("                              means 'no DECLARED sponsorship', never")
+    print("                              'no sponsorship'.")
     print("  f4 Cross-Platform Agreement live, needs >= 2 sources")
     print("  f5 Temporal Consistency     live. Zero point corrected 2026-08-03;")
     print("                              a low f5 means concentrated arrival,")
