@@ -113,6 +113,53 @@ function Units({ productId, factor, onClose }) {
   )
 }
 
+function Ask({ productId }) {
+  const [q, setQ] = useState('')
+  const [res, setRes] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function go(e) {
+    e.preventDefault()
+    if (!q.trim()) return
+    setBusy(true)
+    const r = await fetch(`/api/product/${productId}/ask?q=${encodeURIComponent(q)}`)
+    setRes(await r.json())
+    setBusy(false)
+  }
+
+  return (
+    <div className="card">
+      <h3>Ask about this evidence</h3>
+      <form onSubmit={go} className="searchbar">
+        <input value={q} onChange={(e) => setQ(e.target.value)}
+               placeholder='e.g. "how is the battery life?"'
+               aria-label="Question about this product's evidence" />
+        <button type="submit">Ask</button>
+      </form>
+      {busy && <p className="muted">Searching the credible evidence…</p>}
+      {res && (
+        <>
+          <p>{res.summary}</p>
+          {/* Abstention is a valid answer, shown as one rather than as an error. */}
+          {res.abstained && <p className="muted">No answer is offered rather than
+            assembling one from units that do not address the question.</p>}
+          {res.passages.map((p, i) => (
+            <div className="unit" key={i}>
+              <div className="meta">
+                {p.timestamp ? p.timestamp.slice(0, 10) : 'no date'} · {p.source} ·
+                similarity {p.similarity} · <a href={p.unit_id} target="_blank"
+                  rel="noreferrer">source</a>
+              </div>
+              <div>{p.text}</div>
+            </div>
+          ))}
+          <p className="muted">{res.note}</p>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Assessment({ productId, onBack }) {
   const [p, setP] = useState(null)
   const [err, setErr] = useState(null)
@@ -214,6 +261,8 @@ function Assessment({ productId, onBack }) {
         <Units productId={productId} factor={openFactor}
                onClose={() => setOpenFactor(null)} />
       )}
+
+      {!p.refused && <Ask productId={productId} />}
 
       <div className="card">
         <h3>What each factor means, and its limits</h3>

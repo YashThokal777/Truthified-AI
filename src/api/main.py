@@ -267,6 +267,22 @@ def build_app():
                 "n_returned": len(out), "n_matching": len(chosen),
                 "tau_fab": TAU_FAB, "units": out}
 
+    @app.get("/api/product/{product_id}/ask")
+    def ask(product_id: str, q: str = Query(..., min_length=2)):
+        """
+        FR29-FR32: an answer grounded only in units that passed the filter.
+
+        The hard pre-filter lives in `src.rag.retrieve.is_retrievable` and runs
+        BEFORE similarity, so an excluded unit is never a candidate. Enforced by
+        tests/test_rag_filter.py, which the SRS's definition of done names.
+
+        Abstention is a valid response and returns 200 with `abstained: true`.
+        """
+        from src.rag import answer as rag_answer
+
+        units, result = _assess(product_id)
+        return rag_answer(units, q, result)
+
     return app
 
 
