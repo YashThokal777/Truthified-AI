@@ -125,3 +125,55 @@ class TestPreRegistration:
         lo, _ = hanley_ci(0.613, 26, 74)
         assert 0.613 > TARGET_AUC
         assert lo < TARGET_AUC
+
+
+class TestE9bHumanReplication:
+    """
+    E9b's weakness is that its 100 labels were produced by a model, not the
+    humans build_f1_validation.py specifies. The replication reads three human
+    sheets and keeps the model's as a COMPARISON, never as a vote.
+    """
+
+    def test_majority_vote_over_three_raters(self):
+        from src.eval.build_f1_validation import majority_labels
+
+        labels, split = majority_labels({
+            "a": {1: True, 2: True}, "b": {1: True, 2: False},
+            "c": {1: False, 2: False}})
+        assert labels == {1: True, 2: False}
+        assert split == 0
+
+    def test_an_even_split_is_excluded_not_tie_broken(self):
+        """
+        Breaking a tie with one rater's answer -- or the model's -- would decide
+        the contested rows using exactly the judgement under test.
+        """
+        from src.eval.build_f1_validation import majority_labels
+
+        labels, split = majority_labels({"a": {1: True}, "b": {1: False}})
+        assert labels == {}
+        assert split == 1
+
+    def test_agreement_needs_two_raters(self):
+        from src.eval.build_f1_validation import human_agreement
+
+        assert human_agreement({"a": {1: True}}) is None
+        assert human_agreement({"a": {1: True, 2: False},
+                                "b": {1: True, 2: True}}) == pytest.approx(0.5)
+
+    def test_blank_and_missing_sheets_are_safe(self, tmp_path):
+        from src.eval.build_f1_validation import read_labels
+
+        assert read_labels(tmp_path / "absent.csv") == {}
+        p = tmp_path / "blank.csv"
+        p.write_text("row_id,text,reads_like_real_use_yes_no\n1,some text,\n",
+                     encoding="utf-8")
+        assert read_labels(p) == {}
+
+    def test_label_spellings(self, tmp_path):
+        from src.eval.build_f1_validation import read_labels
+
+        p = tmp_path / "s.csv"
+        p.write_text("row_id,reads_like_real_use_yes_no\n"
+                     "1,Y\n2,no\n3,TRUE\n4,0\n5,maybe\n", encoding="utf-8")
+        assert read_labels(p) == {1: True, 2: False, 3: True, 4: False}

@@ -159,6 +159,60 @@ def estimate_performance(labels: dict[int, bool], key_rows: list[dict]) -> dict:
             "n_labelled": sum(1 for r in key_rows if int(r["row_id"]) in labels)}
 
 
+def read_labels(path: Path) -> dict[int, bool]:
+    """{row_id: reads_like_real_use} from one sheet. Missing file -> empty."""
+    out: dict[int, bool] = {}
+    if not path.exists():
+        return out
+    with path.open(encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            v = (row.get("reads_like_real_use_yes_no") or "").strip().lower()
+            if v in ("y", "yes", "1", "true"):
+                out[int(row["row_id"])] = True
+            elif v in ("n", "no", "0", "false"):
+                out[int(row["row_id"])] = False
+    return out
+
+
+def human_agreement(per_rater: dict[str, dict[int, bool]]) -> Optional[float]:
+    """Mean pairwise agreement on rows both raters labelled."""
+    names = sorted(per_rater)
+    if len(names) < 2:
+        return None
+    scores = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            shared = set(per_rater[a]) & set(per_rater[b])
+            if shared:
+                scores.append(
+                    sum(per_rater[a][r] == per_rater[b][r] for r in shared) / len(shared))
+    return float(np.mean(scores)) if scores else None
+
+
+def majority_labels(per_rater: dict[str, dict[int, bool]]) -> tuple[dict[int, bool], int]:
+    """
+    Majority vote per row, plus how many rows split evenly.
+
+    An evenly split row is EXCLUDED rather than broken by a tie-break. With two
+    raters that is any disagreement; the alternative -- picking one rater's
+    answer, or the model's -- would quietly decide the contested cases using
+    exactly the judgement the study exists to test.
+    """
+    rows: dict[int, list[bool]] = {}
+    for labels in per_rater.values():
+        for r, v in labels.items():
+            rows.setdefault(r, []).append(v)
+    out: dict[int, bool] = {}
+    split = 0
+    for r, votes in rows.items():
+        yes = sum(votes)
+        if yes * 2 == len(votes):
+            split += 1
+            continue
+        out[r] = yes * 2 > len(votes)
+    return out, split
+
+
 def _load_corpus_sample(limit: int = 8000):
     from src.data.audit import _load_corpus
     from src.eval.diagnose_f2 import unit_from_row
@@ -180,26 +234,54 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.score:
-        if not SHEET.exists() or not KEY.exists():
-            print(f"Need both {SHEET.name} and {KEY.name}.")
+        if not KEY.exists():
+            print(f"Need {KEY.name}.")
             return 1
-        labels: dict[int, bool] = {}
-        with SHEET.open(encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                v = (row.get("reads_like_real_use_yes_no") or "").strip().lower()
-                if v in ("y", "yes", "1", "true"):
-                    labels[int(row["row_id"])] = True
-                elif v in ("n", "no", "0", "false"):
-                    labels[int(row["row_id"])] = False
         with KEY.open(encoding="utf-8") as f:
             key_rows = list(csv.DictReader(f))
-        if not labels:
-            print("No labels found in the sheet yet.")
+
+        # THREE HUMAN SHEETS, WITH THE LLM'S KEPT SEPARATE.
+        # The original single-sheet path was written when the only labels were
+        # the model's. E9b's whole weakness is that those labels are not human,
+        # so the replication reads f1_validation_{a,b,c}.csv and treats
+        # f1_validation_llm.csv as a COMPARISON, never as a vote.
+        per_rater = {who: read_labels(OUT_DIR / f"f1_validation_{who}.csv")
+                     for who in ("a", "b", "c")}
+        per_rater = {k: v for k, v in per_rater.items() if v}
+        llm = read_labels(OUT_DIR / "f1_validation_llm.csv")
+
+        if not per_rater:
+            print("  No human labels yet.")
+            print("  Fill reads_like_real_use_yes_no in f1_validation_a/_b/_c.csv.")
+            print(f"  The model's own labels are preserved in f1_validation_llm.csv"
+                  f" ({len(llm)} rows) and are NOT used as a rater.")
             return 1
+
+        print("=" * 70)
+        print("E9b  f1 TRANSFER CHECK -- human replication")
+        print("=" * 70)
+        print(f"\n  human raters: {sorted(per_rater)}   "
+              f"{ {k: len(v) for k, v in per_rater.items()} }")
+
+        agree = human_agreement(per_rater)
+        if agree is not None:
+            print(f"  pairwise agreement between humans: {agree:.1%}")
+
+        labels, split = majority_labels(per_rater)
+        print(f"  majority label on {len(labels)} rows"
+              + (f"; {split} rows split evenly and are excluded" if split else ""))
+
+        if llm:
+            shared = set(labels) & set(llm)
+            if shared:
+                match = sum(1 for r in shared if labels[r] == llm[r]) / len(shared)
+                print(f"\n  LLM vs HUMAN MAJORITY: {match:.1%} agreement on "
+                      f"{len(shared)} rows")
+                print("  This is the number that says what the LLM labels were")
+                print("  worth. It is reported, not used -- the estimate below")
+                print("  rests on the humans alone.")
+
         res = estimate_performance(labels, key_rows)
-        print("=" * 70)
-        print("E9b  f1 TRANSFER CHECK -- reweighted to corpus rates")
-        print("=" * 70)
         print(f"\n  labelled rows: {res['n_labelled']}")
         print(f"  precision {res['precision']:.3f}   recall {res['recall']:.3f}"
               f"   F1 {res['f1']:.3f}")
