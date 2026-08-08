@@ -62,6 +62,7 @@ def load_opinion_units(units: list[OpinionUnit]) -> None:
                 "source_url": unit.source_url,
                 "verified_purchase": unit.verified_purchase,
                 "helpful_vote": unit.helpful_vote,
+                "like_count": unit.like_count,
             }
             stmt = pg_insert(OpinionUnitRecord).values(**row)
             # ARBITRATE ON THE PRIMARY KEY, not on uq_opinion_unit_identity.

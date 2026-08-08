@@ -112,6 +112,17 @@ class OpinionUnitRecord(Base):
     source_url = Column(String, nullable=True)
     verified_purchase = Column(Boolean, nullable=True)
     helpful_vote = Column(Integer, nullable=True)
+    # YouTube's equivalent of helpful_vote, and the ONLY credibility signal
+    # that source supplies. Added 2026-08-08: it was missing from this table
+    # entirely, so `credibility._youtube_signals` found nothing for any YouTube
+    # unit loaded from the database, every YouTube author scored exactly
+    # CRED_PRIOR, and the demo reported a different Trust Score from the
+    # analysis for the same product (50.7 vs 49.3 on IN-BOAT-RKZ255PRO).
+    #
+    # Kept separate from helpful_vote rather than reused, for the reason
+    # schema.py already gives: they saturate at different scales (100 vs 50)
+    # and merging them would silently apply Amazon's calibration to YouTube.
+    like_count = Column(Integer, nullable=True)
     collected_at = Column(DateTime(timezone=True), server_default=func.now())
 
     analysis = relationship(

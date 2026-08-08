@@ -52,6 +52,10 @@ def _to_opinion_units(session, product_id: str) -> list[OpinionUnit]:
                 source_url=row.source_url,
                 verified_purchase=row.verified_purchase,
                 helpful_vote=row.helpful_vote,
+                # Without this the demo's f2 is CRED_PRIOR for every YouTube
+                # unit, and the demo disagrees with the report on every
+                # YouTube-only product -- which is all of the India demo set.
+                like_count=row.like_count,
                 sentiment_label=analysis.sentiment_label if analysis else None,
                 sentiment_scores=analysis.sentiment_scores if analysis else None,
                 aspect_polarities=analysis.aspect_polarities if analysis else None,
