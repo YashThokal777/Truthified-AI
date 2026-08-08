@@ -1002,6 +1002,189 @@ repeat of the axis that already failed twice. The remaining honest route is
 in-domain human deception labels, which is annotation, and the annotator hours
 are committed to E5 (the long pole). That trade is not close.
 
+## E5: the validation runs, and the headline is a negative (2026-08-08)
+
+`python -m src.eval.score_annotation`. Three annotators, 60 products, blind, no
+system output shown. **This is the experiment the whole project exists to
+support**, and it now has a result.
+
+### Agreement clears the floor, but only after one annotator was redone
+
+```
+Krippendorff's alpha (ordinal)   0.6480    floor 0.60 (fixed in RUBRIC.txt
+                                           before any data was collected)
+pairwise  a-b +0.901   a-c +0.515   b-c +0.617
+```
+
+**The first pass FAILED at alpha 0.105**, and the reason matters more than the
+number. Annotator B's ratings were not made from the evidence packets: on a
+product with `amazon:1, youtube:7` B wrote *"extensive reviews from verified
+buyers over many years"* and rated 7; on one with **zero** Amazon units, *"strong
+long-term review history with thousands of customer opinions"*, rated 7. A and C
+both correctly read those as thin or contaminated.
+
+Every QA check in place at the time PASSED for B — scale engagement, the
+`n_units` confound, justification distinctness and length are all properties of
+the RATINGS, and none of them looks at whether the justification describes the
+packet. `unsupported_claims()` was added for exactly that and separates the
+three cleanly (a: 0, b: 3, c: 1) **without the threshold being moved** — the
+hits print regardless of threshold, because a lexical check should surface rows
+for a human, not adjudicate an annotator.
+
+B redid all 60 with the packets open. **CAVEAT THAT MUST BE REPORTED:** B's
+second pass was not independent of the feedback, which is why a-b (+0.90) is the
+outlier pair against a-c (+0.52). `RUBRIC.txt` sanctions exactly this remedy, so
+it is within protocol — but an examiner will notice a-b, and the before/after
+belongs in the report.
+
+### The refusal gate is validated, and this is the strongest result
+
+```
+refused by the system   n=10   mean human 3.37   max 5.0
+scored by the system    n=50   mean human 4.68
+difference +1.31        95% CI [+0.57, +2.09]     excludes zero
+```
+
+Ten of the sixty products fall below `N_MIN` and get no score at all. They drop
+out of every correlation, so they looked like a sample-size limitation. **They
+are the cleanest validation in the project**: three independent raters judge
+exactly those products less trustworthy. A refusal is a first-class output of
+`compute_trust_score`, and this is the only direct test that it is a CORRECT
+one.
+
+### The Trust Score does not track human judgement
+
+```
+spearman(mean human, Trust Score)   -0.110   95% CI [-0.413, +0.221]   n=50
+
+f6 +0.271   f5 +0.255   f2 +0.180        f4 -0.196 (n=15)
+f3 -- constant over these products, no rank order to correlate
+```
+
+Not anti-correlated: no detectable relationship. Three of four available factors
+lean the right way individually and the composite sits at zero. **n differs
+sharply by factor** — f4 is available on 15 of the 50, f3 on 22 — which is why
+every coefficient carries an interval and why comparing a rho at n=15 against
+one at n=50 is the specific misreading those intervals block.
+
+## E15: the weights are not the problem — f3 and f4 are (2026-08-08)
+
+`python -m src.eval.e5_weights`. Alpha cleared, so the score can finally be
+tested against a human target.
+
+**Pre-registered: the refit FAILS and the current weights stand.** Grid search
+over the weight simplex (455 allocations, `W_FLOOR` respected), leave-one-out CV:
+
+```
+in-sample best   +0.3851     <- printed only so the overfit is visible
+out-of-fold      +0.2615     95% CI [-0.0403, +0.5244]
+baseline         +0.2411
+bar: the out-of-fold interval must EXCLUDE the baseline.  It does not.
+```
+
+No allocation reliably beats weights fitted on synthetic data. The 0.12 gap
+between in-sample and out-of-fold is what 50 products and four free parameters
+buys, and it is why the CV was fixed in advance. **The score's problem is not a
+tuning problem.**
+
+**Exploratory, and it reframes the headline.** The baseline above omits f3, so it
+is not the shipped score. Reconciling that gap was the finding:
+
+```
+f2+f3+f4+f5+f6  (shipped)   -0.1096   CI [-0.4373, +0.2013]
+f2+f4+f5+f6                 +0.1598   CI [-0.1767, +0.4551]
+f2+f3+f5+f6                 +0.0099   CI [-0.3122, +0.3180]
+f2+f5+f6                    +0.3245   CI [+0.0193, +0.5834]  *
+```
+
+f2, f5 and f6 together DO track human judgement. The composite fails because f3
+and f4 pull against them — **the two factors this project is proudest of.** f4
+is the distinctive contribution no published system implements; f3 was rebuilt on
+ground truth four days earlier.
+
+**FOUR SUBSETS WERE COMPARED AFTER SEEING THE DATA.** The interval on the best is
+optimistic by an unquantified amount. Record it as a hypothesis, not a result;
+confirming it needs a pre-registered test on products these annotators have not
+rated, which do not exist. There is also an innocent explanation: f4 is present
+on 15 of 50 and f3 on 22, so adding a factor to SOME products distorts
+cross-product ranking regardless of that factor's quality.
+
+## E6: nothing separates, and the star rating is bottom (2026-08-08)
+
+`python -m src.eval.e6_baselines`. The SRS lists E6 under *"never cut"* and it
+had never been run. E5 supplied the target it needed.
+
+```
+baseline                        n      rho            95% CI
+B3 positive sentiment share    53   +0.282   [-0.002, +0.532]
+B2 review count                50   +0.273   [-0.003, +0.518]
+B5 single factor f6            50   +0.271   [-0.004, +0.515]
+B5 single factor f5            50   +0.255   [-0.034, +0.530]
+B5 single factor f2            50   +0.180   [-0.154, +0.508]
+B4 equal-weighted factors      50   +0.109   [-0.217, +0.414]
+Trust Score                    50   -0.110   [-0.413, +0.221]
+B1 average star rating         52   -0.208   [-0.472, +0.077]
+```
+
+**EVERY INTERVAL OVERLAPS EVERY OTHER.** Per the pre-registration written into
+the docstring before the run, that is reported as *"no baseline separated"*, not
+as a ranking. On n=50 a table sorted by point estimate is a table sorted by
+noise.
+
+Three things survive that do not depend on the ordering:
+
+- **The star rating does not track human trustworthiness judgement either
+  (-0.208).** The comparison of record is a tie between two things that both
+  fail, which reframes E5's negative: the finding is partly about how hard the
+  construct is, not only about this score.
+- **All three single factors sit above both composites.** Combining does not
+  help here — the same signal E15 found from the other direction.
+- **Equal weights (+0.109) beat the fitted weights (-0.110)** on point estimate.
+  Overlapping, so not a finding, but a second independent hint that the
+  weighting is where the composite loses.
+
+## E9b REPLICATED: f1 is closed on human labels, not machine ones (2026-08-08)
+
+f1's three negatives all rested on 100 validation labels produced by an LLM
+rather than the humans `build_f1_validation.py` specifies. Three annotators have
+now labelled the same 100 units, blind. **The finding holds, and slightly
+harder.**
+
+```
+phi vs the labels                AUC     95% CI          n
+LLM labels (E9b as filed)       0.550   [0.419, 0.681]   74+26
+HUMAN MAJORITY (replication)    0.508   [0.390, 0.626]   63+37
+  human a alone                 0.512   [0.393, 0.630]
+  human b alone                 0.515   [0.400, 0.630]
+  human c alone                 0.512   [0.390, 0.635]
+```
+
+0.508 is chance to three decimal places, and every individual rater lands at
+0.51, so it is not an artefact of the majority vote. Pairwise human agreement is
+**90.7%** — far better than E5's product-level task, as expected: "does this read
+like real use" is a much narrower judgement than "how trustworthy is this
+evidence base".
+
+**The band table is the clearest form of the result:**
+
+```
+flagged (phi >= TAU_FAB)   15/40 judged NOT real use   38%
+borderline                 11/30                       37%
+clean   (phi < 0.20)       11/30                       37%
+```
+
+Three bands the detector separates cleanly by phi, and humans cannot tell them
+apart at all.
+
+**The LLM labels agreed with the human majority 89.0% of the time** — close, but
+they OVERSTATED the detector (0.550 against 0.508). This project used a model as
+a stand-in annotator and then asked what that was worth; that is the answer, and
+it says the caveat attached to E9b and E14 was the right one to have written.
+
+*(Sheets returned through Excel carried cp1252 mojibake in 18 of 100 rows. The
+word sequence was verified identical to the original in all 100 rows for all
+three raters before promoting, so only punctuation rendering changed.)*
+
 ## Order of work (revised)
 
 **1. Collection-quality fixes -- DONE 2026-07-28, but unverified against the live API.**
@@ -1501,6 +1684,21 @@ its API".
   replication, then on or off) or refit over **f2, f4, f5** and say why f1 is
   excluded. The ordering rule has not changed; f1 has just joined the list it
   applies to.
+- **THE HEADLINE, and it must not be buried (E5/E6/E15).** The Trust Score does
+  not track human judgement — spearman **-0.110**, 95% CI [-0.413, +0.221],
+  n=50, against three annotators at alpha 0.648. **Neither does the average star
+  rating (-0.208)**, and no baseline separated from any other: every interval in
+  E6 overlaps every other. Report the composite's failure and the baselines'
+  failure together, because reporting either alone misleads.
+- **What DOES work, and it is not nothing.** The refusal gate is validated:
+  products the system declines to score are rated **3.37 vs 4.68** by humans,
+  difference +1.31, CI [+0.57, +2.09], excluding zero. And f2+f5+f6 together
+  reach **+0.32** (CI excluding zero) — the composite fails because f3 and f4
+  pull against them, which is exploratory and must be labelled as such.
+- **f1 is closed on HUMAN labels now (E9b replication).** Three annotators,
+  90.7% agreement, phi at **AUC 0.508** — chance. The detector's own bands are
+  38% / 37% / 37% "not real use", i.e. indistinguishable. The LLM stand-in
+  labels agreed 89.0% but overstated the detector (0.550 vs 0.508).
 - **f3 is real, is ground truth, and UNDER-counts (E12).** It reads YouTube's
   creator-declared paid-promotion flag, not a classifier: 10 of 374 videos, and
   at product level mean 0.991 / sd 0.061 / min 0.401 over 134 products. Three of
