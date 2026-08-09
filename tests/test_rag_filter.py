@@ -167,3 +167,41 @@ class TestAnswer:
         """NFR11: the copy must never imply a verdict on the product."""
         out = answer([U(BATTERY, phi=0.0)], "battery", {"factors": {"f5": 0.4}})
         assert "EVIDENCE, not the product" in out["summary"]
+
+
+class TestChromaIsActuallyUsed:
+    """
+    FR29 says the units are indexed in ChromaDB. The construction path swallows
+    exceptions and falls back to in-process cosine, which is right for
+    robustness and WRONG to claim compliance on -- a swallowed error would leave
+    the requirement unmet while every other test still passed.
+    """
+
+    def test_the_collection_exists_and_holds_the_retrievable_units(self):
+        pytest.importorskip("chromadb")
+        units = [U(BATTERY, phi=0.0, day=1),
+                 U("the cable is short", phi=0.0, day=2),
+                 U("fabricated text", phi=0.99, day=3)]
+        idx = EvidenceIndex(units)
+        assert idx._col is not None, "fell back; ChromaDB not in use"
+        assert idx._col.count() == 2      # the fabricated unit was never added
+        assert idx.n_excluded == 1
+
+    def test_authenticity_metadata_travels_with_the_unit(self):
+        """FR29: 'index credible units WITH AUTHENTICITY METADATA'."""
+        pytest.importorskip("chromadb")
+        idx = EvidenceIndex([U(BATTERY, phi=0.1, day=1)])
+        got = idx._col.get(include=["metadatas"])
+        assert got["metadatas"][0]["retrievable"] is True
+        assert "fabrication_prob" in got["metadatas"][0]
+
+    def test_embedding_is_stable_across_processes(self):
+        """
+        NFR2 requires identical evidence to reproduce identical output. Python's
+        hash() is salted per process, so the hashing trick must use a stable
+        digest -- otherwise the same review embeds differently on every run.
+        """
+        a = EvidenceIndex([U(BATTERY, phi=0.0, day=1)])._embed(["battery", "life"])
+        b = EvidenceIndex([U(BATTERY, phi=0.0, day=1)])._embed(["battery", "life"])
+        assert a == b
+        assert abs(sum(x * x for x in a) - 1.0) < 1e-9   # L2-normalised

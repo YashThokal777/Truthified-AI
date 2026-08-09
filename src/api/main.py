@@ -175,7 +175,7 @@ def build_app():
     def _assess(product_id: str):
         """The one scoring path. Identical to demo.assess's, by construction."""
         from src.db.models import SessionLocal
-        from src.intelligence import credibility, fake_detect, sponsorship
+        from src.intelligence import absa, credibility, fake_detect, sponsorship
         from src.trust.score import compute_trust_score
         import demo as D
 
@@ -189,6 +189,8 @@ def build_app():
         credibility.apply_credibility(units)
         fake_detect.apply_fabrication(units)
         sponsorship.apply_sponsorship(units)
+        # Populates aspect_polarities, which per-aspect f4 (FR22) reads.
+        absa.apply_absa(units)
         return units, compute_trust_score(units)
 
     @app.get("/api/product/{product_id}")

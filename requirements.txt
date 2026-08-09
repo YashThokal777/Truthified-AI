@@ -29,7 +29,8 @@ pandas                           # Salminen CSV
 # optuna==4.1.0                  # hyperparameter search
 praw==7.8.1                      # Reddit API (src/collect/reddit_loader.py)
 google-api-python-client==2.157.0  # YouTube Data API v3 (src/collect/youtube_loader.py)
-# chromadb==0.5.23               # vector store with metadata filtering
+chromadb                         # FR29 vector store; embeddings supplied
+                                 # by src/rag/retrieve.py, so no model download
 # langchain==0.3.14              # RAG orchestration
 # fastapi==0.115.6
 # uvicorn==0.34.0

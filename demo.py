@@ -112,7 +112,7 @@ def assess(session, product_id: str) -> None:
     # Filling them here costs nothing when they are already set and is the
     # difference between a demo that scores and one that says INSUFFICIENT
     # EVIDENCE for a product with 56 perfectly good units.
-    from src.intelligence import credibility, fake_detect, sponsorship
+    from src.intelligence import absa, credibility, fake_detect, sponsorship
 
     credibility.apply_credibility(units)
     fake_detect.apply_fabrication(units)
@@ -120,6 +120,8 @@ def assess(session, product_id: str) -> None:
     # data/youtube_video_cache.jsonl rather than in the DB -- so it has to be
     # attached here, from source_url, exactly like credibility and phi.
     sponsorship.apply_sponsorship(units)
+    # Populates aspect_polarities, which per-aspect f4 (FR22) reads.
+    absa.apply_absa(units)
 
     result = compute_trust_score(units)
     print(explain(result))

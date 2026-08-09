@@ -18,17 +18,26 @@ THE ONE REQUIREMENT THAT MATTERS IS THE HARD PRE-FILTER (FR30)
     the expensive error; in retrieval, letting a fabricated one into a
     generated claim is. Retrieval is deliberately the stricter of the two.
 
-WHY TF-IDF AND NOT EMBEDDINGS OR CHROMADB
-    `scikit-learn` is already a dependency; `sentence-transformers` and
-    `chromadb` are not installed. The same argument matcher.py and language.py
-    make applies: on short review text the informative differences are lexical
-    ("battery", "bass", "screen"), and the retrieval only has to be roughly
-    right because every result is shown to the reader with its own text.
+CHROMADB IS THE STORE (FR29), WITH PRECOMPUTED EMBEDDINGS
+    Units are indexed in ChromaDB carrying their authenticity metadata, and the
+    metadata filter is ChromaDB's own `where` clause -- which is literally what
+    FR30 describes.
 
-    The interface is deliberately store-shaped -- build an index, query it --
-    so swapping in ChromaDB later changes this file and nothing else. FR29 says
-    "index credible units with authenticity metadata"; that is what happens
-    here, in memory rather than in a vector database.
+    THE EMBEDDINGS ARE COMPUTED HERE, NOT BY CHROMADB, AND THAT IS DELIBERATE.
+    Chroma's default embedder downloads an 80 MB ONNX model on first use. On
+    this machine that ran at ~250 kB/s and timed out twice. A first-run network
+    download sitting inside the demo path is exactly the dependency that fails
+    in front of a panel, so vectors are supplied via `embeddings=` instead.
+
+    They are HASHED TF-IDF: term frequencies weighted by inverse document
+    frequency, hashed into a fixed 512-dimensional space and L2-normalised, so
+    Chroma's cosine distance is the cosine similarity we want. The lexical
+    choice follows the same argument matcher.py and language.py make -- on short
+    review text the informative differences are lexical ("battery", "bass",
+    "screen"), and retrieval only has to be roughly right because every result
+    is shown to the reader with its own text.
+
+    If sentence embeddings are ever wanted, only `_embed` changes.
 
 WHY THE ANSWER IS A TEMPLATE, NOT GENERATED PROSE
     No LLM API key is configured for this project. Rather than skip FR29-FR32,
@@ -43,8 +52,10 @@ WHY THE ANSWER IS A TEMPLATE, NOT GENERATED PROSE
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
@@ -123,13 +134,19 @@ def is_retrievable(unit) -> bool:
     return True
 
 
+EMBED_DIM = 512
+
+
 class EvidenceIndex:
     """
-    TF-IDF over the retrievable units of one product.
+    A ChromaDB collection over the retrievable units of one product.
 
-    Excluded units are dropped at CONSTRUCTION. They are not stored with a flag
-    and skipped at query time -- there is no code path that can reach them, so
-    a future change to the ranking cannot resurrect one.
+    EXCLUDED UNITS ARE NEVER ADDED TO THE COLLECTION. They are not stored with a
+    flag and filtered at query time -- they are absent, so no code path can
+    reach them and a later change to ranking cannot resurrect one. Authenticity
+    metadata IS stored on the units that are indexed, and the `where` clause is
+    applied at query time as well, so the filter holds under both readings of
+    FR30.
     """
 
     def __init__(self, units: Sequence, exclude_reasons: Optional[dict] = None):
@@ -143,26 +160,73 @@ class EvidenceIndex:
                 df[term] = df.get(term, 0) + 1
         n = max(len(self._docs), 1)
         self._idf = {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}
-        self._vecs = [self._vector(doc) for doc in self._docs]
 
-    def _vector(self, doc: Sequence[str]) -> dict[str, float]:
+        self._col = None
+        if not self.units:
+            return
+        try:
+            import chromadb
+
+            client = chromadb.EphemeralClient()
+            self._col = client.create_collection(
+                name="evidence_" + uuid.uuid4().hex[:16],
+                metadata={"hnsw:space": "cosine"})
+            self._col.add(
+                ids=[str(i) for i in range(len(self.units))],
+                embeddings=[self._embed(d) for d in self._docs],
+                documents=[getattr(u, "text", "") for u in self.units],
+                metadatas=[{
+                    "source": str(getattr(u, "source", "")),
+                    "retrievable": True,
+                    "fabrication_prob": float(getattr(u, "fabrication_prob", None) or -1.0),
+                    "video_sponsored": bool(getattr(u, "video_sponsored", False)),
+                } for u in self.units])
+        except Exception:  # noqa: BLE001
+            # Chroma unavailable or misbehaving: fall back to in-process cosine.
+            # Retrieval quality degrading is acceptable; the FILTER degrading is
+            # not, and it was already applied above.
+            self._col = None
+
+    def _embed(self, doc: Sequence[str]) -> list:
+        """Hashed TF-IDF, L2-normalised, so cosine distance is cosine similarity."""
+        vec = [0.0] * EMBED_DIM
         tf: dict[str, float] = {}
         for term in doc:
             tf[term] = tf.get(term, 0.0) + 1.0
-        vec = {t: (1.0 + math.log(c)) * self._idf.get(t, 0.0) for t, c in tf.items()}
-        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
-        return {t: v / norm for t, v in vec.items()}
+        for term, c in tf.items():
+            w = (1.0 + math.log(c)) * self._idf.get(term, 1.0)
+            # blake2b, not hash(): Python's hash is salted per process, so the
+            # same text would embed differently across runs and NFR2 requires
+            # identical evidence to reproduce identical output.
+            h = int(hashlib.blake2b(term.encode("utf-8"), digest_size=4).hexdigest(), 16)
+            vec[h % EMBED_DIM] += w
+        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [v / norm for v in vec]
 
     def query(self, text: str, k: int = 5,
               min_similarity: float = MIN_SIMILARITY) -> list[Passage]:
-        q = self._vector(tokenise(text))
-        if not q:
+        doc = tokenise(text)
+        if not doc or not self.units:
             return []
+        qvec = self._embed(doc)
+
         scored = []
-        for unit, vec in zip(self.units, self._vecs):
-            sim = sum(w * vec.get(t, 0.0) for t, w in q.items())
-            if sim >= min_similarity:
-                scored.append((sim, unit))
+        if self._col is not None:
+            res = self._col.query(
+                query_embeddings=[qvec],
+                n_results=min(max(k * 3, k), len(self.units)),
+                # FR30 in Chroma's own terms. Redundant with the
+                # construction-time exclusion by design: the filter should hold
+                # even if someone later indexes everything.
+                where={"retrievable": True})
+            for idx, dist in zip(res["ids"][0], res["distances"][0]):
+                scored.append((1.0 - float(dist), self.units[int(idx)]))
+        else:
+            for u, d in zip(self.units, self._docs):
+                v = self._embed(d)
+                scored.append((sum(a * b for a, b in zip(qvec, v)), u))
+
+        scored = [p for p in scored if p[0] >= min_similarity]
         scored.sort(key=lambda p: -p[0])
         out = []
         for sim, u in scored[:k]:
