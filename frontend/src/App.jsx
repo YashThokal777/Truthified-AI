@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import Shader, { ShieldLogo } from './Shader.jsx'
 
 // THE FRONTEND HOLDS NO SCORING LOGIC. Every number is computed by src/trust
 // and served by src/api/main.py. A second implementation in the view is what
@@ -14,9 +15,9 @@ const BANDS = {
 function Nav({ onHome }) {
   return (
     <div className="nav">
-      <button className="brand linky" onClick={onHome} style={{ border: 0 }}>
-        <span className="dot" />
-        <span style={{ color: 'var(--fg)' }}>Truthified AI</span>
+      <button className="brand" onClick={onHome}>
+        <ShieldLogo size={26} />
+        <span>Truthified AI</span>
       </button>
       <span className="muted">330 products · 66,689 opinion units</span>
     </div>
@@ -390,11 +391,14 @@ function Assessment({ productId, onBack }) {
 export default function App() {
   const [pid, setPid] = useState(null)
   return (
-    <div className="wrap">
-      <Nav onHome={() => setPid(null)} />
-      {pid
-        ? <Assessment productId={pid} onBack={() => setPid(null)} />
-        : <Landing onPick={setPid} />}
-    </div>
+    <>
+      <Shader />
+      <div className="wrap">
+        <Nav onHome={() => setPid(null)} />
+        {pid
+          ? <Assessment productId={pid} onBack={() => setPid(null)} />
+          : <Landing onPick={setPid} />}
+      </div>
+    </>
   )
 }
