@@ -22,3 +22,6 @@ __pycache__/
 *.joblib
 chroma_db/
 models/
+
+# npm workspaces: the frontend has its own .gitignore, this covers the root
+node_modules/

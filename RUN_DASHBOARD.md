@@ -14,10 +14,14 @@ Check it: <http://127.0.0.1:8000/api/health> → `{"ok": true}`
 ## 2. Frontend (terminal 2)
 
 ```
-cd frontend
-npm install        # first time only
-npm run dev
+npm run dev        # from the PROJECT ROOT -- delegates to frontend/
 ```
+
+First time only: `npm run install:frontend`
+
+`npm run dev` works from the project root *and* from `frontend/`. Running it
+from the root used to fail with ENOENT because package.json lived only in
+`frontend/`, which is a bad thing to discover mid-demo.
 
 Open <http://localhost:5173>. Vite proxies `/api` to port 8000, so there is no
 CORS story to explain and the frontend never needs the backend's host.

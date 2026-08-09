@@ -1,0 +1,11 @@
+{
+  "name": "truthified-ai",
+  "private": true,
+  "description": "Root convenience scripts. The real frontend package is in frontend/ -- this exists only so `npm run dev` from the project root works instead of failing with ENOENT, which is what happens when you are two terminals deep in a demo.",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "install:frontend": "npm --prefix frontend install",
+    "api": "python -m uvicorn src.api.main:app --port 8000"
+  }
+}
