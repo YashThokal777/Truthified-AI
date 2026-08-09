@@ -223,3 +223,29 @@ button { font: inherit; cursor: pointer; border-radius: var(--r-lg);
   *, .tile:hover { animation: none !important; transition: none !important;
                    transform: none !important; }
 }
+
+/* ------------------------------------------------- product page (Stitch v2) */
+.prodhead { display: flex; gap: var(--stack-md); align-items: flex-start;
+            padding: var(--stack-lg) 0 var(--stack-md); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle);
+        margin-bottom: var(--stack-md); overflow-x: auto; }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent;
+       border-radius: 0; padding: 12px 16px; color: var(--text-secondary);
+       font-size: 14.5px; white-space: nowrap; }
+.tab:hover { color: var(--text-primary); }
+.tab.on { color: var(--text-primary); border-bottom-color: var(--primary-container); }
+
+.cards3 { display: grid; gap: var(--stack-md); margin-bottom: var(--stack-md);
+          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.split { display: grid; gap: var(--stack-md);
+         grid-template-columns: minmax(260px, 1fr) minmax(340px, 1.6fr); }
+@media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
+
+.ring { position: relative; display: inline-grid; place-items: center; }
+.ring svg { position: absolute; inset: 0; }
+.ringtext { position: relative; text-align: center; }
+
+.line { display: flex; gap: 10px; align-items: flex-start;
+        padding: 7px 0; font-size: 14.5px; }
+.line .ok { color: var(--tertiary); }
+.line .no { color: var(--danger); }

@@ -201,8 +201,9 @@ def build_app():
         import demo as D
 
         units, result = _assess(product_id)
-        titles = {p["product_id"]: p.get("canonical_title", "")
-                  for p in D._load_catalogue()}
+        meta = {p["product_id"]: p for p in D._load_catalogue()}
+        m = meta.get(product_id, {})
+        titles = {k: v.get("canonical_title", "") for k, v in meta.items()}
 
         available = [k for k, v in (result.get("factors") or {}).items()
                      if v is not None]
@@ -224,6 +225,15 @@ def build_app():
         return {
             "product_id": product_id,
             "title": titles.get(product_id, ""),
+            "brand": m.get("brand"),
+            "category": m.get("category"),
+            # The PLATFORM's star rating, carried through so the UI can show it
+            # -- explicitly labelled as not ours. E6 measured it at rho -0.208
+            # against human trustworthiness judgement, i.e. it does not track
+            # the thing this system measures, so presenting it as a second
+            # opinion of ours would be wrong.
+            "platform_rating": m.get("avg_rating"),
+            "platform_rating_count": m.get("rating_number"),
             "trust_score": result["trust_score"],
             "confidence_interval": result["confidence_interval"],
             "ci_width": result.get("ci_width"),
