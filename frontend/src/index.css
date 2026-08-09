@@ -48,3 +48,5 @@ td:nth-child(2), td:nth-child(3), td:nth-child(4) {
 .rowbetween { display: flex; justify-content: space-between; align-items: center; }
 .candidates { list-style: none; padding: 0; }
 .candidates li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.browse { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.browse .candidates { max-height: 340px; overflow-y: auto; }

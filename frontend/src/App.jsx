@@ -15,6 +15,19 @@ const BANDS = {
 function Search({ onPick }) {
   const [q, setQ] = useState('')
   const [state, setState] = useState({ loading: false })
+  const [browse, setBrowse] = useState(null)
+
+  // A 330-product catalogue is not guessable. Without this the first thing a
+  // visitor types is something that is not in the corpus ("iphone"), and the
+  // honest "not found" reads as a broken system rather than a small corpus.
+  useEffect(() => {
+    let alive = true
+    fetch('/api/products?limit=24')
+      .then((r) => r.json())
+      .then((d) => alive && setBrowse(d.products || []))
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
 
   async function go(e) {
     e.preventDefault()
@@ -63,7 +76,28 @@ function Search({ onPick }) {
                 <button className="linky" onClick={() => onPick(c.product_id)}>
                   {c.title || c.product_id}
                 </button>
-                <span className="muted"> {c.score?.toFixed(2)} [{c.method}]</span>
+                <span className="muted"> {c.score != null ? c.score.toFixed(2) : ''} [{c.method}]</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {browse && browse.length > 0 && (
+        <div className="browse">
+          <p className="muted">
+            Or pick one of the {browse.length} products with the most evidence.
+            The corpus is 330 products of consumer electronics — a product that
+            is not in it cannot be assessed, and the system says so rather than
+            guessing.
+          </p>
+          <ul className="candidates">
+            {browse.map((p) => (
+              <li key={p.product_id}>
+                <button className="linky" onClick={() => onPick(p.product_id)}>
+                  {p.title || p.product_id}
+                </button>
+                <span className="muted"> {p.n_units} units</span>
               </li>
             ))}
           </ul>

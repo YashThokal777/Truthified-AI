@@ -146,11 +146,31 @@ def build_app():
                     "title": titles.get(result.product_id, ""),
                     "method": result.method, "score": result.score,
                     "candidates": []}
+        candidates = [{"product_id": c.product_id, "title": c.title,
+                       "score": c.score, "method": c.method}
+                      for c in (result.candidates or [])]
+
+        # WHEN THE RESOLVER HAS NOTHING, FALL BACK TO A PLAIN TITLE SEARCH --
+        # clearly labelled, and never presented as a resolution.
+        #
+        # "iphone" returns zero candidates because the 14 iPhone-ish products in
+        # the catalogue are all ACCESSORIES (cases, cables), and matcher.py
+        # refuses those on purpose: a query for a device must not resolve to a
+        # case for that device. That is right, but "Nothing in the catalogue is
+        # close to that name" is then FALSE and unhelpful -- 14 titles contain
+        # the word. The fallback says what is actually there and lets the user
+        # decide, which is the same principle as showing candidates rather than
+        # guessing.
+        if not candidates:
+            needle = q.lower().strip()
+            matches = [p for p in catalogue
+                       if needle in (p.get("canonical_title") or "").lower()]
+            candidates = [{"product_id": p["product_id"],
+                           "title": p.get("canonical_title", ""),
+                           "score": None, "method": "title contains"}
+                          for p in matches[:12]]
         return {"resolved": False, "product_id": None, "title": None,
-                "candidates": [
-                    {"product_id": c.product_id, "title": c.title,
-                     "score": c.score, "method": c.method}
-                    for c in (result.candidates or [])]}
+                "candidates": candidates}
 
     def _assess(product_id: str):
         """The one scoring path. Identical to demo.assess's, by construction."""
