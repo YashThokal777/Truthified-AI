@@ -1,18 +1,44 @@
-# Truthified AI — 20% Milestone
+# Truthified AI
 
-## What this demonstrates
+Cross-platform review intelligence: an Explainable Trust Score, reported
+with a confidence interval and a per-factor breakdown, computed from Amazon,
+Flipkart, YouTube and (live, ad hoc) Reddit opinion for a product, plus a
+retrieval-grounded evidence assistant and a React dashboard.
 
-This milestone shows a working, end-to-end slice of the Truthified AI
-pipeline: pulling real reviews from the Amazon Reviews 2023 dataset
-(Electronics category), storing them in a PostgreSQL database through a
-shared data schema, running a pre-trained sentiment model over them, and
-computing an early version of the "Explainable Trust Score." Only 1 of the
-6 planned trust factors (Authenticity) is live right now, using a clearly
-labeled placeholder input — the other 5 factors, and the Reddit/YouTube
-collectors, are scoped for the next development phase. The scoring
-mechanism itself (weighting, aggregation, and bootstrap confidence
-intervals) is fully implemented and will extend to all 6 factors without
-structural changes.
+## Status (2026-08-14)
+
+The pipeline runs end to end on a real corpus — **66,689 opinion units
+across 330 products** (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480;
+Reddit blocked from bulk collection by platform policy, see below) — through
+all six factors, the FastAPI backend, the React dashboard, and a
+retrieval-augmented evidence assistant. **839 tests pass.**
+
+**The project's headline validation result is a negative, and it is
+reported as one rather than concealed:** against three blind human
+annotators (60 products, Krippendorff's α = 0.648), the Trust Score does not
+track human trustworthiness judgement (Spearman ρ = −0.110, 95% CI
+[−0.413, +0.221], n=50) — and neither does the raw star rating (ρ = −0.208).
+No baseline in the comparison separates from any other. What *is* validated:
+the system's refusal to score thin evidence agrees strongly with human
+judgement (refused products rated 3.37/7 vs 4.68/7 by humans, CI
+[+0.57, +2.09], excluding zero). Full experiment log, including the honest
+diagnosis of *why*, is in [`NEXT_STEPS.md`](NEXT_STEPS.md); the examiner-facing
+summary is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
+
+| Component | Status |
+|---|---|
+| f1 Authenticity | Built, then **closed** — three detectors measured, none beats chance on this corpus (human-verified AUC 0.508) |
+| f2 Reviewer Credibility | Live, structurally near-flat (~2 score points corpus-wide) |
+| f3 Sponsorship Independence | Live — rebuilt on YouTube's creator-declared paid-promotion flag (ground truth, not a classifier); under-counts by construction |
+| f4 Cross-Platform Agreement | Live — the project's distinctive contribution, 84 f4-eligible products |
+| f5 Temporal Consistency | Live — per-source basis, corrected zero point |
+| f6 Evidence Sufficiency | Live |
+| Sentiment | Measured: 0.9402 accuracy, 0.0117 ECE (n=17,466) |
+| ABSA | Built and wired; clause-level baseline, 0.506 on mixed-polarity sentences |
+| Identity resolution | Built (`src/resolve/`) — drives name lookup in the demo and API |
+| Evidence assistant (RAG) | Built — ChromaDB + hard metadata pre-filter + abstention, `src/rag/` |
+| Dashboard | Built — FastAPI (`src/api/`) + React/Vite (`frontend/`) |
+| CLI demo | Built — database-backed (`--product` / `--name` / `--all`) and live ad hoc query (`--live`, Reddit + YouTube only, no DB write) |
 
 ## Setup
 
@@ -45,39 +71,87 @@ CREATE DATABASE truthified OWNER truthified_app;
 
 Tables are created automatically the first time you run `src/db/load.py`.
 
-## Running it (in order)
+### `.env`
 
-```bash
-# Step 1: Pull ~1000 Amazon Electronics reviews and load them into Postgres
-# (~2-5 min: first run streams from HuggingFace and downloads a small
-# subset; later runs reuse data/raw_cache.jsonl and are near-instant)
-python -m src.db.load
-
-# Step 2: Run sentiment analysis on everything that doesn't have it yet
-# (~1-3 min on CPU for ~1000 reviews; first run also downloads the
-# ~500MB sentiment model from HuggingFace)
-python -m src.intelligence.run_sentiment_batch
-
-# Step 3: Run the demo
-# (instant)
-python demo.py
-# or target a specific product:
-python demo.py --product B0XXXXXXXX
+```
+DATABASE_URL     = Postgres connection string, as above
+YOUTUBE_API_KEY  = Google Cloud Console -> YouTube Data API v3 (instant, free)
+APIFY_TOKEN      = only needed to rebuild the standalone reddit_apify.py corpus
+REDDIT_*         = not needed for the live path (see below); the sanctioned
+                   Reddit API's read-only script access has no same-day
+                   approval path (see reddit_research_proposal.md)
 ```
 
-## What's NOT implemented yet, and why
+Live Reddit queries (`demo.py --live`) go through
+[OpenCLI](https://github.com/jackwener/opencli) instead, driven through your
+own logged-in browser session rather than a key. Install it, connect its
+browser extension, and log into reddit.com, then verify with `opencli
+doctor`. This is a documented departure from `reddit_research_proposal.md`'s
+stated API-only commitment — see `src/collect/reddit_opencli.py`'s docstring
+for the reasoning and `data/reddit_opencli_PROVENANCE.md` for the record.
 
-These are scoped for the next development phase, per the project timeline
-— not missing work:
+## Running it
 
-- **5 of 6 Trust Score factors** (Reviewer Credibility, Sponsorship
-  Independence, Cross-Platform Agreement, Temporal Consistency, Evidence
-  Sufficiency) — each depends on intelligence components not yet built.
-- **Authenticity factor uses a placeholder** (constant 0.15 fabrication
-  probability per review) — the real value will come from a trained
-  XGBoost fake-review-detection model, which requires a labeled dataset
-  and evaluation we haven't done yet.
-- **Reddit and YouTube collectors** — Amazon only for this milestone.
-- **Aspect-based sentiment analysis, sponsorship detection, reviewer
-  credibility scoring** — not started.
-- **Web dashboard / API** — this milestone is CLI-only by design.
+The corpus (330 products, 66,689 units across Amazon, Flipkart and YouTube)
+is already collected and loaded; the commands below are for extending it or
+starting from scratch.
+
+```bash
+# Collection (each resumable; re-running only fetches what's missing)
+python -m src.db.load                    # Amazon (~2-5 min first run)
+python -m src.collect.flipkart_loader
+python -m src.collect.youtube_loader     # quota-bound, ~100 products/day
+
+# Analysis, over whatever has none yet
+python -m src.intelligence.run_sentiment_batch
+
+# CLI demo
+python demo.py                                  # most-reviewed product
+python demo.py --name "boat airdopes 141"        # resolve by typed name
+python demo.py --product IN-BOAT-AIRDOPES141     # by explicit product id
+python demo.py --all                             # every product, including refusals
+python demo.py --live "noise buds vs202"         # live query, no DB/corpus needed (30-90s)
+```
+
+### Dashboard
+
+```bash
+python -m uvicorn src.api.main:app --port 8000   # terminal 1
+npm run dev                                      # terminal 2, from project root
+```
+
+See [`RUN_DASHBOARD.md`](RUN_DASHBOARD.md) for the fallback path if the
+frontend fails mid-demo (the API alone is a complete demonstration) and for
+which products best show off which factors.
+
+### Tests
+
+```bash
+python -m pytest -q          # 839 tests
+```
+
+## What's out of scope, and why
+
+- **Reddit is not bulk-collected.** The sanctioned Data API has no same-day
+  read-only script path; `src/collect/reddit_loader.py` is implemented and
+  tested (36 offline tests) and ready to switch on if that changes.
+  `demo.py --live` reaches Reddit ad hoc through OpenCLI instead — a
+  documented, deliberate departure, not a workaround for the same block.
+- **No generative LLM in the evidence assistant** — no LLM API key. The
+  assistant (`src/rag/`) is retrieval-grounded: it quotes and cites the
+  credible passages it finds and abstains when there aren't enough, rather
+  than generating prose.
+- **No recommendation engine** — on the SRS's own "never cut" list, not
+  built.
+- **No scheduled/background refresh** — a "Could"-priority requirement,
+  descoped.
+- **`SIGMA_CAL` and `DEFAULT_WEIGHTS` are still placeholders**, not fitted
+  on this corpus. Refitting weights is deliberately blocked until the
+  factors feeding it stop varying for contaminated reasons — see
+  `NEXT_STEPS.md`'s "Standing caveats" section.
+
+Full reasoning behind every one of these, plus the complete experiment log
+(E1 through the E5/E6/E15 validation), is in
+[`NEXT_STEPS.md`](NEXT_STEPS.md). Project framing documents:
+[`PROBLEM_STATEMENT.md`](PROBLEM_STATEMENT.md),
+[`OBJECTIVES.md`](OBJECTIVES.md), [`ABSTRACT.md`](ABSTRACT.md).
