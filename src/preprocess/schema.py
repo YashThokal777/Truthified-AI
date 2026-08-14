@@ -14,6 +14,14 @@ Every collector returns a timezone-aware UTC datetime. Nothing downstream ever
 sees a raw timestamp. A milliseconds/seconds mix-up produces the year 1970 or
 55000 and would corrupt f5 (Temporal Consistency) invisibly, which is why
 tests/test_timestamps.py asserts the parsed year is plausible.
+
+A collector that CANNOT get a real per-unit timestamp has two honest options
+and one dishonest one. It may leave `timestamp=None`, or it may borrow a
+coarser one and set `timestamp_inherited=True` so f5 knows to leave it out.
+What it must never do is invent a plausible-looking time -- `datetime.now()`
+at collection time is the worst case, because 25 comments read in one pass
+become 25 identical stamps, which is arithmetically indistinguishable from a
+25-review campaign fired in one second. See `timestamp_inherited` below.
 """
 
 from dataclasses import dataclass, field
@@ -47,6 +55,24 @@ class OpinionUnit:
     # source. Kept separate from helpful_vote rather than reused: they saturate
     # at different scales (100 vs 50) and conflating them would silently apply
     # Amazon's calibration to YouTube.
+
+    # True when `timestamp` was BORROWED from a coarser container rather than
+    # observed on this unit -- currently only reddit_opencli.py, where `opencli
+    # reddit read` returns no per-comment created_utc and every comment
+    # therefore carries its parent post's time.
+    #
+    # f5 (Temporal Consistency) EXCLUDES these units, and that is the whole
+    # reason the field exists. A thread contributes ONE arrival event, not 26;
+    # feeding 26 identical stamps into burstiness() drives r = sd/mu up until
+    # the penalty saturates, and f5 then reports a campaign that is an artefact
+    # of how the source was read. Excluding them makes f5 return None for such
+    # a source -- unavailable, which this project prefers to confidently wrong.
+    #
+    # Nothing else looks at this. The unit is still real evidence and still
+    # counts for f2/f3/f4/f6 and for the refusal gate; only its POSITION IN
+    # TIME is unknown. No unit in the batch corpus sets it, so every f5
+    # calibration figure quoted in factors.py is unaffected.
+    timestamp_inherited: bool = False
 
     # --- filled in by src/intelligence/ -------------------------------------
     sentiment_label: Optional[str] = None

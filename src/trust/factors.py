@@ -859,10 +859,21 @@ def f5_temporal_consistency(
     random -- launches, sales and solicitation emails are real and are not
     campaigns -- so a low f5 is not by itself evidence of a campaign. The null
     settles where zero is; nothing settles what normal is.
+
+    BORROWED TIMESTAMPS ARE EXCLUDED (`timestamp_inherited`, schema.py). Same
+    principle as the no-pooling rule above, one level down: a unit whose time
+    came from its container carries no independent arrival event, and 26 copies
+    of one post's time read as a 26-unit burst fired in zero seconds. That is
+    manufactured signal of exactly the kind this factor exists to detect, so it
+    is removed at the input rather than corrected for afterwards. The unit
+    still counts everywhere else; only f5 declines to place it in time. No unit
+    in the batch corpus sets the flag, so every figure quoted above stands.
     """
     by_source: dict[str, list] = defaultdict(list)
     for u in credible:
         if getattr(u, "timestamp", None) is None:
+            continue
+        if getattr(u, "timestamp_inherited", False):
             continue
         by_source[getattr(u, "source", "unknown")].append(u)
 

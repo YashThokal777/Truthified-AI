@@ -6,10 +6,18 @@ Usage:
     python demo.py --name "boat airdopes 141"  # by typed product name
     python demo.py --product B0XXXXXXXX        # by explicit product id
     python demo.py --all                       # every product, including refusals
+    python demo.py --live "noise buds vs202"   # live query, no DB/corpus needed
 
 `--name` goes through src/resolve/. An ambiguous name prints its candidates and
 exits rather than guessing -- assessing the wrong product confidently is a worse
 demo failure than assessing none.
+
+`--live` does not touch the database or data/meta_cache.jsonl at all: it
+collects fresh Reddit + YouTube evidence for whatever string you type, right
+now, and scores that. See src/collect/live.py for what "live" covers (Reddit +
+YouTube only -- Amazon/Flipkart have no live query path) and does not. Takes
+30-90s; a product with too little live discussion correctly reports
+INSUFFICIENT EVIDENCE rather than guessing.
 """
 
 import argparse
@@ -77,20 +85,80 @@ def _product_counts(session):
     )
 
 
-def assess(session, product_id: str) -> None:
-    units = _to_opinion_units(session, product_id)
-    if not units:
-        print(f"No opinion units found for product {product_id!r}.")
-        return
+_FACTOR_STATUS = """Factor status in this build:
+  f1 Authenticity             UNAVAILABLE since 2026-08-04 (E9b). The
+                              Ott-trained detector scores 0.905 AUC on
+                              hotel reviews and 0.550 [0.419, 0.681]
+                              on ours -- chance. Switched off rather
+                              than reported, because phi also sets the
+                              credible subset for f2/f4/f5/f6.
+  f2 Reviewer Credibility     live, but near-flat: it varies ~7 score
+                              points across the whole corpus (E8).
+  f3 Sponsorship Independence REBUILT 2026-08-04 (E12) on YouTube's
+                              creator-declared paid-promotion flag --
+                              GROUND TRUTH, not a classifier. Needs
+                              >= 10 YouTube units. It UNDER-counts:
+                              the flag is self-declared, so a high f3
+                              means 'no DECLARED sponsorship', never
+                              'no sponsorship'.
+  f4 Cross-Platform Agreement live, needs >= 2 sources
+  f5 Temporal Consistency     live. Zero point corrected 2026-08-03;
+                              a low f5 means concentrated arrival,
+                              not a proven campaign. Units whose
+                              timestamp was inherited from a parent
+                              post (Reddit via OpenCLI) are excluded,
+                              which can leave that source out of f5.
+  f6 Evidence Sufficiency     live, saturated for ~56% of products
+Unavailable factors are dropped and the remaining weights renormalised."""
 
+
+def _report(units, title: str, subject: str, footer: str = "",
+            video_meta: dict | None = None) -> None:
+    """
+    Run the intelligence pipeline over `units` and print the assessment.
+
+    ONE implementation, two screens. `_to_opinion_units`'s docstring above says
+    the OpinionUnit contract exists so that live evidence and database rows are
+    scored "without a second implementation" -- this function is where that
+    stops being aspirational. assess() and assess_live() were near-identical
+    copies of this block and had already drifted three ways in one commit: the
+    live screen printed a hand-written factor list instead of the derived one,
+    skipped the sentiment summary, and ran an apply_* step the database screen
+    did not. Every one of those is a panel seeing two different answers for the
+    same product, so the block is shared and the differences are parameters.
+    """
     print("=" * 62)
-    print("TRUTHIFIED AI - Trust Assessment")
+    print(f"TRUTHIFIED AI - {title}")
     print("=" * 62)
-    print(f"Product: {product_id}")
+    print(subject)
     print(f"Opinion units: {len(units)}")
+    print(f"Sources: {dict(Counter(u.source for u in units))}")
 
-    by_source = Counter(u.source for u in units)
-    print(f"Sources: {dict(by_source)}")
+    # Whatever the DB does or does not already carry. run_sentiment_batch
+    # stores sentiment for units it has seen; anything collected since -- a
+    # product added for a demo, or anything from --live, which has no database
+    # row at all -- arrives with sentiment, credibility and phi unset, and the
+    # factors then silently report unavailable. Filling them here costs nothing
+    # when they are already set and is the difference between a demo that
+    # scores and one that says INSUFFICIENT EVIDENCE for 56 perfectly good
+    # units. All five run on BOTH paths: a factor must not depend on which
+    # screen you reached it from.
+    from src.intelligence import absa, credibility, fake_detect, sponsorship
+    from src.intelligence import sentiment as sentiment_mod
+
+    sentiment_mod.apply_sentiment(units)
+    credibility.apply_credibility(units)
+    fake_detect.apply_fabrication(units)
+    # f3 reads the video-level paid-promotion declaration, which lives in
+    # data/youtube_video_cache.jsonl rather than in the DB -- so it has to be
+    # attached here, from source_url, exactly like credibility and phi. The
+    # live path has no disk cache and passes an in-memory one instead.
+    if video_meta is not None:
+        sponsorship.apply_sponsorship(units, cache=video_meta)
+    else:
+        sponsorship.apply_sponsorship(units)
+    # Populates aspect_polarities, which per-aspect f4 (FR22) reads.
+    absa.apply_absa(units)
 
     sentiment = Counter(u.sentiment_label for u in units if u.sentiment_label)
     if sentiment:
@@ -101,32 +169,15 @@ def assess(session, product_id: str) -> None:
         ]
         print("Sentiment: " + "   ".join(parts))
     else:
-        print("Sentiment: not available "
-              "(run python -m src.intelligence.run_sentiment_batch)")
+        print("Sentiment: not available")
     print()
-
-    # The DB carries whatever run_sentiment_batch stored. Anything it has not
-    # analysed yet -- a product collected after the last batch, which is the
-    # normal case when a new product is added for a demo -- arrives with
-    # credibility and phi unset, and f1/f2 then silently report unavailable.
-    # Filling them here costs nothing when they are already set and is the
-    # difference between a demo that scores and one that says INSUFFICIENT
-    # EVIDENCE for a product with 56 perfectly good units.
-    from src.intelligence import absa, credibility, fake_detect, sponsorship
-
-    credibility.apply_credibility(units)
-    fake_detect.apply_fabrication(units)
-    # f3 reads the video-level paid-promotion declaration, which lives in
-    # data/youtube_video_cache.jsonl rather than in the DB -- so it has to be
-    # attached here, from source_url, exactly like credibility and phi.
-    sponsorship.apply_sponsorship(units)
-    # Populates aspect_polarities, which per-aspect f4 (FR22) reads.
-    absa.apply_absa(units)
 
     result = compute_trust_score(units)
     print(explain(result))
     print()
     print("-" * 62)
+    if footer:
+        print(footer)
     # DERIVED from what this product actually produced, not hand-written. The
     # previous static block still called f3 "UNAVAILABLE, by decision (E11)"
     # after f3 was rebuilt (E12) and was printing that line directly underneath
@@ -136,29 +187,59 @@ def assess(session, product_id: str) -> None:
     print(f"For THIS product: computed {sorted(got)}, "
           f"unavailable {sorted(result.get('factors_unavailable') or [])}")
     print()
-    print("Factor status in this build:")
-    print("  f1 Authenticity             UNAVAILABLE since 2026-08-04 (E9b). The")
-    print("                              Ott-trained detector scores 0.905 AUC on")
-    print("                              hotel reviews and 0.550 [0.419, 0.681]")
-    print("                              on ours -- chance. Switched off rather")
-    print("                              than reported, because phi also sets the")
-    print("                              credible subset for f2/f4/f5/f6.")
-    print("  f2 Reviewer Credibility     live, but near-flat: it varies ~7 score")
-    print("                              points across the whole corpus (E8).")
-    print("  f3 Sponsorship Independence REBUILT 2026-08-04 (E12) on YouTube's")
-    print("                              creator-declared paid-promotion flag --")
-    print("                              GROUND TRUTH, not a classifier. Needs")
-    print("                              >= 10 YouTube units. It UNDER-counts:")
-    print("                              the flag is self-declared, so a high f3")
-    print("                              means 'no DECLARED sponsorship', never")
-    print("                              'no sponsorship'.")
-    print("  f4 Cross-Platform Agreement live, needs >= 2 sources")
-    print("  f5 Temporal Consistency     live. Zero point corrected 2026-08-03;")
-    print("                              a low f5 means concentrated arrival,")
-    print("                              not a proven campaign.")
-    print("  f6 Evidence Sufficiency     live, saturated for ~56% of products")
-    print("Unavailable factors are dropped and the remaining weights renormalised.")
+    print(_FACTOR_STATUS)
     print("=" * 62)
+
+
+def assess(session, product_id: str) -> None:
+    units = _to_opinion_units(session, product_id)
+    if not units:
+        print(f"No opinion units found for product {product_id!r}.")
+        return
+    _report(units, "Trust Assessment", f"Product: {product_id}")
+
+
+def assess_live(name: str) -> None:
+    """
+    Same intelligence pipeline as assess(), built from a live cross-source
+    query instead of the database. See src/collect/live.py's docstring for
+    exactly what "live" covers (Reddit + YouTube; Amazon/Flipkart have no
+    live path) and does not. Nothing here is written to the database.
+    """
+    from src.collect.live import collect_live
+
+    print(f'Collecting live evidence for "{name}" (Reddit + YouTube -- '
+          f'this can take 30-90s)...\n')
+    product_id, units, video_meta, failures = collect_live(name)
+
+    if not units:
+        # "Both collectors are broken" and "nobody discusses this product" are
+        # the same empty list, and printing one message for both told a panel
+        # that a missing YOUTUBE_API_KEY was a fact about the product.
+        if failures:
+            print(f"\nCould not collect live evidence for {name!r} -- "
+                  f"{len(failures)} source(s) failed:")
+            for f in failures:
+                print(f"    {f}")
+            print("\nThis is a collection failure, NOT a finding about the "
+                  "product. Check YOUTUBE_API_KEY in .env and `opencli doctor`.")
+        else:
+            print(f"\nNo live opinion units found for {name!r}. "
+                  f"Both sources responded; neither has discussion of it.")
+        return
+
+    footer = ("[!] LIVE MODE: Amazon/Flipkart are static snapshots with no live\n"
+              "    query path (src/collect/live.py) -- this used Reddit + YouTube\n"
+              "    only. Nothing here was written to the database.")
+    if failures:
+        # Partial collection changes what the score MEANS -- a single-source
+        # assessment is not the same evidence base -- so it goes above the
+        # numbers, not into a log line already scrolled past.
+        footer = ("[!] PARTIAL: " + "; ".join(failures) + "\n"
+                  "    The assessment below rests on the remaining source only.\n"
+                  + footer)
+    _report(units, "Trust Assessment (LIVE)", f"Query: {name!r}",
+            footer=footer, video_meta=video_meta)
 
 
 def _load_catalogue() -> list[dict]:
@@ -204,10 +285,26 @@ def _resolve_or_exit(name: str) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Truthified AI trust assessment demo")
-    parser.add_argument("--product", help="product id to assess (e.g. B0XXXXXXXX)")
-    parser.add_argument("--name", help='product NAME, e.g. --name "boat airdopes 141"')
-    parser.add_argument("--all", action="store_true", help="assess every product")
+    # Mutually exclusive rather than first-one-wins. `--all --live "x"` used to
+    # run live and ignore --all silently; argparse now says so.
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--product", help="product id to assess (e.g. B0XXXXXXXX)")
+    mode.add_argument("--name", help='product NAME, e.g. --name "boat airdopes 141"')
+    mode.add_argument("--all", action="store_true", help="assess every product")
+    mode.add_argument("--live", help='assess by live query, no DB needed, '
+                      'e.g. --live "noise buds vs202"')
     args = parser.parse_args()
+
+    # `is not None`, not truthiness. `--live ""` used to fall through to the
+    # database path and assess counts[0][0] -- the most-reviewed product in the
+    # corpus -- presenting an unrelated product's trust score as the answer to
+    # what was typed. Assessing the wrong product confidently is the one
+    # failure this demo's resolver exists to prevent.
+    if args.live is not None:
+        if not args.live.strip():
+            raise SystemExit('--live needs a product name, e.g. --live "noise buds vs202"')
+        assess_live(args.live)
+        return
 
     session = SessionLocal()
     try:

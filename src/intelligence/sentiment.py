@@ -3,6 +3,7 @@ Sentiment inference using cardiffnlp/twitter-roberta-base-sentiment-latest.
 """
 
 from functools import lru_cache
+from typing import Sequence
 
 from transformers import pipeline
 
@@ -53,3 +54,52 @@ def analyze_sentiment_batch(texts: list[str], batch_size: int = 32) -> list[dict
         top_label = max(scores, key=scores.get)
         results.append({"label": top_label, "scores": scores})
     return results
+
+
+def apply_sentiment(units: Sequence, batch_size: int = 32) -> int:
+    """
+    Set sentiment_label/sentiment_scores directly on OpinionUnit objects.
+
+    run_sentiment_batch.py does this same computation but writes it into
+    UnitAnalysisRecord, for units read back from the database. This is the
+    same step for callers with no database row to write to (live collection,
+    src/collect/live.py) -- mirrors credibility.apply_credibility /
+    fake_detect.apply_fabrication / sponsorship.apply_sponsorship: a separate,
+    explicit step the caller runs, not a hidden default inside
+    compute_trust_score.
+
+    Existing values are never overwritten. Returns how many units were scored.
+
+    The two guards below are the ones the functions this mirrors already carry,
+    and they are here for the same reasons: fake_detect.apply_fabrication
+    filters on `getattr(u, "text", None)` because an empty/None text is a
+    TypeError inside the tokenizer, and absa/sponsorship catch AttributeError
+    on the write because a frozen unit must cost one skipped unit, not the
+    whole run. A live demo is the worst place to learn that difference.
+    """
+    to_score = [u for u in units
+                if getattr(u, "sentiment_label", None) is None
+                and getattr(u, "text", None)]
+    if not to_score:
+        return 0
+    n = 0
+    for i in range(0, len(to_score), batch_size):
+        batch = to_score[i : i + batch_size]
+        results = analyze_sentiment_batch([u.text for u in batch], batch_size=batch_size)
+        # zip() would truncate silently and leave the tail unscored while n
+        # under-reported it -- the caller would see a plausible number and a
+        # partially-scored corpus. A short result list is a bug in the
+        # pipeline, so say so.
+        if len(results) != len(batch):
+            raise RuntimeError(
+                f"sentiment pipeline returned {len(results)} results for "
+                f"{len(batch)} texts"
+            )
+        for u, r in zip(batch, results):
+            try:
+                u.sentiment_label = r["label"]
+                u.sentiment_scores = r["scores"]
+            except AttributeError:  # frozen/immutable objects
+                continue
+            n += 1
+    return n
