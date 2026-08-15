@@ -123,6 +123,16 @@ class OpinionUnitRecord(Base):
     # schema.py already gives: they saturate at different scales (100 vs 50)
     # and merging them would silently apply Amazon's calibration to YouTube.
     like_count = Column(Integer, nullable=True)
+    # Mirrors OpinionUnit.timestamp_inherited (schema.py) -- added 2026-08-14
+    # when Reddit became a live-cached 4th source (src/collect/reddit_live.py).
+    # Without this column, a unit's inherited-timestamp flag was lost on the
+    # round trip through Postgres: every comment in a reddit_opencli thread
+    # would come back from the database as if it had its OWN timestamp, and
+    # f5 would read a 25-comment thread as 25 independent arrivals -- exactly
+    # the fabricated-burstiness bug schema.py's own docstring describes.
+    # Nullable with a FALSE default so every pre-existing row (which never had
+    # an inherited timestamp) is unaffected.
+    timestamp_inherited = Column(Boolean, nullable=True, default=False)
     collected_at = Column(DateTime(timezone=True), server_default=func.now())
 
     analysis = relationship(
@@ -288,6 +298,12 @@ _MIGRATIONS = (
     # NULL on an already-nullable column is accepted and does nothing, so this
     # is safe to re-run. "timestamp" is quoted because it is a type name.
     'ALTER TABLE opinion_units ALTER COLUMN "timestamp" DROP NOT NULL',
+    # 2026-08-14, when Reddit became a live-cached source: see the column
+    # comment on OpinionUnitRecord.timestamp_inherited for why this cannot be
+    # left unset. DEFAULT FALSE backfills every existing row correctly, since
+    # no pre-existing source ever inherited a timestamp.
+    'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
+    "timestamp_inherited BOOLEAN DEFAULT FALSE",
 )
 
 

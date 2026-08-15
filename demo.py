@@ -33,14 +33,35 @@ from src.resolve import resolve_query
 from src.trust.score import compute_trust_score, explain
 
 
-def _to_opinion_units(session, product_id: str) -> list[OpinionUnit]:
+def _to_opinion_units(session, product_id: str, live_reddit: bool = True) -> list[OpinionUnit]:
     """
     Join evidence to its analysis and rebuild OpinionUnit objects.
 
     The trust module works on the shared OpinionUnit contract, never on ORM rows
     directly -- that is what lets the same code score live API evidence and
     database rows without a second implementation.
+
+    `live_reddit=True` (the default) means: before reading, make sure a live
+    Reddit search has been TRIED at least once for this product -- see
+    src/collect/reddit_live.py. Cached after the first call (a progress file
+    on disk, shared with the batch sweep), so this is a no-op on every
+    subsequent one for the same product. Both demo.assess() and the API's
+    _assess() call this function, which is what keeps Reddit-as-a-source
+    covered by the same "one scoring path" guarantee as everything else.
+
+    Callers that must stay fast and offline regardless pass False: the --all
+    sweep over every product (a live search per product would take hours,
+    not seconds) and the API's own test suite (which must not touch the
+    network or a real browser session).
     """
+    if live_reddit:
+        entry = next((p for p in _load_catalogue() if p.get("product_id") == product_id), None)
+        if entry:
+            from src.collect.reddit_live import ensure_reddit_collected
+
+            ensure_reddit_collected(session, product_id,
+                                     entry.get("canonical_title", ""), entry.get("brand"))
+
     rows = (
         session.query(OpinionUnitRecord, UnitAnalysisRecord)
         .outerjoin(UnitAnalysisRecord, OpinionUnitRecord.id == UnitAnalysisRecord.unit_id)
@@ -64,6 +85,11 @@ def _to_opinion_units(session, product_id: str) -> list[OpinionUnit]:
                 # unit, and the demo disagrees with the report on every
                 # YouTube-only product -- which is all of the India demo set.
                 like_count=row.like_count,
+                # Without THIS, every reddit_live.py unit comes back from the
+                # database looking like it has its own timestamp -- f5 would
+                # read a 25-comment thread as 25 independent arrivals. See
+                # OpinionUnitRecord.timestamp_inherited's column comment.
+                timestamp_inherited=bool(row.timestamp_inherited),
                 sentiment_label=analysis.sentiment_label if analysis else None,
                 sentiment_scores=analysis.sentiment_scores if analysis else None,
                 aspect_polarities=analysis.aspect_polarities if analysis else None,
@@ -315,7 +341,10 @@ def main():
         if args.all:
             scored = refused = 0
             for product_id, n in counts:
-                units = _to_opinion_units(session, product_id)
+                # live_reddit=False: a live search per product, times ~300
+                # products, is hours -- not a sweep, a batch collection run
+                # that belongs behind `python -m src.collect.reddit_opencli`.
+                units = _to_opinion_units(session, product_id, live_reddit=False)
                 result = compute_trust_score(units, n_iterations=200)
                 if result["refused"]:
                     refused += 1

@@ -81,9 +81,14 @@ class TestProduct:
             pytest.skip("product not in database")
         session = SessionLocal()
         try:
-            units = D._to_opinion_units(session, self.PID)
+            # live_reddit=False: this test must stay hermetic -- no network,
+            # no dependency on a real OpenCLI session.
+            units = D._to_opinion_units(session, self.PID, live_reddit=False)
         finally:
             session.close()
+        from src.intelligence import sentiment as sentiment_mod
+
+        sentiment_mod.apply_sentiment(units)
         credibility.apply_credibility(units)
         fake_detect.apply_fabrication(units)
         sponsorship.apply_sponsorship(units)

@@ -579,6 +579,41 @@ def per_aspect_divergence(credible: Sequence, aspects: Iterable[str]) -> dict[st
     return out
 
 
+def aspect_overall_distribution(
+    credible: Sequence, aspect: str, min_units: int = N_SRC
+) -> Optional[tuple[tuple[float, float, float], int]]:
+    """
+    ONE merged (positive, neutral, negative) distribution for an aspect,
+    pooled across every qualifying unit regardless of source -- the
+    single-set counterpart to source_sentiment_distributions.
+
+    per_aspect_divergence needs TWO sources clearing N_SRC each, which is why
+    it exists for a ceiling of 33 of 330 products (absa.py's own measured
+    number). Most products that mention an aspect at all still fail that gate
+    on ONE source alone. This function answers a narrower, more available
+    question -- "what does the evidence say about the battery", not "do our
+    two platforms agree about it" -- for a dashboard section that would
+    otherwise be blank for the other ~90% of products.
+
+    Returns (distribution, n_units), or None below `min_units` qualifying
+    units. Same N_SRC gate as everywhere else pooled evidence is thin.
+    """
+    entries = [(w, scores) for _, w, scores in _scored_units(credible, aspect)]
+    if len(entries) < min_units:
+        return None
+    wsum = sum(w for w, _ in entries)
+    if wsum <= 0:
+        return None
+    dist = [
+        sum(w * float(s.get(k, 0.0)) for w, s in entries) / wsum
+        for k in SENTIMENT_KEYS
+    ]
+    total = sum(dist)
+    if total <= 0:
+        return None
+    return tuple(v / total for v in dist), len(entries)
+
+
 # ======================================================================= f5
 def burstiness(timestamps: Sequence) -> Optional[float]:
     """

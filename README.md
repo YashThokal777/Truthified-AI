@@ -8,10 +8,14 @@ retrieval-grounded evidence assistant and a React dashboard.
 ## Status (2026-08-14)
 
 The pipeline runs end to end on a real corpus — **66,689 opinion units
-across 330 products** (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480;
-Reddit blocked from bulk collection by platform policy, see below) — through
-all six factors, the FastAPI backend, the React dashboard, and a
-retrieval-augmented evidence assistant. **839 tests pass.**
+across 330 products** (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480) — plus
+Reddit as a **live, cached fourth source**: the first time any product is
+viewed (CLI or dashboard), a live search runs through Agent Reach/OpenCLI
+(15-90s, throttled real browser session, not the sanctioned API — see
+below) and is written into the same database as the other three, so every
+view after that is an ordinary fast read. All six factors, the FastAPI
+backend, the React dashboard, and a retrieval-augmented evidence assistant.
+**848 tests pass.**
 
 **The project's headline validation result is a negative, and it is
 reported as one rather than concealed:** against three blind human
@@ -39,6 +43,7 @@ summary is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
 | Evidence assistant (RAG) | Built — ChromaDB + hard metadata pre-filter + abstention, `src/rag/` |
 | Dashboard | Built — FastAPI (`src/api/`) + React/Vite (`frontend/`) |
 | CLI demo | Built — database-backed (`--product` / `--name` / `--all`) and live ad hoc query (`--live`, Reddit + YouTube only, no DB write) |
+| Reddit (per-product) | Live, cached — `src/collect/reddit_live.py`, wired into every product view on both the CLI and the dashboard, first-view-pays-the-cost |
 
 ## Setup
 
@@ -82,11 +87,13 @@ REDDIT_*         = not needed for the live path (see below); the sanctioned
                    approval path (see reddit_research_proposal.md)
 ```
 
-Live Reddit queries (`demo.py --live`) go through
-[OpenCLI](https://github.com/jackwener/opencli) instead, driven through your
-own logged-in browser session rather than a key. Install it, connect its
-browser extension, and log into reddit.com, then verify with `opencli
-doctor`. This is a documented departure from `reddit_research_proposal.md`'s
+Reddit goes through [OpenCLI](https://github.com/jackwener/opencli) instead,
+driven through your own logged-in browser session rather than a key — for
+`demo.py --live`, and for every ordinary product view (CLI or dashboard),
+the first time that product is viewed. Install OpenCLI, connect its browser
+extension, and log into reddit.com, then verify with `opencli doctor`; if
+it's not connected, product views just proceed without Reddit rather than
+failing. This is a documented departure from `reddit_research_proposal.md`'s
 stated API-only commitment — see `src/collect/reddit_opencli.py`'s docstring
 for the reasoning and `data/reddit_opencli_PROVENANCE.md` for the record.
 
@@ -127,16 +134,19 @@ which products best show off which factors.
 ### Tests
 
 ```bash
-python -m pytest -q          # 839 tests
+python -m pytest -q          # 848 tests
 ```
 
 ## What's out of scope, and why
 
-- **Reddit is not bulk-collected.** The sanctioned Data API has no same-day
-  read-only script path; `src/collect/reddit_loader.py` is implemented and
-  tested (36 offline tests) and ready to switch on if that changes.
-  `demo.py --live` reaches Reddit ad hoc through OpenCLI instead — a
-  documented, deliberate departure, not a workaround for the same block.
+- **Reddit is not bulk-collected through the sanctioned Data API.** That API
+  has no same-day read-only script path; `src/collect/reddit_loader.py` is
+  implemented and tested (36 offline tests) and ready to switch on if that
+  changes. Every product still gets Reddit, though: `src/collect/reddit_live.py`
+  runs a live search through Agent Reach/OpenCLI the first time a product is
+  viewed (CLI or dashboard) and caches the result in Postgres from then on —
+  a documented, deliberate departure from the API-only path, not a
+  workaround for the same block.
 - **No generative LLM in the evidence assistant** — no LLM API key. The
   assistant (`src/rag/`) is retrieval-grounded: it quotes and cites the
   credible passages it finds and abstains when there aren't enough, rather

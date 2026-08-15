@@ -1,17 +1,28 @@
 import { useState, useEffect, useRef } from 'react'
 import Shader, { ShieldLogo } from './Shader.jsx'
+import Landing from './Landing.jsx'
+import { motion, useReducedMotion } from './motion-kit.jsx'
 
 // THE FRONTEND HOLDS NO SCORING LOGIC. Every number is computed by src/trust
 // and served by src/api/main.py.
 //
-// It also shows NOTHING THE SYSTEM CANNOT PRODUCE. The Stitch mockups included
-// a Reddit source chip (zero Reddit units exist — blocked by platform policy),
-// an "AI Confidence 91%" dial (no such quantity; there is a confidence
-// INTERVAL, which means the opposite), an Alternatives tab (no recommender,
-// FR33-34 descoped) and per-source progress bars (scoring is synchronous, ~2s).
-// Those are omitted rather than faked. For a project whose contribution is
-// measurement honesty, a facade over absent capabilities is the most damaging
-// thing this UI could do.
+// It also shows NOTHING THE SYSTEM CANNOT PRODUCE. The Stitch mockups this
+// design is drawn from included an "AI Confidence 91%" dial (no such
+// quantity exists; there is a confidence INTERVAL, which means the
+// opposite), an Alternatives tab (no recommender, FR33-34 descoped), and a
+// per-feature score out of 10 ("Battery +7.2") that reads as a verdict on
+// the PRODUCT rather than a description of the evidence -- NFR11 forbids
+// exactly that. Those are omitted rather than faked. Two other mockup
+// elements were rejected in an earlier pass and later built for real once
+// the reason for rejecting them stopped applying: a Reddit source chip
+// (rejected while Reddit carried zero data; built once src/collect/
+// reddit_live.py made it real) and per-source progress during analysis
+// (rejected while scoring was ~2s and animated bars would have been
+// theatre; see AnalysisProgress below for what changed). For a project
+// whose contribution is measurement honesty, a facade over absent
+// capabilities is the most damaging thing this UI could do -- but so is
+// refusing a real capability because a mockup once showed a fake version
+// of it first.
 
 const BANDS = {
   'Very trustworthy': 'good',
@@ -28,6 +39,68 @@ function Nav({ onHome }) {
         <ShieldLogo size={26} /><span>Truthified AI</span>
       </button>
       <span className="muted">330 products · 66,689 opinion units</span>
+    </div>
+  )
+}
+
+// Three-segment bar (positive/neutral/negative), never a single number --
+// collapsing to one figure is exactly what would turn "62% of mentions were
+// positive" into something that reads as a 6.2/10 product score, which is
+// the NFR11 line this section exists on the right side of.
+function SentimentBar({ dist, small }) {
+  const pos = Math.round((dist.positive ?? 0) * 100)
+  const neu = Math.round((dist.neutral ?? 0) * 100)
+  const neg = Math.max(0, 100 - pos - neu)
+  return (
+    <div className={`sentbar ${small ? 'sm' : ''}`}>
+      <i className="pos" style={{ width: `${pos}%` }} title={`${pos}% positive`} />
+      <i className="neu" style={{ width: `${neu}%` }} title={`${neu}% neutral`} />
+      <i className="neg" style={{ width: `${neg}%` }} title={`${neg}% negative`} />
+    </div>
+  )
+}
+
+// FR22 / the aspects list absa.py's docstring measures a ceiling for: what
+// the evidence says about specific product aspects, not a per-feature score.
+// `p.aspects` is only ever the aspects that cleared a real evidence
+// threshold (src/trust/factors.py's aspect_overall_distribution /
+// per_aspect_divergence) -- an aspect nobody said enough about is omitted,
+// not shown at zero, because zero would read as a negative finding rather
+// than an absence of evidence.
+function FeatureSentiment({ aspects, caveat }) {
+  if (!aspects || aspects.length === 0) return null
+  return (
+    <div className="card">
+      <div className="rowbetween">
+        <h3>Sentiment by feature</h3>
+        <span className="muted">what the evidence says, not a quality score</span>
+      </div>
+      {aspects.map(a => (
+        <div className="aspectrow" key={a.aspect}>
+          <div className="aspectname">{a.label}</div>
+          {a.mode === 'aggregate' ? (
+            <>
+              <SentimentBar dist={a.distribution} />
+              <div className="num" style={{ textAlign: 'right' }}>{a.n_units} mentions</div>
+            </>
+          ) : (
+            <>
+              <div className="aspectsources">
+                {Object.entries(a.distributions).map(([src, dist]) => (
+                  <div className="aspectsourcerow" key={src}>
+                    <span className="tag off">{src}</span>
+                    <SentimentBar dist={dist} small />
+                  </div>
+                ))}
+              </div>
+              <div className="num" style={{ textAlign: 'right' }}>
+                {(a.agreement * 100).toFixed(0)}% agreement
+              </div>
+            </>
+          )}
+        </div>
+      ))}
+      <p className="muted" style={{ marginTop: 14, fontSize: 12.5 }}>{caveat}</p>
     </div>
   )
 }
@@ -55,90 +128,6 @@ function ScoreRing({ value, band, size = 176 }) {
         </div>
         <div className="muted" style={{ fontSize: 12 }}>/ 100</div>
       </div>
-    </div>
-  )
-}
-
-function Landing({ onPick }) {
-  const [q, setQ] = useState('')
-  const [state, setState] = useState({})
-  const [browse, setBrowse] = useState(null)
-
-  useEffect(() => {
-    let ok = true
-    fetch('/api/products?limit=12').then(r => r.json())
-      .then(d => ok && setBrowse(d.products || [])).catch(() => {})
-    return () => { ok = false }
-  }, [])
-
-  async function go(e) {
-    e.preventDefault()
-    if (!q.trim()) return
-    setState({ loading: true })
-    try {
-      const d = await (await fetch(`/api/search?q=${encodeURIComponent(q)}`)).json()
-      if (d.resolved) onPick(d.product_id)
-      else setState({ candidates: d.candidates || [] })
-    } catch (err) { setState({ error: String(err) }) }
-  }
-
-  return (
-    <div className="fade">
-      <div className="hero">
-        <div className="pill"><b>Evidence</b> assessment, not product reviews</div>
-        <h1>How much can you trust<br />what these reviews tell you?</h1>
-        <p>Every review and comment across Amazon, Flipkart and YouTube — scored
-           on whether the evidence supports a conclusion, not on the product.</p>
-        <div className="searchwrap">
-          <form className="searchbar" onSubmit={go}>
-            <input value={q} onChange={e => setQ(e.target.value)}
-                   placeholder="Try “boat rockerz 255 pro”…" aria-label="Product name" />
-            <button className="primary" type="submit" disabled={state.loading}>
-              {state.loading ? 'Assessing…' : 'Assess'}
-            </button>
-          </form>
-        </div>
-      </div>
-
-      {state.error && <div className="card"><p className="bad">{state.error}</p></div>}
-
-      {state.candidates && (
-        <div className="card fade">
-          <h3>Not resolved to a single product</h3>
-          {state.candidates.length === 0
-            ? <p className="muted">Nothing in the catalogue matches. The corpus is 330
-                consumer-electronics products; anything outside it cannot be assessed.</p>
-            : <>
-                <p className="muted">Closest matches — pick one, or refine the name.</p>
-                <div className="grid" style={{ marginTop: 14 }}>
-                  {state.candidates.map(c => (
-                    <button className="tile" key={c.product_id}
-                            onClick={() => onPick(c.product_id)}>
-                      <div className="t">{c.title || c.product_id}</div>
-                      <div className="n">{c.method}
-                        {c.score != null && ` · ${c.score.toFixed(2)}`}</div>
-                    </button>
-                  ))}
-                </div>
-              </>}
-        </div>
-      )}
-
-      {browse?.length > 0 && (
-        <div className="card">
-          <div className="rowbetween">
-            <h3>Most evidence available</h3><span className="muted">click to assess</span>
-          </div>
-          <div className="grid">
-            {browse.map(p => (
-              <button className="tile" key={p.product_id} onClick={() => onPick(p.product_id)}>
-                <div className="t">{p.title || p.product_id}</div>
-                <div className="n">{p.n_units.toLocaleString()} opinion units</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   )
 }
@@ -256,24 +245,95 @@ function Units({ productId, factor }) {
 
 const TABS = ['Overview', 'Evidence', 'Chat', 'Sources']
 
+// Real per-stage progress from GET /api/product/{id}/assess-stream (Server-
+// Sent Events) -- src/api/main.py's _assess_events docstring is the honesty
+// argument for why this exists now where an earlier pass rejected the
+// mockup's version of it. Every label/status pair below corresponds to an
+// event the backend only sends when that state is actually true.
+const STAGE_LIST = [
+  { key: 'evidence', label: 'Existing evidence (Amazon · Flipkart · YouTube)' },
+  { key: 'reddit', label: 'Reddit, live via Agent Reach' },
+  { key: 'sentiment', label: 'Sentiment analysis' },
+  { key: 'analysis', label: 'Credibility, fabrication & sponsorship checks' },
+  { key: 'scoring', label: 'Computing Trust Score' },
+]
+
+function stageStatusText(key, s) {
+  if (!s) return 'Queued'
+  if (key === 'evidence' && s.status === 'done') {
+    const parts = Object.entries(s.counts || {}).map(([src, n]) => `${src} ${n}`)
+    return parts.length ? parts.join(' · ') : 'none yet'
+  }
+  if (key === 'reddit') {
+    if (s.status === 'collecting') return 'Searching live — up to 90s on a first view…'
+    if (s.status === 'cached') return 'Already cached from an earlier view'
+    if (s.status === 'done') return `${s.n} new unit${s.n === 1 ? '' : 's'} found`
+    if (s.status === 'unavailable') return 'Not reachable this time'
+  }
+  if (s.status === 'running') return 'Running…'
+  if (s.status === 'done') return 'Complete'
+  return 'Queued'
+}
+
+function AnalysisProgress({ stages }) {
+  return (
+    <div className="card fade">
+      <h3>Assessing the evidence</h3>
+      <p className="muted" style={{ marginBottom: 4 }}>
+        Real progress, not a fixed wait. Most of this is near-instant; the
+        exception is a first-time Reddit search, which is a throttled live
+        browser session (Agent Reach/OpenCLI), not an API call.
+      </p>
+      {STAGE_LIST.map(({ key, label }) => {
+        const s = stages[key]
+        const status = s?.status || 'queued'
+        const running = status === 'running' || status === 'collecting'
+        const done = ['done', 'cached', 'unavailable'].includes(status)
+        return (
+          <div className="progressrow" key={key}>
+            <div className="rowbetween">
+              <span className="fname">{label}</span>
+              <span className="muted">{stageStatusText(key, s)}</span>
+            </div>
+            <div className={`progbar ${running ? 'running' : ''} ${done ? 'done' : ''}`}>
+              <i />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function Assessment({ productId, onBack }) {
   const [p, setP] = useState(null)
   const [err, setErr] = useState(null)
+  const [stages, setStages] = useState({})
   const [tab, setTab] = useState('Overview')
   const [factor, setFactor] = useState(null)
+  const reducedMotion = useReducedMotion()
 
   useEffect(() => {
-    let ok = true; setP(null); setErr(null); setTab('Overview')
-    fetch(`/api/product/${productId}`)
-      .then(async r => { if (!r.ok) throw new Error((await r.json()).detail || r.statusText)
-                         return r.json() })
-      .then(d => ok && setP(d)).catch(e => ok && setErr(String(e.message || e)))
-    return () => { ok = false }
+    setP(null); setErr(null); setStages({}); setTab('Overview')
+    let done = false
+    const es = new EventSource(`/api/product/${productId}/assess-stream`)
+    es.onmessage = (e) => {
+      let msg
+      try { msg = JSON.parse(e.data) } catch { return }
+      if (msg.stage === 'error') { done = true; setErr(msg.detail); es.close(); return }
+      if (msg.stage === 'complete') { done = true; setP(msg.result); es.close(); return }
+      setStages(s => ({ ...s, [msg.stage]: msg }))
+    }
+    es.onerror = () => {
+      es.close()
+      if (!done) setErr('Lost connection to the analysis stream.')
+    }
+    return () => { done = true; es.close() }
   }, [productId])
 
   if (err) return <div className="card fade"><p className="bad">{err}</p>
     <button className="ghost" onClick={onBack}>← back</button></div>
-  if (!p) return <div className="card"><p className="muted">Scoring the evidence…</p></div>
+  if (!p) return <AnalysisProgress stages={stages} />
 
   const shown = p.factors.filter(f => f.available)
     .sort((a, b) => b.contribution - a.contribution)
@@ -312,7 +372,14 @@ function Assessment({ productId, onBack }) {
       <div className="tabs">
         {TABS.map(t => (
           <button key={t} className={`tab ${tab === t ? 'on' : ''}`}
-                  onClick={() => { setTab(t); setFactor(null) }}>{t}</button>
+                  onClick={() => { setTab(t); setFactor(null) }}>
+            {t}
+            {tab === t && (
+              <motion.div className="tabline" layoutId="tabline"
+                          transition={reducedMotion ? { duration: 0 }
+                            : { type: 'spring', damping: 1, stiffness: 220, mass: 0.7 }} />
+            )}
+          </button>
         ))}
       </div>
 
@@ -440,6 +507,8 @@ function Assessment({ productId, onBack }) {
               )}
             </div>
           </div>
+
+          <FeatureSentiment aspects={p.aspects} caveat={p.aspects_caveat} />
         </>
       ))}
 
@@ -475,9 +544,13 @@ function Assessment({ productId, onBack }) {
             </div>
           ))}
           <p className="muted" style={{ marginTop: 14 }}>
-            Reddit is implemented and tested but carries no data: its API returned
-            HTTP 403 to our research user-agent, and we did not work around an
-            access control the platform chose to apply.
+            Reddit is collected live, through Agent Reach/OpenCLI rather than the
+            sanctioned Data API — that API returned HTTP 403 to our research
+            user-agent, and we did not work around an access control the platform
+            chose to apply. The first time any product is viewed, a live Reddit
+            search runs for it (15-90s, throttled real browser session) and the
+            results are cached here from then on — which is why some products
+            don't list Reddit above yet: not blocked, just not yet viewed.
           </p>
           <h3 style={{ marginTop: 22 }}>What each factor means — and its limits</h3>
           {p.factors.map(f => (
@@ -499,12 +572,22 @@ export default function App() {
   const [pid, setPid] = useState(null)
   return (
     <>
-      <Shader />
-      <div className="wrap">
-        <Nav onHome={() => setPid(null)} />
-        {pid ? <Assessment productId={pid} onBack={() => setPid(null)} />
-             : <Landing onPick={setPid} />}
-      </div>
+      {/* The violet/blue shader is the dashboard's identity, not the landing
+          page's -- Landing carries its own near-black, non-violet background
+          (see .story in index.css), so it stays off until a product is
+          picked. */}
+      {pid && <Shader />}
+      {pid ? (
+        <div className="wrap">
+          <Nav onHome={() => setPid(null)} />
+          <Assessment productId={pid} onBack={() => setPid(null)} />
+        </div>
+      ) : (
+        <>
+          <div className="wrap"><Nav onHome={() => setPid(null)} /></div>
+          <Landing onPick={setPid} />
+        </>
+      )}
     </>
   )
 }
