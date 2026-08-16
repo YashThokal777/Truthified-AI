@@ -209,6 +209,7 @@ class EvidenceIndex:
         if not doc or not self.units:
             return []
         qvec = self._embed(doc)
+        qterms = set(doc)
 
         scored = []
         if self._col is not None:
@@ -220,13 +221,26 @@ class EvidenceIndex:
                 # even if someone later indexes everything.
                 where={"retrievable": True})
             for idx, dist in zip(res["ids"][0], res["distances"][0]):
-                scored.append((1.0 - float(dist), self.units[int(idx)]))
+                i = int(idx)
+                scored.append((1.0 - float(dist), self.units[i], self._docs[i]))
         else:
             for u, d in zip(self.units, self._docs):
                 v = self._embed(d)
-                scored.append((sum(a * b for a, b in zip(qvec, v)), u))
+                scored.append((sum(a * b for a, b in zip(qvec, v)), u, d))
 
-        scored = [p for p in scored if p[0] >= min_similarity]
+        # LEXICAL COROBORATION, not cosine alone. EMBED_DIM is 512 -- a sparse
+        # query (one or two terms) occupies very few of those buckets, and a
+        # totally unrelated document can collide into the SAME bucket via one
+        # of ITS terms and score a high cosine with zero real relevance.
+        # Verified live: the query "xyzabc123" (not a real word) scored a
+        # PERFECT 1.0 against "very satisfied for me", and "hi" outranked a
+        # unit that literally contains the word "hi" with an unrelated one.
+        # Requiring at least one query token to appear verbatim in the
+        # passage is a guarantee cosine cannot make and real overlap always
+        # can; every genuine match already observed on this corpus clears it,
+        # so this filters collision artefacts, not real answers.
+        scored = [(sim, u) for sim, u, d in scored
+                  if sim >= min_similarity and qterms & set(d)]
         scored.sort(key=lambda p: -p[0])
         out = []
         for sim, u in scored[:k]:

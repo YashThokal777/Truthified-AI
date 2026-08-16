@@ -99,8 +99,27 @@ class TestProduct:
         """
         A refusal is the system working, not failing. Returning 4xx would let a
         frontend render the project's most defensible behaviour as a crash.
+
+        Finds a currently-refused product at run time rather than hardcoding
+        one -- a hardcoded id is exactly the kind of thing live Reddit
+        collection (src/collect/reddit_live.py) invalidates by design: a
+        product refused today can clear N_MIN the next time anyone views it.
+        This test broke that way once already (IN-PTRON-BASSBUDSDUO, 17 -> 26
+        units after a Reddit backfill) and should not be able to again.
         """
-        r = client.get("/api/product/IN-PTRON-BASSBUDSDUO")
+        from src.db.models import SessionLocal
+        import demo as D
+
+        session = SessionLocal()
+        try:
+            counts = D._product_counts(session)
+        finally:
+            session.close()
+        refused_pid = next((pid for pid, n in counts if n < 20), None)
+        if refused_pid is None:
+            pytest.skip("no refused product in the current corpus")
+
+        r = client.get(f"/api/product/{refused_pid}")
         if r.status_code == 404:
             pytest.skip("product not in database")
         assert r.status_code == 200

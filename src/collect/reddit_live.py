@@ -37,6 +37,18 @@ WHY ROW IDS ARE COMPUTED HERE, NOT VIA src.db.load.row_id
     per comment even when author and timestamp are not, and touches nothing
     already on disk.
 
+    THIS ONLY MOVES THE PROBLEM ONE LEVEL DOWN, AND THAT LEVEL IS HANDLED
+    BELOW. opinion_units carries its OWN unique constraint,
+    uq_opinion_unit_identity on (product_id, author_hash, timestamp),
+    independent of the primary key. Giving two same-author-same-timestamp
+    comments different ids stops them colliding on `id` -- it does nothing
+    about THAT constraint, which still rejects the second row outright.
+    Confirmed live (IN-CROMPTON-DAC75, two different replies from one
+    author in one thread): the id fix alone traded a silent drop for an
+    unhandled IntegrityError that crashed the whole assess-stream request.
+    See the INSERT below for the actual fix and the reason the loss it still
+    accepts is honest rather than a bug.
+
 WHAT "ATTEMPTED" MEANS, AND WHY IT IS THE SAME FILE THE BATCH SWEEP USES
     data/reddit_opencli_progress.json, exactly as written by
     `python -m src.collect.reddit_opencli`. A product marked attempted there
@@ -108,34 +120,50 @@ def ensure_reddit_collected(session, product_id: str, title: str, brand: str | N
         logger.warning("reddit search failed for %s: %s", product_id, error)
         return 0
 
+    # "Attempted" is recorded AFTER the write below completes, not here. It
+    # used to be set immediately once the search succeeded -- which meant an
+    # exception during the insert (see below) left the product marked
+    # attempted with ZERO rows actually landed: silent, permanent, and worse
+    # than the failure this whole function exists to avoid, because nothing
+    # about the product page would ever indicate Reddit was missing evidence
+    # rather than genuinely having none. Confirmed live on IN-CROMPTON-DAC75.
+    inserted = 0
+    if units:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        for unit in units:
+            row = {
+                "id": _reddit_row_id(unit),
+                "product_id": unit.product_id,
+                "source": unit.source,
+                "text": unit.text,
+                "text_hash": _normalised_text_hash(unit.text),
+                "timestamp": unit.timestamp,
+                "author_hash": unit.author_hash,
+                "rating": unit.rating,
+                "source_url": unit.source_url,
+                "verified_purchase": unit.verified_purchase,
+                "helpful_vote": unit.helpful_vote,
+                "like_count": unit.like_count,
+                "timestamp_inherited": unit.timestamp_inherited,
+            }
+            stmt = pg_insert(OpinionUnitRecord).values(**row)
+            # NO index_elements. A bare ON CONFLICT DO NOTHING skips a row on
+            # ANY unique-constraint violation, not just one named index --
+            # needed because _reddit_row_id's per-text id stops two
+            # same-author-same-timestamp comments colliding on `id`, but
+            # opinion_units' OWN uq_opinion_unit_identity constraint on
+            # (product_id, author_hash, timestamp) still rejects the second
+            # one regardless of id. That row is still not stored -- a real,
+            # narrow loss, and not fixable without inventing a timestamp
+            # OpenCLI never gave (schema.py's own rule against exactly that)
+            # -- but it is now a silent, safe skip instead of a crash that
+            # takes the whole assess-stream request down with it.
+            stmt = stmt.on_conflict_do_nothing()
+            inserted += session.execute(stmt).rowcount
+        session.commit()
+
     attempted.add(product_id)
     save_progress(attempted)
-
-    if not units:
-        return 0
-
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-    inserted = 0
-    for unit in units:
-        row = {
-            "id": _reddit_row_id(unit),
-            "product_id": unit.product_id,
-            "source": unit.source,
-            "text": unit.text,
-            "text_hash": _normalised_text_hash(unit.text),
-            "timestamp": unit.timestamp,
-            "author_hash": unit.author_hash,
-            "rating": unit.rating,
-            "source_url": unit.source_url,
-            "verified_purchase": unit.verified_purchase,
-            "helpful_vote": unit.helpful_vote,
-            "like_count": unit.like_count,
-            "timestamp_inherited": unit.timestamp_inherited,
-        }
-        stmt = pg_insert(OpinionUnitRecord).values(**row)
-        stmt = stmt.on_conflict_do_nothing(index_elements=["id"])
-        inserted += session.execute(stmt).rowcount
-    session.commit()
     logger.info("live reddit: %d new unit(s) for %s", inserted, product_id)
     return inserted

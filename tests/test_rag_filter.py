@@ -129,6 +129,43 @@ class TestAbstention:
         assert retrieve([], "anything")["abstained"] is True
 
 
+class TestLexicalCorroboration:
+    """
+    Regression for a real bug: EMBED_DIM (512) is small enough that a sparse
+    query -- "hi", a single word, gibberish -- occupies very few hash
+    buckets, and an UNRELATED document can collide into the same bucket via
+    one of its own terms and score a high cosine with zero actual relevance.
+
+    Verified live against the real corpus before this fix: the query
+    "xyzabc123" (not a real word, appears nowhere) scored a PERFECT 1.0
+    against "very satisfied for me", and "hi" outranked the one unit that
+    literally contains the word "hi" with three unrelated ones. Retrieval
+    must never return a passage that shares NO token with the query, however
+    high the hashed cosine claims it is.
+    """
+
+    def test_a_nonword_query_returns_nothing_however_much_evidence_exists(self):
+        units = [U("very satisfied for me, love this product", phi=0.0, day=i)
+                 for i in range(30)]
+        got = retrieve(units, "xyzabc123 plonk", k=10)
+        assert got["passages"] == []
+        assert got["abstained"] is True
+
+    def test_single_word_queries_with_real_overlap_still_work(self):
+        """The fix must not overcorrect: "battery" alone is a legitimate
+        question and must still retrieve the unit that discusses it."""
+        got = retrieve([U(BATTERY, phi=0.0)], "battery")
+        assert got["abstained"] is False
+        assert got["passages"]
+
+    def test_no_passage_is_returned_without_sharing_a_token_with_the_query(self):
+        units = [U("the case is a nice colour and arrived quickly", phi=0.0, day=1),
+                 U(BATTERY, phi=0.0, day=2)]
+        got = retrieve(units, "battery")
+        texts = [p["text"] for p in got["passages"]]
+        assert all("battery" in t.lower() for t in texts)
+
+
 class TestAnswer:
     def test_cites_the_units_it_used(self):
         units = [U(BATTERY, phi=0.0)]
