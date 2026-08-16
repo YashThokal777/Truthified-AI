@@ -771,3 +771,54 @@ class TestOffTopicVideosAreSkippedBeforeSpendingQuota:
                      "author_channel_id": "UC1",
                      "published_at": "2024-03-15T10:23:45Z"}]})
         assert len(collect_for_product(client, "P1", "q")) == 1
+
+    def test_an_off_topic_title_the_console_cannot_encode_does_not_crash_the_run(
+            self, monkeypatch):
+        """
+        Regression: a real off-topic video title containing an emoji
+        (U+1F525) killed a live 50-product run on product 1 -- Windows'
+        default console codepage (cp1252) cannot encode it, and the skip
+        notice's bare print() took the whole collection down with an
+        UnicodeEncodeError, not just that one product.
+        """
+        monkeypatch.setattr("src.collect.youtube_loader.REQUEST_SLEEP", 0)
+
+        class Cp1252Stdout:
+            encoding = "cp1252"
+
+            def write(self, s):
+                # A real cp1252 stdout would raise exactly like the live bug
+                # did; encoding here re-creates that check without needing a
+                # real Windows console in CI.
+                s.encode("cp1252")
+
+            def flush(self):
+                pass
+
+        monkeypatch.setattr("sys.stdout", Cp1252Stdout())
+        client = FakeYouTubeClient(
+            [("v1", "Unboxing my new phone \U0001f525\U0001f525 SO HYPED")],
+            {"v1": [{"id": "c1", "text": "irrelevant comment",
+                     "author_channel_id": "UC1",
+                     "published_at": "2024-03-15T10:23:45Z"}]})
+        # Must not raise, and the off-topic video must still be skipped
+        # (i.e. the encoding fix did not accidentally relax the relevance
+        # check itself).
+        units = collect_for_product(client, "P1", "aupet cat bowl review",
+                                    product_title="AUPET Cute Wish Cat Ceramic Bowl",
+                                    brand="AUPET")
+        assert units == []
+
+
+class TestConsoleSafe:
+    def test_replaces_characters_the_target_encoding_cannot_represent(self):
+        from src.collect.youtube_loader import _console_safe
+
+        out = _console_safe("Unboxing \U0001f525 review", encoding="cp1252")
+        assert "\U0001f525" not in out
+        assert "Unboxing" in out and "review" in out
+
+    def test_leaves_representable_text_unchanged(self):
+        from src.collect.youtube_loader import _console_safe
+
+        assert _console_safe("Plain ASCII title", encoding="cp1252") == "Plain ASCII title"

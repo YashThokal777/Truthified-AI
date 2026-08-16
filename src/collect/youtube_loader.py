@@ -65,6 +65,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,6 +75,24 @@ from src.preprocess.language import looks_english
 from src.preprocess.schema import OpinionUnit
 from src.preprocess.textnorm import SPEC_TOKEN_RE
 from src.preprocess.textnorm import squash as _shared_squash
+
+def _console_safe(text: str, encoding: Optional[str] = None) -> str:
+    """
+    A video title from the API is arbitrary Unicode -- emoji included, and
+    real review-video titles use them constantly. Windows' default console
+    codepage (cp1252 on this machine) cannot encode most of them, and a bare
+    print() crashes the whole collection run on whichever product's video
+    happens to have one. Confirmed live: 50 phones queued, dead on product 1
+    over a single U+1F525 in a video title. Replacing what the console can't
+    show loses nothing that matters here -- this is a progress log line, not
+    stored data; the real title is unaffected wherever it is actually kept.
+
+    `encoding` is only ever overridden by tests; production always reads the
+    real console's encoding.
+    """
+    encoding = encoding or getattr(sys.stdout, "encoding", None) or "utf-8"
+    return text.encode(encoding, errors="replace").decode(encoding, errors="replace")
+
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 YOUTUBE_CACHE = DATA_DIR / "youtube_cache.jsonl"
@@ -616,7 +635,8 @@ def collect_for_product(client, product_id: str, query: str,
             # Skipped BEFORE fetch_comments, which is the entire point: the
             # comment call is what the quota is spent on, and a video about a
             # different subject contributes only noise to f4.
-            print(f"    skipped off-topic video {video_id}: {video['title'][:60]!r}")
+            print(f"    skipped off-topic video {video_id}: "
+                  f"{_console_safe(video['title'][:60])!r}")
             continue
         for c in fetch_comments(client, video_id, max_comments):
             if is_noise(c["text"]) or not c.get("published_at"):

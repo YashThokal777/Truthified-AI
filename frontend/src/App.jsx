@@ -38,7 +38,7 @@ function Nav({ onHome }) {
       <button className="brand" onClick={onHome}>
         <ShieldLogo size={26} /><span>Truthified AI</span>
       </button>
-      <span className="muted">330 products · 66,689 opinion units</span>
+      <span className="muted">380 products · 77,524 opinion units</span>
     </div>
   )
 }

@@ -70,7 +70,7 @@ function AssessSearch({ onPick }) {
         <div className="card">
           <h3>Not resolved to a single product</h3>
           {state.candidates.length === 0
-            ? <p className="muted">Nothing in the catalogue matches. The corpus is 330
+            ? <p className="muted">Nothing in the catalogue matches. The corpus is 380
                 consumer-electronics products; anything outside it cannot be assessed.</p>
             : <>
                 <p className="muted">Closest matches — pick one, or refine the name.</p>
@@ -308,11 +308,11 @@ export default function Landing({ onPick }) {
         <div className="storyhead center" data-reveal>The evidence base</div>
         <div className="statgrid">
           <div className="stat" data-reveal>
-            <div className="statnum" data-counter="330">0</div>
+            <div className="statnum" data-counter="380">0</div>
             <div className="muted">products assessed</div>
           </div>
           <div className="stat" data-reveal>
-            <div className="statnum" data-counter="66689">0</div>
+            <div className="statnum" data-counter="77524">0</div>
             <div className="muted">opinion units scored</div>
           </div>
           <div className="stat" data-reveal>
@@ -320,12 +320,12 @@ export default function Landing({ onPick }) {
             <div className="muted">structurally distinct sources</div>
           </div>
           <div className="stat" data-reveal>
-            <div className="statnum" data-counter="839">0</div>
+            <div className="statnum" data-counter="864">0</div>
             <div className="muted">automated tests passing</div>
           </div>
         </div>
         <p className="muted center source-split" data-reveal>
-          Amazon 52,000 · Flipkart 7,209 · YouTube 7,480 · Reddit joins live on
+          Amazon 51,344 · Flipkart 6,667 · YouTube 11,462 · Reddit joins live on
           first view of each product, through Agent Reach/OpenCLI rather than
           the sanctioned API, and is cached from then on (see the dashboard's
           Sources tab)
