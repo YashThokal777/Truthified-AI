@@ -144,6 +144,20 @@ def opinion_unit_from_cache_dict(d: dict) -> OpinionUnit:
         #     nothing varied, so the bootstrap returned the point estimate
         #     twice. All 13 affected products were the India demo set.
         like_count=d.get("like_count"),
+        # Transcript-only fields. Read here, in the SHARED reader, for exactly
+        # the reason the like_count note above documents: a field written by a
+        # collector but dropped by this function is silently absent from every
+        # eval tool, and the resulting flatness reads as a property of the data
+        # rather than a bug. sentiment_label/scores are carried too because
+        # transcript units are scored per-passage at build time (see
+        # transcript_evidence.py on the 512-token truncation that forces it),
+        # and re-scoring the concatenated text here would undo that.
+        sentiment_label=d.get("sentiment_label"),
+        sentiment_scores=d.get("sentiment_scores"),
+        video_sponsored=d.get("video_sponsored"),
+        transcript_passages=d.get("transcript_passages"),
+        transcript_dropped=d.get("transcript_dropped"),
+        sponsorship_disclosure=d.get("sponsorship_disclosure"),
     )
 
 

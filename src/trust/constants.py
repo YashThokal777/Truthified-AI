@@ -17,20 +17,47 @@ SEED = 20260726  # HOW: fixed so identical evidence always gives identical outpu
 #   V = availability of verification signals (verified purchase, account age, karma)
 #   T = traceability of author history
 #
-#   source   | M    | V    | T    | raw    | lambda
-#   amazon   | 1.00 | 0.70 | 0.30 | 0.3333 | 0.500
-#   youtube  | 0.70 | 0.40 | 0.50 | 0.4000 | 0.563
-#   reddit   | 0.30 | 0.90 | 1.00 | 0.8667 | 1.000
+#   source                        | M    | V    | T    | raw    | lambda
+#   amazon                        | 1.00 | 0.70 | 0.30 | 0.3333 | 0.500
+#   youtube (comments)            | 0.70 | 0.40 | 0.50 | 0.4000 | 0.563
+#   youtube_transcript, disclosed | 1.00 | 0.80 | 0.90 | 0.5667 | 0.719
+#   youtube_transcript, clean     | 0.40 | 0.80 | 0.90 | 0.7667 | 0.906
+#   reddit                        | 0.30 | 0.90 | 1.00 | 0.8667 | 1.000
 #
 # The [0.5, 1.0] floor is deliberate: Amazon supplies most of the volume and the
 # richest text, so silencing it would be worse than the bias it carries.
 # Quotable: one Reddit comment carries the weight of two Amazon reviews.
+#
+# WHY A TRANSCRIPT OUTRANKS BOTH AMAZON AND ITS OWN COMMENT SECTION
+#   V = 0.80: the reviewer is on the record, on camera, under their own name --
+#       far more verifiable than an anonymous marketplace account.
+#   T = 0.90: a channel carries a full public history of prior reviews, which is
+#       the strongest author traceability any source here offers short of Reddit
+#       karma.
+#   M = 0.40 when nothing indicates sponsorship. NOT lower: a creator still has
+#       affiliate income and future deals riding on the relationship, so this is
+#       "less incentive than a marketplace seller", never "no incentive".
+#   M = 1.00 once sponsorship is disclosed -- the same ceiling Amazon carries,
+#       because at that point the evidence IS commercially compensated. It still
+#       counts, at 0.719; disclosure is handled by discounting, not deletion.
+#
+# THESE THREE NUMBERS ARE JUDGEMENT CALLS, exactly like every other row in this
+# table, and the paper must say so. They are argued, documented and consistent
+# with the existing rubric -- they are not measurements, and no experiment in
+# this project has validated them.
 LAMBDA = {
     "amazon": 0.500,
     "flipkart": 0.500,
     "youtube": 0.563,
+    "youtube_transcript": 0.906,  # the CLEAN case; see LAMBDA_TRANSCRIPT_DISCLOSED
     "reddit": 1.000,
 }
+
+# Applied instead of LAMBDA["youtube_transcript"] when the creator disclosed a
+# commercial relationship. Lives here rather than as a second LAMBDA key because
+# it is the SAME source with a different property, and factors.source_weight is
+# the one place that distinction is resolved.
+LAMBDA_TRANSCRIPT_DISCLOSED = 0.719
 
 SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
     "amazon": {"M": 1.00, "V": 0.70, "T": 0.30},
@@ -43,6 +70,9 @@ SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
     # here as a lower weight.
     "flipkart": {"M": 1.00, "V": 0.70, "T": 0.30},
     "youtube": {"M": 0.70, "V": 0.40, "T": 0.50},
+    # The clean case. The disclosed variant (M = 1.00) is not a separate source
+    # and so has no row here; see LAMBDA_TRANSCRIPT_DISCLOSED.
+    "youtube_transcript": {"M": 0.40, "V": 0.80, "T": 0.90},
     "reddit": {"M": 0.30, "V": 0.90, "T": 1.00},
 }
 
@@ -50,6 +80,12 @@ SOURCE_RUBRIC = {  # kept for the report and for E7 sensitivity analysis
 TAU_FAB = 0.50    # HOW: F1-optimal on the calibration split. Credible-subset cut.
 TAU_RET = 0.30    # HOW: smallest tau giving precision(genuine) >= 0.95 -> measured 0.9975
 TAU_PROMO = 0.50  # UNFITTED. See below -- this is a nominal value, not a result.
+TAU_RELEVANCE = 0.50  # UNFITTED, same status as TAU_PROMO -- see relevance.py's
+                       # own module docstring for the honest precision/recall
+                       # measured on its small developer-labelled dev set. Not
+                       # F1-optimal on anything; a nominal midpoint, symmetric
+                       # with TAU_FAB/TAU_PROMO, until a larger dev set justifies
+                       # fitting it properly.
 
 # TAU_FAB and TAU_RET differ because the costs differ. In scoring, wrongly
 # dropping a genuine review and wrongly keeping a fake one are roughly equally
@@ -104,6 +140,57 @@ F_MIN = 3   # Minimum factors that must be COMPUTABLE before a score is issued.
 # --------------------------------------------------------------- factor shape
 D0 = 0.35     # HOW: JS-distance decay in f4. Gives f4 = 0.66 / 0.46 / 0.24 at
               # mild / moderate / strong disagreement. See WHY_NOT_1_MINUS_JSD.
+
+# f4's baseline-calibration term -- see F4_BASELINE_PAIR_DISTANCE just below
+# for what this corrects and F4_BASELINE_PROVENANCE.md-equivalent reasoning
+# inline in that constant's own comment. Kept as a separate name from D0
+# rather than folded into it: D0 is a chosen decay shape (WHY_NOT_1_MINUS_
+# JSD), this is a MEASURED per-pair offset subtracted before that shape is
+# applied, and conflating a design choice with a measurement in one number
+# would make a future re-measurement of either one silently touch both.
+F4_BASELINE_PAIR_DISTANCE = {
+    # Measured 2026-08-27 on the 84 (of 111) f4-eligible products in the
+    # historical amazon.com/flipkart/youtube research corpus (data/, loaded
+    # via src.data.audit._load_corpus) that cleared source_direction_
+    # distributions' own min_effective gate on 2+ sources.
+    #
+    # WHAT THIS IS CORRECTING. Even between two sources that agreed
+    # PERFECTLY about a product, the platform-level selection effect alone
+    # -- a purchase-gated, review-economy marketplace reads structurally
+    # more positive than an open comment section -- produces a nonzero JS
+    # distance. Uncorrected, f4 charges every product roughly this same
+    # amount for existing on two different platforms, which is not a
+    # property of the PRODUCT and should not read as disagreement about it.
+    #
+    #   amazon   corpus-wide direction dist: pos=0.768 neg=0.232 (n=74)
+    #   flipkart corpus-wide direction dist: pos=0.775 neg=0.225 (n=10)
+    #   youtube  corpus-wide direction dist: pos=0.668 neg=0.332 (n=84)
+    #
+    # NOT THE SAME FINDING AS THE NEUTRAL-RATE ONE ABOVE THIS (correlation
+    # -0.032, a pure platform constant). Positive-share correlates across
+    # the 74 matched amazon/youtube products at Pearson 0.365 (Spearman
+    # rho 0.335, p=0.0035) -- real product-level signal survives, and this
+    # constant does NOT remove that correlation. What it removes is the
+    # mean ~0.10 GAP that sits on top of it (mean(amazon_pos - youtube_pos)
+    # = 0.100, sd 0.180): confirmed live, subtracting it shifts every
+    # product's f4 (median 0.684 -> 0.895 on this corpus) while preserving
+    # rank order almost exactly (Spearman rho 0.98 against the uncorrected
+    # values) -- this is a ceiling-effect correction, not a re-ranking.
+    #
+    # HONEST LIMIT: because it is a near-monotonic rescaling, this mostly
+    # will NOT by itself move a Spearman-based validation figure computed
+    # against human judgement -- it corrects f4's absolute VALIDITY (what a
+    # given score level actually means), which is a real methodological
+    # fix, but is a different claim from "explains the E6 null result".
+    #
+    # REDDIT IS NOT MEASURED. It postdates this corpus. Any pair naming
+    # "reddit" is deliberately absent from this dict and gets baseline 0.0
+    # (see _excess_distance) -- no correction, same as the uncalibrated
+    # behaviour this replaces -- rather than assuming reddit's offset from
+    # a source it was never measured against.
+    frozenset({"amazon", "youtube"}): 0.0938,
+    frozenset({"flipkart", "youtube"}): 0.1014,
+}
 KAPPA = 50.0  # HOW: f6 saturation. 35 / ln(2) = 50.49, so f6 = 0.5 at N_eff ~= 35
 K_SHRINK = 5  # HOW: credibility pseudo-counts. An author with one observed
               # signal lands at 0.575, not 0.95.

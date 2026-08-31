@@ -253,7 +253,9 @@ def _comment_timestamp(comment: dict, post_timestamp: datetime) -> tuple[datetim
     return post_timestamp, True
 
 
-def collect_for_product(product_id: str, query: str) -> tuple[list[OpinionUnit], Optional[str]]:
+def collect_for_product(
+    product_id: str, query: str, author_names: Optional[dict[str, str]] = None,
+) -> tuple[list[OpinionUnit], Optional[str]]:
     """
     Collect opinion units for one product.
 
@@ -266,6 +268,15 @@ def collect_for_product(product_id: str, query: str) -> tuple[list[OpinionUnit],
 
     Still never raises on a single thread's failure: one bad `read` costs that
     thread, not the product.
+
+    `author_names`, if given, is filled IN PLACE with {author_hash: raw
+    username} for every unit collected here. Transient only -- never
+    persisted, never attached to a returned OpinionUnit. schema.py's own
+    rule is that author_hash is stored and the raw id never is; this dict
+    exists only because src/collect/author_profiles.py needs the raw
+    username to look an account up (`opencli reddit user <username>`) and
+    this is the one place it still exists after hashing. Callers that don't
+    pass it get identical behaviour to before this parameter existed.
     """
     units: list[OpinionUnit] = []
     seen_ids: set[str] = set()
@@ -288,6 +299,11 @@ def collect_for_product(product_id: str, query: str) -> tuple[list[OpinionUnit],
             continue
         post_url = post.get("url") or ""
 
+        post_author = post.get("author")
+        post_author_hash = _hash_author(post_author)
+        if author_names is not None and post_author:
+            author_names.setdefault(post_author_hash, post_author)
+
         selftext = (post.get("selftext") or "").strip()
         if selftext and selftext not in ("[deleted]", "[removed]"):
             if not is_noise(selftext, post.get("score", 0)):
@@ -295,7 +311,7 @@ def collect_for_product(product_id: str, query: str) -> tuple[list[OpinionUnit],
                     text=selftext,
                     source="reddit",
                     timestamp=post_ts,
-                    author_hash=_hash_author(post.get("author")),
+                    author_hash=post_author_hash,
                     rating=None,
                     product_id=product_id,
                     source_url=post_url,
@@ -328,12 +344,16 @@ def collect_for_product(product_id: str, query: str) -> tuple[list[OpinionUnit],
             if is_noise(body, score):
                 continue
 
+            author_hash = _hash_author(author)
+            if author_names is not None and author:
+                author_names.setdefault(author_hash, author)
+
             comment_ts, inherited = _comment_timestamp(item, post_ts)
             units.append(OpinionUnit(
                 text=body,
                 source="reddit",
                 timestamp=comment_ts,
-                author_hash=_hash_author(author),
+                author_hash=author_hash,
                 rating=None,
                 product_id=product_id,
                 source_url=post_url,

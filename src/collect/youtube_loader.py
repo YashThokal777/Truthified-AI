@@ -617,13 +617,24 @@ def collect_for_product(client, product_id: str, query: str,
                         max_videos: int = MAX_VIDEOS_PER_PRODUCT,
                         max_comments: int = MAX_COMMENTS_PER_VIDEO,
                         product_title: Optional[str] = None,
-                        brand: Optional[str] = None) -> list[OpinionUnit]:
+                        brand: Optional[str] = None,
+                        author_channel_ids: Optional[dict[str, str]] = None,
+                        ) -> list[OpinionUnit]:
     """
     Collect opinion units for one product. Never raises on a single failure.
 
     `product_title` is optional so existing callers and tests keep working; when
     it is absent the relevance check is skipped rather than rejecting everything,
     because "no title to compare against" is not evidence the video is wrong.
+
+    `author_channel_ids`, if given, is filled IN PLACE with
+    {author_hash: raw channel id} for every unit collected here. Transient
+    only -- never persisted, never attached to a returned OpinionUnit
+    (schema.py's rule: author_hash is stored, the raw id never is). This is
+    the one place the raw channel id still exists after hashing;
+    src/collect/author_profiles.py needs it for a channels.list lookup, and
+    nowhere else in the pipeline does. Callers that don't pass it get
+    identical behaviour to before this parameter existed.
     """
     units: list[OpinionUnit] = []
     videos = search_videos(client, query, max_videos)
@@ -641,7 +652,10 @@ def collect_for_product(client, product_id: str, query: str,
         for c in fetch_comments(client, video_id, max_comments):
             if is_noise(c["text"]) or not c.get("published_at"):
                 continue
-            units.append(_make_unit(c["text"], c["published_at"], c["author_channel_id"],
+            channel_id = c["author_channel_id"]
+            if author_channel_ids is not None and channel_id:
+                author_channel_ids.setdefault(_hash_author(channel_id), channel_id)
+            units.append(_make_unit(c["text"], c["published_at"], channel_id,
                                     product_id, video_id, c["id"] or "",
                                     like_count=c.get("like_count")))
         time.sleep(REQUEST_SLEEP)

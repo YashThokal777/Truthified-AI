@@ -214,6 +214,44 @@ def polarities_for_unit(text: str, analyse) -> dict[str, str]:
     return {a: lab for a, (_, lab) in best.items()}
 
 
+# "baseline" (default) or "finetuned" -- see src/intelligence/absa_model.py's
+# module docstring for the measurement behind this choice. The fine-tuned
+# model (cardiffnlp/twitter-roberta-base-sentiment-latest, continued in
+# training on SemEval-2014 laptop clauses) beats the baseline on held-out
+# mixed-polarity accuracy by point estimate (0.603 vs 0.539), but a paired
+# exact sign test over the 11 disagreements at n=78 does NOT clear p<0.05
+# (p=0.227). Left at "baseline" rather than flipped on that result -- this
+# project's own E6 rule is that a favourable point estimate on a
+# comparison that does not clear significance is not a win, and f1's own
+# HEURISTIC_F1_ENABLED was flipped on only once --self-test AND --validate
+# had BOTH run and the finding was recorded, not on a promising direction.
+# Change this deliberately, after --train has produced a result that
+# actually clears the bar -- not speculatively.
+ABSA_MODEL = "baseline"
+
+
+def _default_analyse(batch: int):
+    """Whichever model ABSA_MODEL currently names. A "finetuned" request
+    with no saved model on disk (absa_model.py's --train was never run
+    here) degrades to the baseline rather than raising -- the same "a
+    missing artifact costs a feature, not the pipeline" rule this
+    project's other optional models already follow."""
+    if ABSA_MODEL == "finetuned":
+        from src.intelligence.absa_model import load_finetuned, make_analyse
+
+        loaded = load_finetuned()
+        if loaded is not None:
+            model, tokenizer = loaded
+            return make_analyse(model, tokenizer, batch_size=batch)
+
+    from src.intelligence.sentiment import analyze_sentiment_batch
+
+    def analyse(texts):
+        return analyze_sentiment_batch(texts, batch_size=batch)
+
+    return analyse
+
+
 def apply_absa(units: Sequence, analyse=None, batch: int = 64) -> int:
     """
     Fill `aspect_polarities` on units that do not have one.
@@ -221,12 +259,12 @@ def apply_absa(units: Sequence, analyse=None, batch: int = 64) -> int:
     A separate pipeline step, like apply_credibility / apply_fabrication /
     apply_sponsorship, so "did real aspect data reach f4?" is answerable by
     looking at the pipeline rather than being a hidden default.
+
+    `analyse` injected explicitly (tests, absa_model.py's own evaluation)
+    always wins; with none given, ABSA_MODEL picks baseline or finetuned.
     """
     if analyse is None:
-        from src.intelligence.sentiment import analyze_sentiment_batch
-
-        def analyse(texts):
-            return analyze_sentiment_batch(texts, batch_size=batch)
+        analyse = _default_analyse(batch)
 
     n = 0
     for u in units:

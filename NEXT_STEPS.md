@@ -5,6 +5,14 @@ filesystem, not this file. (It reads *every* source cache as of 2026-07-28 --
 it previously read only the Amazon one and was reporting "single source" with
 3,181 YouTube units on disk.)
 
+> **⚠ RETRACTED, 2026-08-29.** Every E5 result logged below (Krippendorff's
+> α = 0.648, the refusal-gate finding, the ρ = −0.110/−0.208 null result)
+> was measured against an annotation set that was not actually produced by
+> three independent human raters. Source files archived to
+> `data/annotation/_archived_not_human_made/`; real annotation is being
+> redone. Entries below are left as originally logged, not corrected in
+> place -- do not cite these specific numbers until this notice is lifted.
+
 ## Where the project actually is (2026-07-28, 03:15)
 
 | | |

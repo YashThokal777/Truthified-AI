@@ -633,23 +633,43 @@ _DETECTOR: Optional[Detector] = None
 # fabrication") and effective_weight falls back to source_weight, so f2/f4/f5/f6
 # revert to lambda_s weighting and f1_authenticity returns None.
 #
-# NOT A CLEAN NEGATIVE. The 100 labels are LLM-produced, not the human hand-check
-# build_f1_validation.py specifies -- see data/annotation/f1_validation_provenance.md.
-# Set True again if the human replication clears it; nothing else should flip this.
+# CONFIRMED, NOT JUST UNVALIDATED, AS OF 2026-08-20. The 100 labels this
+# finding originally rested on were LLM-produced (Claude Opus 5), flagged
+# below as a stand-in awaiting the human hand-check build_f1_validation.py
+# specifies. That replication is done: three real annotators finished their
+# 100-row sheets (data/annotation/f1_validation_{a,b,c}_updated.*, 90.7%
+# pairwise agreement -- a reliable construct) and scoring against their real
+# majority labels gives precision 0.375, recall 0.097 -- the detector misses
+# over 90% of what genuinely reads as fabricated. Worse than the LLM
+# estimate suggested, not better. See
+# data/annotation/f1_validation_provenance.md for the full record.
+#
+# f1 stays permanently unavailable via THIS detector -- not "awaiting
+# replication" any more, replicated and confirmed. A label-free alternative
+# built from patterns observable in this corpus directly, rather than a
+# borrowed and mismatched training set, now fills fabrication_prob instead:
+# see src/intelligence/heuristic_fabrication.py and its own provenance
+# record, data/annotation/heuristic_fabrication_provenance.md.
 F1_ENABLED = False
 
 # Stamped onto every scoring result that used this detector, so a number can
 # never be quoted without the caveat that produced it travelling alongside.
+# NOT the live provenance any more -- fabrication_prob is now filled by
+# src.intelligence.heuristic_fabrication, not this detector. Kept here,
+# unused by any active code path, as the record of what was tried and why
+# it doesn't work; see that module's provenance note for what replaced it.
 F1_PROVENANCE = (
     "phi from fake_detect.build_f1_detector: XGBoost trained on Ott et al. "
     "(human deception, 1,600 hotel reviews), 5-fold CV accuracy 0.831 / "
     "ROC-AUC 0.905. THE TRANSFER TO ELECTRONICS REVIEWS WAS MEASURED (E9b, "
     "src/eval/build_f1_validation.py) AND DOES NOT HOLD: ROC-AUC 0.550, 95% CI "
     "[0.419, 0.681] against 100 blind labels of this corpus -- an interval that "
-    "contains chance and excludes the 0.905 above. f1 is DISABLED as of "
-    "2026-08-04 (F1_ENABLED). Those 100 labels are LLM-produced, not the "
-    "specified human hand-check, so the finding is UNVALIDATED in its own right "
-    "and awaits human replication."
+    "contains chance and excludes the 0.905 above. CONFIRMED BY HUMAN "
+    "REPLICATION 2026-08-20: precision 0.375, recall 0.097 against 100 real "
+    "annotator labels (90.7% inter-rater agreement), worse than the LLM "
+    "estimate, not better. f1 via THIS detector is DISABLED permanently "
+    "(F1_ENABLED); fabrication_prob is now filled by "
+    "src.intelligence.heuristic_fabrication instead."
 )
 
 

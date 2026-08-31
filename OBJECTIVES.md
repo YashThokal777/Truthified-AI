@@ -110,7 +110,7 @@ strictly over the filtered evidence subset.
 | **Success criterion** | **≥ 90% of answers fully grounded** in retrieved passages; correct abstention on unanswerable questions; and **zero retrieved passages exceeding `τ_ret`** — asserted programmatically, not inspected. |
 | **Validated by** | E8 |
 | **The design commitment** | Exclusion is a **hard metadata pre-filter on the vector-store query**, not a prompt instruction. A model told "ignore fake reviews" will not reliably do so. The filter-integrity assertion runs in CI, and its passing *is* the deliverable. |
-| **Status** | **Not started.** |
+| **Status** | **Assistant built; not yet validated.** ChromaDB index, the hard pre-filter, abstention and citations ship in `src/rag/retrieve.py` behind `GET /api/product/{id}/ask`, and the filter-integrity assertion passes — `tests/test_rag_filter.py::TestTheFilterCannotBeBypassed::test_no_returned_passage_exceeds_tau_ret`, plus the abstention cases. **Outstanding:** E8 has not been run, so the ≥ 90%-grounded figure is unmeasured; answers are assembled from scorer numbers and quotations rather than generated, as no LLM key is configured; the recommendation component is not built. |
 
 ---
 
@@ -124,7 +124,7 @@ to the specific opinions supporting it, within interactive latency.
 | **Success criterion** | **< 3 s** for a cached product (p50 and p95 over 50 requests); **< 45 s** cold path; every displayed value traceable to its supporting units. |
 | **Validated by** | E9 |
 | **Reporting commitment** | If the cold path exceeds 45 s, **report the honest figure with the stage breakdown.** An over-target latency with an identified cause is a better result than an unexplained fast one. |
-| **Status** | **Not started.** |
+| **Status** | **Dashboard built; latency unmeasured.** React frontend over the FastAPI service: score, interval, per-factor contribution breakdown, evidence drill-through on every factor, the refusal path, and the filtered assistant. **Outstanding:** E9 has not been run, so no p50/p95 figure is claimed for either the cached or the cold path. |
 
 ---
 
@@ -154,8 +154,8 @@ contribution stands or falls.
 | O2 | Per-unit analysis | E1–E3 | **Sentiment PASSED** · 3 components outstanding |
 | O3 | Trust Score construction | 82 math checks | **Built and verified** · 2 constants placeholder |
 | O4 | **Validation vs human judgement** | E5–E7 | Not started — *highest priority* |
-| O5 | Credibility-filtered RAG | E8 | Not started |
-| O6 | Dashboard & performance | E9 | Not started |
+| O5 | Credibility-filtered RAG | E8 | **Built, filter asserted in CI** · E8 not run · retrieval-grounded, not generative · no recommender |
+| O6 | Dashboard & performance | E9 | **Built**, incl. evidence drill-through · E9 latency not measured |
 
 ---
 

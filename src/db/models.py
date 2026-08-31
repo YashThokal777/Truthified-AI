@@ -182,6 +182,28 @@ class AuthorProfileRecord(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class ProductSummaryRecord(Base):
+    """
+    One cached AI-generated review summary per product -- src/intelligence/
+    llm_summary.py's cache, in the exact same shape as AuthorProfileRecord
+    above (singleton row per PK, upserted, never appended): the API calls a
+    paid external model, so this must be compute-once-reuse-until-stale, not
+    recomputed on every dashboard view. `n_credible_at_generation` is what
+    "stale" is checked against -- regenerate only once the evidence base has
+    actually changed, not on a timer.
+    """
+
+    __tablename__ = "product_summaries"
+
+    product_id = Column(String, primary_key=True)
+    summary = Column(String, nullable=True)
+    pros = Column(ARRAY(String), nullable=True)
+    cons = Column(ARRAY(String), nullable=True)
+    model = Column(String, nullable=True)
+    n_credible_at_generation = Column(Integer, nullable=True)
+    generated_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class SourceDistributionRecord(Base):
     """Per-source sentiment distributions, for f4 and the dashboard."""
 
@@ -259,6 +281,7 @@ class TrustScoreRecord(Base):
     n_eff = Column(Float, nullable=True)
     n_excluded_fab = Column(Integer, nullable=True)
     n_excluded_promo = Column(Integer, nullable=True)
+    n_excluded_irrelevant = Column(Integer, nullable=True)
     single_source = Column(Boolean, default=False)
     refused = Column(Boolean, default=False)
     refusal_reason = Column(String, nullable=True)
@@ -304,6 +327,15 @@ _MIGRATIONS = (
     # no pre-existing source ever inherited a timestamp.
     'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
     "timestamp_inherited BOOLEAN DEFAULT FALSE",
+    # 2026-08-29, when the relevance filter (src/intelligence/relevance.py)
+    # started excluding non-product-opinion units from credible_subset,
+    # alongside n_excluded_fab/n_excluded_promo which this table already had.
+    # NULL-default is correct, not 0: existing rows were scored before this
+    # exclusion existed, so "0 excluded" would misreport them as checked and
+    # clean, the same distinction irrelevance_prob=None preserves on the unit
+    # itself.
+    'ALTER TABLE trust_scores ADD COLUMN IF NOT EXISTS '
+    "n_excluded_irrelevant INTEGER",
 )
 
 
@@ -344,6 +376,7 @@ def save_trust_score(session, product_id: str, result: dict) -> TrustScoreRecord
         n_eff=result.get("n_eff"),
         n_excluded_fab=result.get("n_excluded_fabrication"),
         n_excluded_promo=result.get("n_excluded_promotion"),
+        n_excluded_irrelevant=result.get("n_excluded_irrelevant"),
         single_source=result.get("single_source", False),
         refused=result.get("refused", False),
         refusal_reason=result.get("refusal_reason"),

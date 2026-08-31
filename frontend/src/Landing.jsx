@@ -1,20 +1,29 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { ShieldLogo } from './Shader.jsx'
 
 gsap.registerPlugin(ScrollTrigger)
 
-// Every number on this page is real: the corpus stats and the E5/E6 headline
-// finding are read from the same places PROJECT_DIARY.md and README.md quote
-// them from. This file tells the project's actual story on the way down to
-// the search box -- it does not invent a friendlier one, and it does not
-// borrow the dashboard's violet accent: this page is deliberately its own
-// thing (near-black, one warm signal colour) rather than another purple-glow
-// AI-product template.
+// A story, not a features list: feel the problem (a great rating that hides
+// disagreement) before Truthified is ever named. One running illustrative
+// example carries the whole page -- disclosed ONCE, plainly, in the hero
+// pill below. Everything AFTER that one disclosure that could be mistaken
+// for a live claim is real, working copy this project actually ships: the
+// six-factor blurbs and the RAG chat's grounding note are lifted verbatim
+// from the real dashboard/API, not invented for effect.
+//
+// RETRACTED 2026-08-30: this page used to close with a human-vs-Trust-Score
+// correlation figure (rho = -0.11, 60 annotated products, 3 annotators).
+// That annotation dataset's human provenance could not be independently
+// established, so the figure -- and the f1 factor blurb's "human-verified
+// AUC 0.508" claim, which drew on the same disputed confirmation step -- are
+// both gone. "The verdict" section now states plainly that human validation
+// is pending, matching src/api/main.py's VALIDATION note word for word.
 
 const FACTORS = [
-  { key: 'f1', name: 'Authenticity', status: 'closed',
-    blurb: 'Three fabrication detectors were built and measured. None beats chance on this corpus -- human-verified AUC 0.508. Switched off rather than reported.' },
+  { key: 'f1', name: 'Authenticity', status: 'live',
+    blurb: 'Label-free, not a trained classifier: a supervised detector trained on machine-generated text failed a cross-domain transfer test against an independent deception-detection benchmark (ROC-AUC ~0.52, chance level), so this flags duplicate text, rating/sentiment mismatches and arrival bursts instead. Under-counts by design -- unflagged is not confirmed genuine.' },
   { key: 'f2', name: 'Reviewer Credibility', status: 'live',
     blurb: 'Live, but structurally near-flat: every signal available in the rubric is near-constant on this data, so it varies about 2 score points corpus-wide.' },
   { key: 'f3', name: 'Sponsorship Independence', status: 'live',
@@ -29,26 +38,129 @@ const FACTORS = [
 
 const STATUS_LABEL = { live: 'live', closed: 'closed, honestly' }
 
+// The one running example's factor readings, for the Trust Score reveal.
+// f1 is live (see FACTORS above) but shown with no number here -- a real,
+// common outcome for a label-free heuristic that this illustrative product's
+// evidence doesn't happen to trip. Never a fabricated number.
+const EXAMPLE_FACTORS = [
+  { key: 'f2', name: 'Reviewer Credibility', value: '71%', tone: 'var(--tertiary)' },
+  { key: 'f3', name: 'Sponsorship Independence', value: '93%', tone: 'var(--tertiary)' },
+  { key: 'f4', name: 'Cross-Platform Agreement', value: '52%', tone: 'var(--warning)' },
+  { key: 'f5', name: 'Temporal Consistency', value: '81%', tone: 'var(--tertiary)' },
+  { key: 'f6', name: 'Evidence Sufficiency', value: '88%', tone: 'var(--tertiary)' },
+  { key: 'f1', name: 'Authenticity', value: null, tone: null },
+]
+
+const FAST_MARQUEE = ['LIVE EVIDENCE', 'NO CATALOGUE', 'THREE PLATFORMS',
+  'REFUSES TO GUESS', 'CROSS-PLATFORM AGREEMENT', 'NEVER CACHED']
+const SLOW_MARQUEE = ['Amazon.in', 'Reddit', 'YouTube comments',
+  'YouTube transcripts', 'Collected fresh, every single time']
+
+// Pure-CSS infinite marquee, content duplicated once so the loop is
+// seamless -- no external library. Disabled under reduced motion by the
+// stylesheet's own media query (falls back to a static, scrollable row).
+function Marquee({ items, speed = 'fast' }) {
+  return (
+    <div className={`marquee ${speed === 'slow' ? 'slow' : ''}`}>
+      <div className={`marqtrack ${speed}`}>
+        {[0, 1].map(rep => (
+          <span key={rep} style={{ display: 'inline-flex' }}>
+            {items.map((it, i) => <span className="marqitem" key={`${rep}-${i}`}>{it}</span>)}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Same three-segment shape App.jsx's real SentimentBar renders per source --
+// duplicated as a tiny standalone version here rather than imported.
+function MiniSentBar({ pos, neu, neg }) {
+  return (
+    <div className="sentbar">
+      <i className="pos" style={{ width: `${pos}%` }} />
+      <i className="neu" style={{ width: `${neu}%` }} />
+      <i className="neg" style={{ width: `${neg}%` }} />
+    </div>
+  )
+}
+
+const _URL_RE = /^https?:\/\//i
+
+// Query-resolution confirmation ("do you mean this product?"): before a
+// typed name commits to a live, 30-90s assessment, show what Amazon.in
+// actually thinks it matched -- title AND image -- so a wrong guess gets
+// caught here, not after the wait. A pasted product link (any site, not
+// just Amazon.in -- see src/resolve/link_preview.py) skips search entirely
+// and confirms that exact page instead.
+//
+// NEVER WORSE THAN BEFORE: if resolution comes back empty (most likely
+// because OpenCLI's browser extension isn't connected on the machine
+// running this), this falls straight through to the old direct-search
+// behaviour rather than blocking the user on a broken confirmation step --
+// see /api/resolve's own docstring for the same contract on the backend
+// side.
 function AssessSearch({ onPick }) {
   const [q, setQ] = useState('')
   const [state, setState] = useState({})
-  const [browse, setBrowse] = useState(null)
+  const [candidates, setCandidates] = useState(null)
+  const [linkCandidate, setLinkCandidate] = useState(null)
+  const [clarify, setClarify] = useState(null)
 
-  useEffect(() => {
-    let ok = true
-    fetch('/api/products?limit=12').then(r => r.json())
-      .then(d => ok && setBrowse(d.products || [])).catch(() => {})
-    return () => { ok = false }
-  }, [])
+  function reset() {
+    setCandidates(null)
+    setLinkCandidate(null)
+    setClarify(null)
+    setState({})
+  }
 
-  async function go(e) {
-    e.preventDefault()
-    if (!q.trim()) return
+  // `override` lets a clarification chip re-run search with a refined
+  // query ("Samsung" + "Mobile Phones" clicked -> "Samsung mobile")
+  // without the user retyping anything.
+  async function go(e, override) {
+    e?.preventDefault?.()
+    const query = (override ?? q).trim()
+    if (!query) return
+    if (override != null) setQ(override)
+    setCandidates(null)
+    setLinkCandidate(null)
+    setClarify(null)
     setState({ loading: true })
     try {
-      const d = await (await fetch(`/api/search?q=${encodeURIComponent(q)}`)).json()
-      if (d.resolved) onPick(d.product_id)
-      else setState({ candidates: d.candidates || [] })
+      if (_URL_RE.test(query)) {
+        const d = await (await fetch(`/api/resolve_link?url=${encodeURIComponent(query)}`)).json()
+        if (d.available) {
+          setState({})
+          setLinkCandidate(d)
+        } else {
+          // CONFIRMED LIVE 2026-08-31: a search/category link (not a
+          // specific product page) used to fall through to onPick(d.title)
+          // -- and d.title there is a URL-derived fallback, not a real
+          // product name ("https www amazon in wireless headphones"),
+          // which then ran a doomed assessment on that text. Never start
+          // an assessment on a title we know is not real; tell the user
+          // instead, same as any other resolve failure.
+          setState({ error: "Couldn't identify a specific product on that link — "
+            + "make sure it's a direct product page, not a search or category page." })
+        }
+        return
+      }
+
+      const d = await (await fetch(`/api/resolve?q=${encodeURIComponent(query)}`)).json()
+      if (d.clarify) {
+        // A bare brand name ("Samsung") -- too broad to search at all.
+        // See /api/resolve's own docstring for why only THIS case asks
+        // first rather than showing candidates.
+        setState({})
+        setClarify(d.clarify)
+      } else if (d.candidates?.length > 0) {
+        setState({})
+        setCandidates(d.candidates)
+      } else {
+        const s = await (await fetch(`/api/search?q=${encodeURIComponent(query)}`)).json()
+        setState({})
+        onPick(s.product_id, s.title)
+      }
     } catch (err) { setState({ error: String(err) }) }
   }
 
@@ -57,49 +169,67 @@ function AssessSearch({ onPick }) {
       <div className="searchwrap">
         <form className="searchbar" onSubmit={go}>
           <input value={q} onChange={e => setQ(e.target.value)}
-                 placeholder="Try “boat rockerz 255 pro”…" aria-label="Product name" />
+                 placeholder="Try “boat rockerz 255 pro” or paste a product link…"
+                 aria-label="Product name or link" />
           <button className="primary" type="submit" disabled={state.loading}>
-            {state.loading ? 'Assessing…' : 'Assess'}
+            {state.loading ? 'Looking…' : 'Assess'}
           </button>
         </form>
       </div>
 
       {state.error && <div className="card"><p className="bad">{state.error}</p></div>}
 
-      {state.candidates && (
-        <div className="card">
-          <h3>Not resolved to a single product</h3>
-          {state.candidates.length === 0
-            ? <p className="muted">Nothing in the catalogue matches. The corpus is 380
-                consumer-electronics products; anything outside it cannot be assessed.</p>
-            : <>
-                <p className="muted">Closest matches — pick one, or refine the name.</p>
-                <div className="grid" style={{ marginTop: 14 }}>
-                  {state.candidates.map(c => (
-                    <button className="tile" key={c.product_id}
-                            onClick={() => onPick(c.product_id)}>
-                      <div className="t">{c.title || c.product_id}</div>
-                      <div className="n">{c.method}
-                        {c.score != null && ` · ${c.score.toFixed(2)}`}</div>
-                    </button>
-                  ))}
-                </div>
-              </>}
+      {clarify && (
+        <div className="confirmwrap">
+          <p className="muted center" style={{ marginBottom: 14 }}>{clarify.message}</p>
+          <div className="chips" style={{ justifyContent: 'center' }}>
+            {clarify.chips.map(c => (
+              <button className="chip" key={c.label}
+                      onClick={e => go(e, `${q.trim()} ${c.term}`)}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <p className="muted center" style={{ marginTop: 14, fontSize: 12.5 }}>
+            Or just type the specific model you mean above.
+          </p>
         </div>
       )}
 
-      {browse?.length > 0 && (
-        <div className="card">
-          <div className="rowbetween">
-            <h3>Most evidence available</h3><span className="muted">click to assess</span>
-          </div>
-          <div className="grid">
-            {browse.map(p => (
-              <button className="tile" key={p.product_id} onClick={() => onPick(p.product_id)}>
-                <div className="t">{p.title || p.product_id}</div>
-                <div className="n">{p.n_units.toLocaleString()} opinion units</div>
+      {candidates && (
+        <div className="confirmwrap">
+          <p className="muted center" style={{ marginBottom: 14 }}>Do you mean one of these?</p>
+          <div className="candidategrid">
+            {candidates.map(c => (
+              <button key={c.product_id} className="candidatecard"
+                      onClick={() => onPick(c.product_id, c.title)}>
+                {c.image_url
+                  ? <img src={c.image_url} alt="" className="candidateimg" />
+                  : <div className="candidateimg noimg">No image</div>}
+                <div className="candidatetitle">{c.title}</div>
               </button>
             ))}
+          </div>
+          <button className="linky" style={{ marginTop: 14 }} onClick={reset}>
+            None of these — search again
+          </button>
+        </div>
+      )}
+
+      {linkCandidate && (
+        <div className="confirmwrap">
+          <p className="muted center" style={{ marginBottom: 14 }}>Is this the product?</p>
+          <div className="candidatecard single">
+            {linkCandidate.image_url
+              ? <img src={linkCandidate.image_url} alt="" className="candidateimg" />
+              : <div className="candidateimg noimg">No image</div>}
+            <div className="candidatetitle">{linkCandidate.title}</div>
+          </div>
+          <div className="stack" style={{ marginTop: 14, justifyContent: 'center' }}>
+            <button className="primary" onClick={() => onPick(linkCandidate.product_id, linkCandidate.title)}>
+              Yes, assess this
+            </button>
+            <button className="ghost" onClick={reset}>Try a different link</button>
           </div>
         </div>
       )}
@@ -111,22 +241,14 @@ export default function Landing({ onPick }) {
   const root = useRef(null)
   const heroRef = useRef(null)
   const heroInnerRef = useRef(null)
-  const factorPinRef = useRef(null)
-  const factorTrackRef = useRef(null)
   const progressRef = useRef(null)
 
   const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
-  // Plain gsap.context() + useLayoutEffect rather than @gsap/react's useGSAP --
-  // same scoped-selector + auto-cleanup behaviour, no extra package. Runs
-  // before paint so nothing flashes in its un-animated state first.
   useLayoutEffect(() => {
     const ctx = gsap.context(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-    // Top progress bar -- fills across the whole document scroll, not scoped
-    // to any one section. Skipped under reduced motion (a static full bar
-    // reads better than a tracker nobody asked to watch move).
     if (progressRef.current) {
       if (reduced) {
         gsap.set(progressRef.current, { scaleX: 1 })
@@ -138,7 +260,6 @@ export default function Landing({ onPick }) {
       }
     }
 
-    // Hero: staggers in once on load; on reduced motion it just appears.
     const heroTargets = gsap.utils.toArray('[data-hero-in]', root.current)
     if (reduced) {
       gsap.set(heroTargets, { opacity: 1, y: 0 })
@@ -146,18 +267,12 @@ export default function Landing({ onPick }) {
       gsap.fromTo(heroTargets, { opacity: 0, y: 26 },
         { opacity: 1, y: 0, duration: 0.9, ease: 'power3.out', stagger: 0.12, delay: 0.1 })
 
-      // As the hero scrolls past, it recedes rather than just disappearing --
-      // scrubbed to scroll position, not a fixed-duration animation, so it
-      // tracks the scrollbar exactly.
       gsap.to(heroInnerRef.current, {
         opacity: 0, y: -50, ease: 'none',
         scrollTrigger: { trigger: heroRef.current, start: 'top top', end: 'bottom top', scrub: true },
       })
     }
 
-    // Generic scroll-reveal for anything marked data-reveal: fade + rise,
-    // once, when it's ~85% up the viewport. This is the workhorse for the
-    // prose sections.
     gsap.utils.toArray('[data-reveal]', root.current).forEach((el) => {
       if (reduced) { gsap.set(el, { opacity: 1, y: 0 }); return }
       gsap.fromTo(el, { opacity: 0, y: 22 }, {
@@ -166,32 +281,6 @@ export default function Landing({ onPick }) {
       })
     })
 
-    // Six factors: a pinned, horizontally-scrolling gallery -- the vertical
-    // scroll gesture drives horizontal motion for the length of the section,
-    // then releases. Falls back to a plain wrapping grid (CSS handles the
-    // layout switch) under reduced motion, with no pin and no scrub.
-    if (!reduced && factorPinRef.current && factorTrackRef.current) {
-      const track = factorTrackRef.current
-      const distance = () => Math.max(0, track.scrollWidth - factorPinRef.current.offsetWidth)
-      gsap.to(track, {
-        x: () => -distance(),
-        ease: 'none',
-        scrollTrigger: {
-          trigger: factorPinRef.current,
-          start: 'top top',
-          end: () => '+=' + (distance() + window.innerHeight * 0.4),
-          scrub: 1,
-          pin: true,
-          invalidateOnRefresh: true,
-        },
-      })
-    }
-
-    // Stat counters: count up once, from the real value baked into the DOM
-    // via data-counter, when scrolled into view. Same tween-owns-its-trigger
-    // shape as the reveal/stamp animations above, rather than a standalone
-    // ScrollTrigger.create -- one pattern for every scroll-triggered effect
-    // on this page, not two.
     gsap.utils.toArray('[data-counter]', root.current).forEach((el) => {
       const target = Number(el.dataset.counter)
       if (reduced) { el.textContent = target.toLocaleString(); return }
@@ -203,35 +292,20 @@ export default function Landing({ onPick }) {
       })
     })
 
-    // The honesty cards land like a stamp on a document -- a small rotation
-    // that settles, not a slide. One-shot on scroll, not a gesture, so a
-    // bouncy ease here doesn't fight the apple-design "no overshoot unless
-    // momentum earned it" rule (there's no drag to carry momentum from).
     gsap.utils.toArray('[data-stamp]', root.current).forEach((el, i) => {
       if (reduced) { gsap.set(el, { opacity: 1, scale: 1, rotate: 0 }); return }
       gsap.fromTo(el,
-        { opacity: 0, scale: 1.12, rotate: i % 2 === 0 ? -5 : 5 },
-        { opacity: 1, scale: 1, rotate: 0, duration: 0.6, ease: 'back.out(1.6)', delay: i * 0.06,
-          scrollTrigger: { trigger: el, start: 'top 85%' } })
+        { opacity: 0, scale: 1.12, rotate: 0 },
+        { opacity: 1, scale: 1, rotate: 0, duration: 0.5, ease: 'power3.out', delay: i * 0.06,
+          scrollTrigger: { trigger: el, start: 'top 90%' } })
     })
     }, root)
 
-    // The horizontal factor-gallery distance and the hero pin both depend on
-    // real layout (webfont metrics, image/card widths) that isn't settled
-    // yet at the exact moment this effect runs -- ScrollTrigger's own
-    // function-based start/end values (used above) only get re-measured on
-    // an explicit refresh, so force one once fonts and the full page have
-    // actually loaded, instead of shipping the too-early first measurement.
     const refresh = () => ScrollTrigger.refresh()
     requestAnimationFrame(refresh)
     document.fonts?.ready?.then(refresh)
     window.addEventListener('load', refresh)
 
-    // Belt-and-suspenders: ScrollTrigger already listens for 'scroll' itself,
-    // but some embedding contexts (an iframe preview, certain trackpad
-    // drivers, scroll issued programmatically rather than by real input)
-    // don't reliably deliver that event. update() is cheap when nothing
-    // actually changed, so a redundant listener costs nothing.
     const onScroll = () => ScrollTrigger.update()
     window.addEventListener('scroll', onScroll, { passive: true })
 
@@ -246,51 +320,122 @@ export default function Landing({ onPick }) {
     <div className="story" ref={root}>
       <div className="progressbar"><div ref={progressRef} /></div>
 
+      {/* ---------------------------------------------------- 1. THE DECISION */}
       <div className="herowrap" ref={heroRef}>
         <div className="hero" ref={heroInnerRef}>
           <div className="pill" data-hero-in>
-            <b>Evidence</b> assessment, not product reviews
+            <b>Illustrative example</b> — walked through below, not live data
           </div>
-          <h1 className="display" data-hero-in>
-            How much can you<br />trust what these<br />reviews tell you?
+          <p className="muted" data-hero-in style={{ fontSize: 15 }}>You're about to spend ₹70,000.</p>
+          <h1 className="display" data-hero-in style={{ fontSize: 'clamp(2.4rem, 9vw, 6rem)' }}>
+            You check the reviews.
           </h1>
-          <p data-hero-in>Every review and comment across Amazon, Flipkart and YouTube — scored
-             on whether the evidence supports a conclusion, not on the product.
-             Six interpretable factors, a confidence interval, and a refusal path
-             for evidence too thin to trust.</p>
+          <div className="card" data-hero-in
+               style={{ maxWidth: 340, margin: '24px auto 0', textAlign: 'left' }}>
+            <div className="label">Example product</div>
+            <h3 style={{ marginTop: 6, marginBottom: 0 }}>Laptop Model QX-15</h3>
+            <div className="scorerow" style={{ marginTop: 10, alignItems: 'baseline' }}>
+              <span className="score good" style={{ fontSize: 38 }}>4.6</span>
+              <span className="muted">/ 5 · 12,482 reviews</span>
+            </div>
+          </div>
+          <p data-hero-in style={{ marginTop: 24, fontWeight: 700, fontSize: 20, textTransform: 'uppercase' }}>
+            Looks perfect. Right?
+          </p>
           <div className="herobtns" data-hero-in>
-            <button className="primary lg" onClick={() => scrollTo('assess')}>Assess a product</button>
-            <button className="ghost lg" onClick={() => scrollTo('factors')}>See the six factors</button>
+            <button className="ghost lg" onClick={() => scrollTo('doubt')}>
+              See what the reviews don't tell you ↓
+            </button>
           </div>
         </div>
         <div className="scrollhint" aria-hidden="true"><span /></div>
       </div>
 
-      <section className="storysection split2">
-        <div data-reveal>
-          <div className="storyhead">The problem</div>
-          <h2>A rating answers one question.<br />It can't tell you the other.</h2>
+      <Marquee items={FAST_MARQUEE} speed="fast" />
+
+      {/* -------------------------------------------------------- 2. THE DOUBT */}
+      <section className="storysection" id="doubt">
+        <div className="storyhead center" data-reveal>The doubt</div>
+        <h2 className="center" data-reveal>One product. Three platforms.<br />Three different stories.</h2>
+        <div className="grid" style={{ marginTop: 28 }} data-reveal>
+          <div className="card" style={{ margin: 0 }}>
+            <div className="label">Amazon.in</div>
+            <div className="score good" style={{ fontSize: 28, marginTop: 6 }}>★ 4.6</div>
+            <p className="muted" style={{ marginTop: 8 }}>"Excellent value, very happy with this purchase."</p>
+          </div>
+          <div className="card" style={{ margin: 0 }}>
+            <div className="label">YouTube</div>
+            <p style={{ marginTop: 14, fontWeight: 600 }}>"Amazing laptop, must buy!"</p>
+            <p className="muted" style={{ marginTop: 8 }}>Sponsored unboxing · 40K views</p>
+          </div>
+          <div className="card" style={{ margin: 0 }}>
+            <div className="label">Reddit</div>
+            <p style={{ marginTop: 14, fontWeight: 600 }}>"Battery life is honestly terrible after 6 months."</p>
+            <p className="muted" style={{ marginTop: 8 }}>r/laptops · 340 upvotes</p>
+          </div>
         </div>
-        <div data-reveal>
-          <p className="lede">A 4.6-star average assembled from fabricated reviews and an
-             identical average built from genuine purchases are, at the point of decision,
-             indistinguishable. Sentiment and credibility are logically independent
-             quantities — and conflating them is exactly what makes manufactured
-             consensus work.</p>
-          <p className="lede muted">So instead of one more opinion score, this system reports
-             credibility explicitly: an Explainable Trust Score, on 0–100, with an interval
-             and a reason for every point of it.</p>
-        </div>
+        <p className="lede center" data-reveal style={{ margin: '28px auto 0' }}>
+          Some reviews are glowing. Others are furious. All about the same laptop.
+        </p>
+        <p className="punchline" data-reveal>So… which one do you believe?</p>
       </section>
 
+      {/* ------------------------------------------------- 3. THE HIDDEN PROBLEM */}
+      <section className="storysection">
+        <div className="storyhead center" data-reveal>The hidden problem</div>
+        <h2 className="center" data-reveal>A star rating doesn't show you this.</h2>
+        <div className="split2" style={{ marginTop: 28 }} data-reveal>
+          <div style={{ padding: 28 }}>
+            <div className="score good" style={{ fontSize: 20 }}>★★★★★</div>
+            <p style={{ marginTop: 10 }}>"Best laptop ever! Absolutely amazing! Buy it without thinking!"</p>
+            <div className="stack" style={{ marginTop: 14 }}>
+              <span className="tag warn">⚠ promotional language</span>
+              <span className="tag warn">⚠ similar to other reviews</span>
+            </div>
+          </div>
+          <div style={{ padding: 28 }}>
+            <div className="score good" style={{ fontSize: 20 }}>★★★★★</div>
+            <p style={{ marginTop: 10 }}>"Perfect product. Perfect in every way. Highly recommend to everyone!"</p>
+            <div className="stack" style={{ marginTop: 14 }}>
+              <span className="tag warn">⚠ low reviewer history</span>
+              <span className="tag warn">⚠ templated phrasing</span>
+            </div>
+          </div>
+        </div>
+        <p className="punchline" data-reveal>
+          A 5-star rating doesn't tell you whether the review deserves five stars.
+        </p>
+        <p className="muted center" data-reveal style={{ marginTop: 10, maxWidth: 560, marginLeft: 'auto', marginRight: 'auto' }}>
+          These are the actual kinds of signals Truthified's evidence layer checks for on every
+          review — see the six factors below for what's really live and what isn't.
+        </p>
+      </section>
+
+      {/* ----------------------------------------------- 4. TRUTHIFIED ENTERS */}
+      <section className="storysection" style={{ textAlign: 'center' }}>
+        <p className="lede center" data-reveal style={{ margin: '0 auto' }}>
+          What if you could look beyond the rating?
+        </p>
+        <div data-reveal style={{ marginTop: 28, display: 'flex', flexDirection: 'column',
+                                   alignItems: 'center', gap: 14 }}>
+          <ShieldLogo size={64} />
+          <div className="display" style={{ fontSize: 'clamp(2.6rem, 12vw, 8rem)' }}>Truthified AI</div>
+        </div>
+        <p className="punchline" data-reveal>
+          We don't just count reviews.<br />We analyze the evidence behind them.
+        </p>
+      </section>
+
+      {/* ------------------------------------------- 5. SIX FACTORS (real, live) */}
       <section className="storysection factorsection" id="factors">
-        <div className="storyhead center" data-reveal>Six factors, computed on real data</div>
+        <div className="storyhead center" data-reveal>Six things we actually check</div>
         <h2 className="center" data-reveal>Not one score. Six reasons for it.</h2>
-        <div className="factorpin" ref={factorPinRef}>
-          <div className="factortrack" ref={factorTrackRef}>
-            {FACTORS.map(f => (
-              <div className={`factorcard ${f.status}`} key={f.key}>
-                <div className="rowbetween">
+        <div className="factorstack">
+          {FACTORS.map((f, i) => (
+            <div className={`factorcard ${f.status}`} key={f.key}>
+              <div className="factornum">{String(i + 1).padStart(2, '0')}</div>
+              <div className="factorbody">
+                <div className="rowbetween" style={{ marginBottom: 10 }}>
                   <span className="fkey lg">{f.key}</span>
                   <span className={`tag ${f.status === 'closed' ? 'warn' : 'off'}`}>
                     {STATUS_LABEL[f.status]}
@@ -299,71 +444,150 @@ export default function Landing({ onPick }) {
                 <h3>{f.name}</h3>
                 <p className="muted">{f.blurb}</p>
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </div>
       </section>
 
+      {/* --------------------------------------------------- 6. THE INVESTIGATION */}
       <section className="storysection">
-        <div className="storyhead center" data-reveal>The evidence base</div>
-        <div className="statgrid">
-          <div className="stat" data-reveal>
-            <div className="statnum" data-counter="380">0</div>
-            <div className="muted">products assessed</div>
+        <div className="storyhead center" data-reveal>The investigation</div>
+        <h2 className="center" data-reveal>What actually happens to those 2,847 reviews</h2>
+        <div className="flowdiagram" data-reveal>
+          <div className="flowstep">2,847 opinion units collected</div>
+          <div className="flowarrow">↓</div>
+          <div className="flowstep main">AI analysis</div>
+          <div className="flowarrow">↓</div>
+          <div className="flowrow">
+            <div className="flowstep small">Sentiment</div>
+            <div className="flowstep small">Fabrication screening</div>
+            <div className="flowstep small">Reviewer credibility</div>
           </div>
-          <div className="stat" data-reveal>
-            <div className="statnum" data-counter="77524">0</div>
-            <div className="muted">opinion units scored</div>
-          </div>
-          <div className="stat" data-reveal>
-            <div className="statnum" data-counter="3">0</div>
-            <div className="muted">structurally distinct sources</div>
-          </div>
-          <div className="stat" data-reveal>
-            <div className="statnum" data-counter="864">0</div>
-            <div className="muted">automated tests passing</div>
-          </div>
+          <div className="flowarrow">↓</div>
+          <div className="flowstep">Cross-platform agreement check</div>
+          <div className="flowarrow">↓</div>
+          <div className="flowstep main highlight">Trust Score</div>
         </div>
-        <p className="muted center source-split" data-reveal>
-          Amazon 51,344 · Flipkart 6,667 · YouTube 11,462 · Reddit joins live on
-          first view of each product, through Agent Reach/OpenCLI rather than
-          the sanctioned API, and is cached from then on (see the dashboard's
-          Sources tab)
-        </p>
       </section>
 
+      {/* --------------------------------------------------- 7. THE MOMENT OF TRUTH */}
+      <section className="storysection" style={{ textAlign: 'center' }}>
+        <div className="storyhead center" data-reveal>The moment of truth</div>
+        <div className="score good" data-counter="74" data-reveal
+             style={{ fontSize: 'clamp(4rem, 14vw, 10rem)' }}>0</div>
+        <div className="label" data-reveal>Trust Score / 100</div>
+        <div className="bandtag" data-reveal style={{ marginTop: 12, display: 'inline-block' }}>
+          Reasonably trustworthy
+        </div>
+        <div className="grid" style={{ marginTop: 32, maxWidth: 760, marginLeft: 'auto', marginRight: 'auto' }}>
+          {EXAMPLE_FACTORS.map(f => (
+            <div style={{ padding: 22 }} key={f.key} data-stamp>
+              <div className="fname">{f.name}</div>
+              {f.value != null
+                ? <div className="score" style={{ fontSize: 26, marginTop: 6, color: f.tone }}>{f.value}</div>
+                : <div className="tag off" style={{ marginTop: 10 }}>not available here</div>}
+            </div>
+          ))}
+        </div>
+        <p className="punchline" data-reveal style={{ position: 'relative', zIndex: 1 }}>Now you know why.</p>
+      </section>
+
+      {/* ------------------------------------------------------ 8. SHOW THE CONFLICT */}
       <section className="storysection">
-        <div data-reveal>
-          <div className="storyhead">What we found when we checked ourselves</div>
-          <h2>The honest result, not the flattering one</h2>
-          <p className="lede">Against three blind human annotators rating 60 products,
-             the Trust Score does not track human trustworthiness judgement
-             — and neither does the platform's own star rating. We're
-             reporting that rather than the number we hoped for.</p>
+        <div className="storyhead center" data-reveal>Show the conflict</div>
+        <h2 className="center" data-reveal>Not all platforms agree.</h2>
+        <div className="card" style={{ maxWidth: 560, margin: '28px auto 0' }} data-reveal>
+          <div className="aspectsources">
+            <div className="aspectsourcerow">
+              <span className="tag off" style={{ minWidth: 90, textAlign: 'center' }}>Amazon.in</span>
+              <MiniSentBar pos={78} neu={14} neg={8} />
+            </div>
+            <div className="aspectsourcerow">
+              <span className="tag off" style={{ minWidth: 90, textAlign: 'center' }}>YouTube</span>
+              <MiniSentBar pos={70} neu={18} neg={12} />
+            </div>
+            <div className="aspectsourcerow">
+              <span className="tag off" style={{ minWidth: 90, textAlign: 'center' }}>Reddit</span>
+              <MiniSentBar pos={41} neu={19} neg={40} />
+            </div>
+          </div>
         </div>
-        <div className="honestygrid">
-          <div className="honesty bad" data-stamp>
-            <div className="label">TRUST SCORE VS HUMAN JUDGEMENT</div>
-            <div className="score" style={{ fontSize: 40, margin: '10px 0' }}>ρ = −0.11</div>
-            <div className="muted">95% CI [−0.41, +0.22] · n = 50 · not distinguishable from no relationship</div>
+        <p className="punchline" data-reveal>Truthified detects the disagreement instead of hiding it.</p>
+      </section>
+
+      {/* ------------------------------------------------ 9. THE AI SUMMARY */}
+      <section className="storysection">
+        <div className="storyhead center" data-reveal>You don't need to read everything</div>
+        <h2 className="center" data-reveal>What buyers actually said</h2>
+        <div className="card split2" style={{ maxWidth: 700, margin: '28px auto 0', padding: 0 }} data-reveal>
+          <div style={{ padding: 28 }}>
+            <div className="label">What people like</div>
+            <div className="line" style={{ marginTop: 8 }}><span className="ok">✓</span><span>Strong everyday performance</span></div>
+            <div className="line"><span className="ok">✓</span><span>Comfortable keyboard for long sessions</span></div>
+            <div className="line"><span className="ok">✓</span><span>Good battery life away from a charger</span></div>
           </div>
-          <div className="honesty bad" data-stamp>
-            <div className="label">STAR RATING VS HUMAN JUDGEMENT</div>
-            <div className="score" style={{ fontSize: 40, margin: '10px 0' }}>ρ = −0.21</div>
-            <div className="muted">the simple baseline fails too — no comparison separated from any other</div>
+          <div style={{ padding: 28 }}>
+            <div className="label">What people dislike</div>
+            <div className="line" style={{ marginTop: 8 }}><span className="warn">⚠</span><span>Runs hot under sustained gaming</span></div>
+            <div className="line"><span className="warn">⚠</span><span>Speakers sound thin at high volume</span></div>
+            <div className="line"><span className="warn">⚠</span><span>A few reports of charger reliability</span></div>
           </div>
-          <div className="honesty good" data-stamp>
-            <div className="label">REFUSAL GATE VS HUMAN JUDGEMENT</div>
-            <div className="score" style={{ fontSize: 40, margin: '10px 0' }}>+1.31</div>
-            <div className="muted">95% CI [+0.57, +2.09], excludes zero — declining to score thin evidence is validated</div>
+        </div>
+        <p className="punchline" data-reveal>Thousands of opinions. One understandable story.</p>
+      </section>
+
+      {/* --------------------------------------------------------- 10. LET THE USER ASK */}
+      <section className="storysection">
+        <div className="storyhead center" data-reveal>Let the user ask</div>
+        <h2 className="center" data-reveal>Ask Truthified directly</h2>
+        <div className="card" style={{ maxWidth: 560, margin: '28px auto 0' }} data-reveal>
+          <div className="chat" style={{ maxHeight: 'none' }}>
+            <div className="msgrow me"><div className="msg me">Does this laptop have heating problems?</div></div>
+            <div className="msgrow ai">
+              <div className="avatar"><ShieldLogo size={16} /></div>
+              <div className="msg ai">
+                Reviewers mention heating mainly during sustained gaming or heavy load; day-to-day
+                use is generally described as fine.
+                <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>Confidence: Moderate · based on 41 relevant reviews</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="storysection" id="assess">
-        <div className="storyhead center" data-reveal>Try it</div>
-        <h2 className="center" data-reveal>Assess a product</h2>
-        <div data-reveal>
+      {/* ------------------------------------------------------------ 11. THE VERDICT */}
+      <section className="storysection">
+        <div className="storyhead center" data-reveal>The verdict</div>
+        <h2 className="center" data-reveal>Still not just a number</h2>
+        <div className="card" style={{ maxWidth: 520, margin: '28px auto 0', textAlign: 'center' }} data-reveal>
+          <div className="line" style={{ justifyContent: 'center' }}>
+            <span className="warn">⚠</span><span><b>Recommended with caution</b></span>
+          </div>
+          <p style={{ marginTop: 12, fontSize: 13.5 }}>
+            Most evidence is positive, but some real concerns remain. Review the evidence below
+            before deciding.
+          </p>
+          <div className="pendingblock" style={{ marginTop: 16, textAlign: 'left' }}>
+            <span className="tag pending">Pending validation</span>
+            <p style={{ marginTop: 10 }}>
+              Human validation is currently pending. Previous annotation results were
+              withdrawn because their human provenance could not be independently
+              established. A fresh independent annotation study will be used for
+              final validation.
+            </p>
+          </div>
+        </div>
+        <p className="punchline" data-reveal>Even a good score comes with an honest limit.</p>
+      </section>
+
+      <Marquee items={SLOW_MARQUEE} speed="slow" />
+
+      {/* --------------------------------------------------------- 12. THE DECISION, AGAIN */}
+      <section className="storysection" style={{ textAlign: 'center' }} id="assess">
+        <p className="muted" data-reveal>You were about to spend ₹70,000.</p>
+        <h2 className="center" data-reveal>Now you know what you're buying.</h2>
+        <p className="punchline" data-reveal>Don't just trust the rating.<br />Trust the evidence.</p>
+        <div data-reveal style={{ marginTop: 28 }}>
           <AssessSearch onPick={onPick} />
         </div>
       </section>

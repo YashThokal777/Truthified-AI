@@ -2,26 +2,100 @@
 Suite-wide fixtures.
 """
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
+
+from src.preprocess.schema import OpinionUnit
+
+# Ten distinct, review-like sentences reused (with a per-source prefix so
+# text never collides ACROSS sources -- demo._dedup_by_text works on text
+# content, and three sources cycling the same ten strings verbatim would
+# collapse to ten total units instead of thirty) to build realistic-enough
+# canned evidence for any test that exercises the assess path.
+_TEMPLATES = [
+    "the battery lasts about two days on a full charge in normal use",
+    "sound quality is decent for the price, bass is a bit weak",
+    "comfortable to wear for long sessions, no ear fatigue",
+    "connectivity drops occasionally when walking away from the phone",
+    "arrived quickly and packaging was solid",
+    "call quality is clear, no complaints there",
+    "build feels a bit plasticky but nothing broke yet",
+    "price is fair compared to similar products",
+    "had to return the first one, replacement works fine",
+    "would recommend to a friend looking for a budget option",
+]
+
+
+def fake_units(source: str, n: int = 10, product_id: str = "TEST") -> list[OpinionUnit]:
+    """
+    `n` realistic canned units for one source. The default (10 per source,
+    called for all three) clears compute_trust_score's refusal gate
+    (N_MIN=20 total, >=10 in at least one source) so most tests exercise the
+    scored path by default; a test that wants a refusal or a 404 overrides
+    the relevant collector patch locally with a smaller/empty list.
+    """
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return [
+        OpinionUnit(
+            text=f"({source} review {i}) {_TEMPLATES[i % len(_TEMPLATES)]}",
+            source=source, timestamp=base + timedelta(days=i * 11),
+            author_hash=f"{source}author{i:04d}".ljust(64, "0"),
+            rating=3.0 + (i % 3), product_id=product_id,
+            source_url=f"https://example.test/{source}/{i}",
+            # heuristic_fabrication legitimately flags this fixture's own
+            # predictability (evenly-spaced timestamps, a handful of reused
+            # templates) as suspicious -- pre-set rather than left for that
+            # heuristic to infer, since these tests exercise the SCORING
+            # pipeline, not f1's own detector (see test_credibility.py /
+            # the heuristic's own test file for that).
+            fabrication_prob=0.0,
+        )
+        for i in range(n)
+    ]
 
 
 @pytest.fixture(autouse=True, scope="session")
-def _no_live_reddit_in_tests():
+def _no_live_collection_in_tests():
     """
-    Nothing in this suite may trigger a live OpenCLI/Agent Reach collection,
-    ever, regardless of which test imports what.
+    Nothing in this suite may trigger a live OpenCLI/Agent Reach collection or
+    a live YouTube API call, ever, regardless of which test imports what.
 
-    demo.py's _to_opinion_units already takes live_reddit=False for exactly
-    this reason wherever it is called directly (see tests/test_api.py). But
-    src/api/main.py's _assess() is reached via TestClient HTTP calls in that
-    same file, and it is a route handler -- a query-string flag for "skip
-    live collection" has no business leaking into the public API contract
-    just to make it testable. Patching the one function that actually reaches
-    the network is the boundary that covers both call paths at once.
+    Returns canned units rather than a bare no-op: every assessment collects
+    live now (there is no database to fall back to), so returning nothing
+    would 404 every single test that exercises the assess path instead of
+    just skipping network access the way the old no-op did. A test that
+    specifically wants a refusal or a 404 overrides one or more of these
+    three patches locally with monkeypatch.
     """
-    from src.collect import reddit_live
+    from src.collect import amazon_in_live, reddit_live, youtube_live
 
-    original = reddit_live.ensure_reddit_collected
-    reddit_live.ensure_reddit_collected = lambda *a, **k: 0
+    originals = (reddit_live.ensure_reddit_collected,
+                 amazon_in_live.ensure_amazon_in_collected,
+                 youtube_live.ensure_youtube_collected)
+    reddit_live.ensure_reddit_collected = lambda *a, **k: fake_units("reddit")
+    amazon_in_live.ensure_amazon_in_collected = lambda *a, **k: fake_units("amazon")
+    youtube_live.ensure_youtube_collected = lambda *a, **k: (fake_units("youtube"), {})
     yield
-    reddit_live.ensure_reddit_collected = original
+    (reddit_live.ensure_reddit_collected, amazon_in_live.ensure_amazon_in_collected,
+     youtube_live.ensure_youtube_collected) = originals
+
+
+@pytest.fixture(autouse=True)
+def _clear_assess_cache():
+    """
+    src/api/main.py's _ASSESS_CACHE is process-wide (see its own docstring --
+    it exists so one page view's several HTTP requests collect live only
+    once) and this suite runs many tests against the same product_id/title
+    pairs with a different monkeypatched collector each time. Without this,
+    a later test would silently get an earlier test's canned units back out
+    of the cache instead of the ones it just patched in.
+    """
+    try:
+        from src.api import main as api_main
+    except ImportError:
+        yield
+        return
+    api_main._ASSESS_CACHE.clear()
+    yield
+    api_main._ASSESS_CACHE.clear()

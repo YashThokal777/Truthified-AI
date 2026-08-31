@@ -15,19 +15,33 @@ WHAT IT DOES
        interrupted run resumes instead of re-spending an hour of inference.
     4. Computes the full trust score per product and reports the f4 distribution.
 
-f1 SINCE 2026-08-04 -- OFF
+f1's HISTORY, AND A STALENESS BUG IN THIS SCRIPT FIXED 2026-08-27
     phi came from the real detector (fake_detect.build_f1_detector, trained on
     Ott: human deception, 1,600 hotel reviews, 5-fold CV 0.831 accuracy / 0.905
     ROC-AUC) between 2026-08-03 and 2026-08-04, with the transfer to electronics
-    flagged as unvalidated. build_f1_validation.py has now been run and the
-    transfer does not hold: ROC-AUC 0.550, 95% CI [0.419, 0.681], against 100
-    blind labels of this corpus. fake_detect.F1_ENABLED is False, so f1 reports
-    unavailable here.
+    flagged as unvalidated. build_f1_validation.py then ran and the transfer did
+    not hold: ROC-AUC 0.550, 95% CI [0.419, 0.681], against 100 blind labels of
+    this corpus. fake_detect.F1_ENABLED has been False since -- permanently, not
+    provisionally, and it stays False.
 
-    THE SCORES IN data/eval/corpus_scores.json PREDATE THAT and were produced
-    with f1 on. Re-run before quoting them: phi did not only feed f1, it set the
-    credible subset and omega for f2/f4/f5/f6, so every factor moves, not just
-    the one that disappears.
+    A label-free REPLACEMENT (src/intelligence/heuristic_fabrication.py,
+    HEURISTIC_F1_ENABLED = True) has been live in the actual product --
+    demo.py, src/api/main.py -- since 2026-08-20. THIS SCRIPT WAS NOT: it kept
+    calling fake_detect.apply_fabrication, gated on the permanently-False
+    F1_ENABLED, so f1 was silently skipped -- not "mostly None because the
+    heuristic rarely fires" but never invoked at all -- for every evaluation
+    run in between, INCLUDING the one behind this project's headline
+    rho = -0.11 (E5) and the weight refit that found no allocation beats the
+    synthetic baseline (E15, data/eval/e5_weights.json). Fixed here to call
+    heuristic_fabrication instead, matching the live pipeline.
+
+    THE SCORES IN data/eval/corpus_scores.json (and everything downstream of
+    it -- e5_annotation.json, e5_weights.json, e6_baselines.json) PREDATE THIS
+    FIX and were produced with f1 silently absent throughout. Re-run this
+    script, then score_annotation.py, e6_baselines.py and e5_weights.py, before
+    quoting any of those numbers as current: phi does not only feed f1, it sets
+    the credible subset and omega for f2/f4/f5/f6, so every factor can move,
+    not just the one that was missing.
 
 WHAT IT DOES NOT DO
     f1 is unavailable (E9b) and f3 is unavailable by decision (E11), so both
@@ -44,7 +58,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Optional
 
@@ -238,19 +252,29 @@ def main(limit: Optional[int] = None) -> int:
     # compute_trust_score must not carry a heavy model import, and "did a real
     # phi get used?" should be answerable by reading the pipeline.
     #
-    # THE CAVEAT THAT TRAVELS WITH EVERY NUMBER BELOW: this detector learned
-    # human deception on Ott's 1,600 HOTEL reviews (5-fold CV 0.831 accuracy,
-    # 0.905 ROC-AUC) and is being applied to ELECTRONICS reviews. That transfer
-    # is unvalidated -- src/eval/build_f1_validation.py is the 100-unit check
-    # that settles it. phi sets the credible subset AND omega for f2/f3/f5/f6,
-    # so if the transfer is bad the damage is not confined to f1.
+    # HEURISTIC, NOT fake_detect -- CHANGED 2026-08-27. This script called
+    # fake_detect.apply_fabrication (gated on fake_detect.F1_ENABLED, which
+    # has been False since 2026-08-04) for every run up to and including
+    # the corpus_scores.json / e5_weights.json / e6_baselines.json this
+    # project's headline rho = -0.11 was measured against. That means f1
+    # was NEVER COMPUTED AT ALL for any of those numbers -- not "mostly
+    # None because the label-free signals rarely fire" (the live app's
+    # honest failure mode) but literally skipped, `apply_fabrication`
+    # never called, every unit's fabrication_prob left at None by this
+    # script specifically. demo.py and src/api/main.py have both called
+    # heuristic_fabrication.apply_heuristic_fabrication (HEURISTIC_F1_
+    # ENABLED = True) since 2026-08-20 -- this script was simply never
+    # updated to match, and every evaluation run since then has silently
+    # been measuring a version of the pipeline the live app does not run.
+    # See E5/E6/E15's own re-run notes (data/eval/*.json) for what changed
+    # once this was fixed.
     print("\n--- fabrication (f1) ---")
-    from src.intelligence import fake_detect
+    from src.intelligence import heuristic_fabrication
 
-    if fake_detect.F1_ENABLED:
+    if heuristic_fabrication.HEURISTIC_F1_ENABLED:
         n_scored = 0
         for us in by_product.values():
-            n_scored += fake_detect.apply_fabrication(us)
+            n_scored += heuristic_fabrication.apply_heuristic_fabrication(us)
         phis = [u.fabrication_prob for u in units
                 if getattr(u, "fabrication_prob", None) is not None]
         if phis:
@@ -258,9 +282,50 @@ def main(limit: Optional[int] = None) -> int:
             print(f"  scored {n_scored:,} units   mean phi {arr.mean():.4f}   "
                   f"median {np.median(arr):.4f}")
             print(f"  flagged at TAU_FAB: {(arr >= 0.5).mean():.2%}")
-        print(f"  {fake_detect.F1_PROVENANCE}")
+        print("  label-free heuristic (src/intelligence/heuristic_fabrication.py): "
+              "cross-account duplicates, rating/sentiment mismatch, templated "
+              "language, timing bursts, new-account-no-detail -- max-combined. "
+              "fake_detect's supervised classifier remains disabled "
+              "(F1_ENABLED = False): 0.508 AUC, human-verified, does not "
+              "transfer from hotel-review deception to this corpus.")
     else:
-        print("  F1_ENABLED is False -- f1 will report unavailable.")
+        print("  HEURISTIC_F1_ENABLED is False -- f1 will report unavailable.")
+
+    # Relevance filter -- excludes units that are not opinions about the
+    # product at all (video/creator praise, bare questions, off-topic
+    # remarks) from credible_subset, hence from f2/f5/f6/sentiment. See
+    # src/intelligence/relevance.py's own docstring for what motivated
+    # this (E17's error analysis) and its measured precision/recall.
+    print("\n--- relevance filter ---")
+    from src.intelligence import relevance
+
+    if relevance.HEURISTIC_RELEVANCE_ENABLED:
+        n_rel_scored = 0
+        for us in by_product.values():
+            n_rel_scored += relevance.apply_relevance_filter(us)
+        irrs = [u.irrelevance_prob for u in units
+                if getattr(u, "irrelevance_prob", None) is not None]
+        if irrs:
+            arr = np.array(irrs)
+            print(f"  scored {n_rel_scored:,} units   "
+                  f"flagged at TAU_RELEVANCE: {(arr > 0.5).mean():.2%}")
+    else:
+        print("  HEURISTIC_RELEVANCE_ENABLED is False -- filter will not run.")
+
+    # Informativeness -- how much a unit actually SAYS, independent of
+    # relevance/genuineness. REPORTING ONLY: feeds the Evidence Quality
+    # dashboard panel, never f6 itself (see f6_evidence_sufficiency_weighted's
+    # own docstring in factors.py for why production f6 stays baseline until
+    # E5 validates the weighted variant).
+    print("\n--- informativeness ---")
+    from src.intelligence import informativeness
+
+    n_info_scored = 0
+    for us in by_product.values():
+        n_info_scored += informativeness.apply_informativeness(us)
+    tiers = Counter(u.informativeness for u in units
+                    if getattr(u, "informativeness", None) is not None)
+    print(f"  scored {n_info_scored:,} units   {dict(tiers)}")
 
     # f3 (sponsorship) -- ground truth, not a classifier: YouTube's own
     # creator-declared paid-promotion flag, joined to comments by video id.

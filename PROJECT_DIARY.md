@@ -9,6 +9,16 @@
 
 ---
 
+> **⚠ RETRACTED, 2026-08-29.** Every entry below that cites the E5 human
+> validation (Krippendorff's α = 0.648, the "refusal gate validated"
+> finding, ρ = −0.110/−0.208) rests on an annotation set that was not
+> actually produced by three independent human raters. The source files
+> have been archived (`data/annotation/_archived_not_human_made/`) and
+> real annotation is being redone. Entries are left as originally written
+> below, as an honest record of what was believed and reported at each
+> evaluation point, not corrected in place — do not cite the specific
+> numbers below until this notice is lifted.
+
 ## Project Evaluation Records
 
 ### Entry 1 - July 2026

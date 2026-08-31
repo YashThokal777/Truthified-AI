@@ -13,6 +13,8 @@ maths and the data contracts travel with the code.
 | `datasets.md` | Every dataset and API: row counts, column names, types, licences, download links, quota arithmetic, timestamp handling |
 | `schema.sql` | PostgreSQL DDL for the 9-table normalised schema |
 | `verify_trust_math.py` | Runnable verification of every number quoted in `trust_score_spec.md`. Exits non-zero on any mismatch |
+| `figures/` | Paper figures — concept, flow and architecture diagrams as `.svg`, `.pdf` and 300dpi `.png` |
+| `reference/` | Source and submitted documents kept for the record, not for editing: `datasets.pdf`, `reddit_research_proposal.pdf` (the PDF of the root `reddit_research_proposal.md` sent to Reddit), `Truthified_AI_Copyright_Work.docx` |
 
 ## Verify the maths
 

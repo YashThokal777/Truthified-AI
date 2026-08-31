@@ -41,6 +41,7 @@ from src.trust.constants import (
     SIGMA_CAL,
     TAU_FAB,
     TAU_PROMO,
+    TAU_RELEVANCE,
 )
 from src.trust.weights import DEFAULT_WEIGHTS, renormalise
 
@@ -178,6 +179,13 @@ def compute_trust_score(
     per_source: dict[str, int] = {}
     for u in credible:
         per_source[u.source] = per_source.get(u.source, 0) + 1
+    # Counted over PLATFORMS, not raw sources. A product evidenced only by one
+    # video plus that video's own comment section has two `source` values and
+    # exactly one independent platform, and reporting it as multi-source would
+    # overstate the evidence base in the one place a reader most relies on.
+    # per_source itself stays keyed by raw source -- the UI needs to show
+    # "creator review" and "viewer comments" separately.
+    n_platforms = len({F.platform_of(u.source) for u in credible})
 
     n_excluded_fab = sum(
         1
@@ -189,6 +197,20 @@ def compute_trust_score(
         for u in units
         if getattr(u, "promo_prob", None) is not None and u.promo_prob > TAU_PROMO
     )
+    excluded_irrelevant = [
+        u
+        for u in units
+        if getattr(u, "irrelevance_prob", None) is not None
+        and u.irrelevance_prob > TAU_RELEVANCE
+    ]
+    n_excluded_irrelevant = len(excluded_irrelevant)
+    # Per-reason ledger. "17 comments excluded" is a number a reader has to
+    # take on trust; "12 about the video, 3 giveaway entries, 2 questions" is
+    # one they can check against the evidence list.
+    irrelevant_by_reason: dict[str, int] = {}
+    for u in excluded_irrelevant:
+        key = getattr(u, "irrelevance_reason", None) or "unspecified"
+        irrelevant_by_reason[key] = irrelevant_by_reason.get(key, 0) + 1
 
     result = {
         "trust_score": None,
@@ -210,7 +232,10 @@ def compute_trust_score(
         else 0.0,
         "n_excluded_fabrication": n_excluded_fab,
         "n_excluded_promotion": n_excluded_promo,
-        "single_source": len(per_source) < 2,
+        "n_excluded_irrelevant": n_excluded_irrelevant,
+        "excluded_irrelevant_by_reason": irrelevant_by_reason,
+        "single_source": n_platforms < 2,
+        "n_platforms": n_platforms,
         "refused": False,
         "refusal_reason": None,
         "weight_version_id": weight_version_id,
@@ -359,10 +384,12 @@ def explain(result: dict) -> str:
     )
     if result["single_source"]:
         lines.append("  [!] Single-source mode: reduced evidence basis")
-    if result["n_excluded_fabrication"] or result["n_excluded_promotion"]:
+    if (result["n_excluded_fabrication"] or result["n_excluded_promotion"]
+            or result["n_excluded_irrelevant"]):
         lines.append(
             f"  Excluded: {result['n_excluded_fabrication']} likely fabricated, "
-            f"{result['n_excluded_promotion']} likely promotional"
+            f"{result['n_excluded_promotion']} likely promotional, "
+            f"{result['n_excluded_irrelevant']} not about the product"
         )
 
     lines.append("  Factor contributions (largest first):")

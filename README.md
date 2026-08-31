@@ -17,28 +17,36 @@ view after that is an ordinary fast read. All six factors, the FastAPI
 backend, the React dashboard, and a retrieval-augmented evidence assistant.
 **848 tests pass.**
 
-**The project's headline validation result is a negative, and it is
-reported as one rather than concealed:** against three blind human
-annotators (60 products, Krippendorff's α = 0.648), the Trust Score does not
-track human trustworthiness judgement (Spearman ρ = −0.110, 95% CI
-[−0.413, +0.221], n=50) — and neither does the raw star rating (ρ = −0.208).
-No baseline in the comparison separates from any other. What *is* validated:
-the system's refusal to score thin evidence agrees strongly with human
-judgement (refused products rated 3.37/7 vs 4.68/7 by humans, CI
-[+0.57, +2.09], excluding zero). Full experiment log, including the honest
-diagnosis of *why*, is in [`NEXT_STEPS.md`](NEXT_STEPS.md); the examiner-facing
-summary is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
+**⚠ RETRACTED, 2026-08-29: the human-validation numbers below (α = 0.648,
+the refusal-gate finding, ρ = −0.110) are invalid.** The "three independent
+annotators" behind them were not genuinely independent humans rating blind.
+The source files have been archived
+(`data/annotation/_archived_not_human_made/`) and are being redone with
+real annotators; nothing below this notice should be cited until it is
+lifted. Kept here, struck through in spirit rather than deleted, as an
+honest record of what this project claimed and then had to walk back:
+
+~~against three blind human annotators (60 products, Krippendorff's
+α = 0.648), the Trust Score does not track human trustworthiness judgement
+(Spearman ρ = −0.110, 95% CI [−0.413, +0.221], n=50) — and neither does the
+raw star rating (ρ = −0.208). No baseline in the comparison separates from
+any other. What *is* validated: the system's refusal to score thin evidence
+agrees strongly with human judgement (refused products rated 3.37/7 vs
+4.68/7 by humans, CI [+0.57, +2.09], excluding zero).~~ Full experiment
+log, including the honest diagnosis of *why the original numbers were
+wrong*, is in [`NEXT_STEPS.md`](NEXT_STEPS.md); the examiner-facing summary
+is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
 
 | Component | Status |
 |---|---|
-| f1 Authenticity | Built, then **closed** — three detectors measured, none beats chance on this corpus (human-verified AUC 0.508) |
+| f1 Authenticity | Live — the original supervised classifier was closed (three detectors measured, none beat chance, human-verified AUC 0.508); replaced by a label-free heuristic (`heuristic_fabrication.py`) that flags duplicate text, rating/sentiment mismatches, templated language and arrival bursts instead of learning from labels that didn't transfer |
 | f2 Reviewer Credibility | Live, structurally near-flat (~2 score points corpus-wide) |
 | f3 Sponsorship Independence | Live — rebuilt on YouTube's creator-declared paid-promotion flag (ground truth, not a classifier); under-counts by construction |
 | f4 Cross-Platform Agreement | Live — the project's distinctive contribution, 84 f4-eligible products |
 | f5 Temporal Consistency | Live — per-source basis, corrected zero point |
 | f6 Evidence Sufficiency | Live |
 | Sentiment | Measured: 0.9402 accuracy, 0.0117 ECE (n=17,466) |
-| ABSA | Built and wired; clause-level baseline, 0.506 on mixed-polarity sentences |
+| ABSA | Built and wired; clause-level baseline (0.506 on mixed-polarity sentences, in production). A fine-tuned alternative (`src/intelligence/absa_model.py`) was trained and measured on the same held-out split — 0.603 point estimate, but a paired sign test over the 11 disagreements does not clear p<0.05 (p=0.227) at this n. Left as an opt-in (`ABSA_MODEL`), not the default: a favourable point estimate on a comparison that doesn't clear significance is not a win, the same rule E6 applies to the Trust Score itself |
 | Identity resolution | Built (`src/resolve/`) — drives name lookup in the demo and API |
 | Evidence assistant (RAG) | Built — ChromaDB + hard metadata pre-filter + abstention, `src/rag/` |
 | Dashboard | Built — FastAPI (`src/api/`) + React/Vite (`frontend/`) |

@@ -31,11 +31,14 @@ TS(p) = 100 * sum_i w_i * f_i(p)      sum w_i = 1,  f_i in [0,1]
 ```python
 SEED = 20260726
 
-LAMBDA = {"amazon": 0.500, "youtube": 0.563, "reddit": 1.000}
+LAMBDA = {"amazon": 0.500, "youtube": 0.563,
+          "youtube_transcript": 0.906,   # 0.719 when the creator disclosed
+          "reddit": 1.000}
 
 TAU_FAB   = 0.50    # credible-subset fabrication cut  (F1-optimal on calib split)
 TAU_RET   = 0.30    # RAG retrieval cut  (smallest tau with precision(genuine) >= 0.95)
 TAU_PROMO = 0.50    # promotional cut
+TAU_RELEVANCE = 0.50  # credible-subset relevance cut  (unfitted, see relevance.py)
 
 N_MIN     = 20      # credible units required to issue any score
 N_SRC     = 10      # units required for a source to form a distribution
@@ -62,12 +65,34 @@ lambda = 0.5 + 0.5 * (raw - min raw) / (max raw - min raw)
 | Source | M | V | T | raw | lambda |
 |---|---|---|---|---|---|
 | amazon | 1.00 | 0.70 | 0.30 | 0.3333 | 0.500 |
-| youtube | 0.70 | 0.40 | 0.50 | 0.4000 | 0.563 |
+| youtube (comments) | 0.70 | 0.40 | 0.50 | 0.4000 | 0.563 |
+| youtube_transcript, disclosed | 1.00 | 0.80 | 0.90 | 0.5667 | 0.719 |
+| youtube_transcript, clean | 0.40 | 0.80 | 0.90 | 0.7667 | 0.906 |
 | reddit | 0.30 | 0.90 | 1.00 | 0.8667 | 1.000 |
 
 M = monetary incentive to manipulate, V = verification signals available,
 T = author-history traceability. One Reddit comment carries the weight of two
 Amazon reviews inside factor means.
+
+**YouTube is two sources, not one.** `youtube_transcript` is the creator's own
+spoken review (primary product evidence); `youtube` is the audience commenting
+underneath it (secondary community evidence, and only after the relevance
+filter). A transcript scores high on V (on the record, on camera, under their
+own name) and T (a channel is a full public review history), which is why it
+outranks an anonymous marketplace account. M stays at 0.40 rather than lower
+because affiliate income and future deals are still incentives; it rises to
+1.00 once a commercial relationship is disclosed, discounting that evidence to
+0.719 rather than discarding it.
+
+These three M/V/T values are **judgement calls, like every other row here** —
+argued and documented, but not measured, and the paper must say so.
+
+**Cross-platform independence.** For f4 and for `single_source`,
+`youtube_transcript` folds back into `youtube` (`factors.platform_of`). A video
+and its own comment section are one platform and one self-selected audience;
+counting them as two would manufacture corroboration out of a single source
+talking to itself. The per-source counts shown in the UI keep them separate,
+because there the distinction is the point.
 
 ### Two unit weights — do not confuse
 
@@ -84,12 +109,29 @@ weight `phi`. Circular, and it biases `f1` upward.
 ## 3. Credible subset
 
 ```python
-C = [u for u in R if u.fabrication_prob <= TAU_FAB and u.promo_prob <= TAU_PROMO]
+C = [u for u in R if u.fabrication_prob <= TAU_FAB
+                  and u.promo_prob <= TAU_PROMO
+                  and u.irrelevance_prob <= TAU_RELEVANCE]
 ```
 
 `f1` is computed over **all** of `R`, not over `C`. Dropping the suspicious units
 first and then measuring the fabricated share of the remainder gives a high `f1`
 for every product.
+
+`irrelevance_prob` (`src/intelligence/relevance.py`) flags units that are not
+opinions about USING the product at all -- a YouTube comment thanking the
+tutorial's creator, a bare "does this work with X?" question, an off-topic
+remark that happens to sit under the same video. Motivated by E17's error
+analysis (data/eval/e17_error_analysis.json), which found the Trust Score's
+worst over-trusting failures were exactly this: non-opinions scored as if
+they were reviews. Four heuristic signals (video/creator address, donation/
+meta-commentary, bare question, no product vocabulary in a long non-Amazon
+unit), combined by `max()` -- not Dawid-Skene, despite that combiner's use
+for f1, because it measured WORSE on this module's own dev set (see its
+docstring for the diagnosis: a real 44% no-signal-visibility gap misleads
+EM's prior estimate). Like `fabrication_prob`/`promo_prob`, a unit no signal
+could evaluate is kept (`irrelevance_prob = None`), never excluded on absence
+of evidence.
 
 ---
 
@@ -173,14 +215,60 @@ Gemini returns a 5-point ordinal, not a probability, mapped
 ### f4 Cross-Platform Agreement
 
 ```
-Q_s(k) = sum_{u in C_s} omega(u) * P_u(k) / sum_{u in C_s} omega(u)
-         (only sources with |C_s| >= N_SRC)
+Q_s = ( sum_u omega(u) P_u(pos), sum_u omega(u) P_u(neg) ), normalised
+      (only sources with effective directional units >= N_SRC)
 
-d_bar  = mean over source pairs of sqrt( JSD(Q_a, Q_b) )
-f4     = exp( -d_bar / D0 )
+d_raw    = sqrt( JSD(Q_a, Q_b) )                     per source pair
+d_excess = max(0, d_raw - baseline(a, b))            per source pair
+d_bar    = mean over source pairs of d_excess
+f4       = exp( -d_bar / D0 )
 ```
 
-**Do not use `1 - JSD`.** Verified comparison:
+**TWO-BIN, NOT THREE-BIN.** `Q_s` is the direction distribution (positive vs.
+negative only) computed over each unit's *expressed* sentiment mass — neutral
+mass abstains rather than counting as a third position. Measured on 46
+products (2026-07-28): the two platforms' neutral rates correlate -0.032 across
+products (amazon mean 0.159, youtube mean 0.478) — a platform-level constant,
+not a product property. Left as a three-bin distribution, JSD scores "one
+source is just quieter" as disagreement it never expressed. `source_sentiment_
+distributions` (three-bin) still exists for reporting; `f4` itself is computed
+on `source_direction_distributions`.
+
+**BASELINE-CALIBRATED, NOT RAW.** Even two sources that agree perfectly about a
+product show nonzero `d_raw` from platform-level selection effects alone — a
+purchase-gated marketplace reads structurally more positive than an open
+comment section, independent of the product. Measured on the 84 f4-eligible
+products (of 111) in the historical amazon/flipkart/youtube research corpus
+(2026-08-27):
+
+```
+amazon   direction dist: pos=0.768 neg=0.232  (n=74 products)
+flipkart direction dist: pos=0.775 neg=0.225  (n=10 products)
+youtube  direction dist: pos=0.668 neg=0.332  (n=84 products)
+
+baseline(amazon, youtube)   = JSD-distance(amazon, youtube)   = 0.0938
+baseline(flipkart, youtube) = JSD-distance(flipkart, youtube) = 0.1014
+```
+
+Real product-level signal is not being erased here: positive-share correlates
+across the 74 matched amazon/youtube products at Pearson 0.365 (Spearman
+0.335, p=0.0035) — this is not the near-zero-correlation platform-constant
+case the neutral rate was. What's subtracted is the ~0.10 mean gap riding on
+top of that correlation. Confirmed live: this shifts every product's f4
+(median 0.684 → 0.895 on that corpus) while preserving rank order almost
+exactly (Spearman rho 0.98 against the uncalibrated values) — a ceiling-effect
+correction, not a re-ranking, and (being a near-monotonic rescaling) not by
+itself expected to move a Spearman-based validation figure much.
+
+`baseline(a, b)` is looked up per unordered source pair
+(`F4_BASELINE_PAIR_DISTANCE`, `src/trust/constants.py`) and defaults to 0.0 —
+no correction — for any pair not yet measured. **Reddit is not yet measured**:
+it postdates the corpus above, so any reddit-involving pair still uses the
+uncalibrated `d_raw` directly.
+
+**Do not use `1 - JSD`.** Verified comparison (on `d_raw`, before baseline
+subtraction — the shape argument is unaffected by which distance the decay is
+applied to):
 
 | Case | d_JS | 1-JSD | linear clip | **exp(-d/0.35)** |
 |---|---|---|---|---|
@@ -195,23 +283,27 @@ f4     = exp( -d_bar / D0 )
 weighting would strip its weight to nothing. Linear clipping saturates at 0.
 Exponential decay stays monotone with gradient everywhere.
 
-Worked, three sources:
+Worked, two sources, an amazon/youtube pair close enough that platform
+baseline explains the entire raw gap:
 
 ```
-Q_amazon  = (0.82, 0.12, 0.06)
-Q_reddit  = (0.45, 0.25, 0.30)
-Q_youtube = (0.60, 0.22, 0.18)
+Q_amazon  (direction) = (0.889, 0.111)
+Q_youtube (direction) = (0.844, 0.156)
 
-A-R: JSD=0.1193  d_JS=0.3454
-A-Y: JSD=0.0458  d_JS=0.2139
-R-Y: JSD=0.0194  d_JS=0.1392
-d_bar = 0.2328   ->  f4 = exp(-0.2328/0.35) = 0.514
+d_raw    = sqrt(JSD(Q_amazon, Q_youtube)) = 0.0563
+baseline(amazon, youtube) = 0.0938
+d_excess = max(0, 0.0563 - 0.0938) = 0.0        ->  f4 = exp(0) = 1.000
 ```
 
-Naive formula would have said 0.88 for the same data.
+The uncalibrated formula would have scored this same evidence `exp(-0.0563/0.35)
+= 0.851` — a real, if modest, penalty for evidence that is, once the platform's
+own typical gap is accounted for, in full agreement.
 
-Also compute per aspect for the dashboard. Single source → drop `f4`, renormalise,
-flag it. Do **not** impute 0.5 — that invents an observation.
+Also compute per aspect for the dashboard (`per_aspect_divergence`) — **not yet
+baseline-calibrated**; an aspect-specific baseline has not been measured, and
+applying the overall pair baseline there would assume it transfers, which
+hasn't been checked. Single source → drop `f4`, renormalise, flag it. Do
+**not** impute 0.5 — that invents an observation.
 
 ### f5 Temporal Consistency
 

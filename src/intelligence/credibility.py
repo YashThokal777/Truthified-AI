@@ -30,16 +30,19 @@ WHAT `n_signals` COUNTS
     honest rather than flattering.
 
 SOURCE ASYMMETRY -- read this before trusting f2 across sources
-    Amazon supplies four real signals per unit. YouTube supplies one (comment
-    likes), and only for units collected after 2026-07-28 when `like_count`
-    started being persisted; the channel age and custom-name signals in the spec
-    need a `channels.list` call the collector does not make, at 1 quota unit per
-    50 channels. Reddit supplies four, but Reddit is deferred.
+    Amazon supplies four real signals per unit. YouTube supplies two since
+    2026-08-20 -- comment likes (persisted since 2026-07-28) and channel age
+    (src/collect/author_profiles.py, a `channels.list` lookup cached per
+    author in `author_profiles`, 1 quota unit per 50 channels) -- still
+    missing the spec's third, custom_name (0.20 weight), which is not built.
+    Reddit supplies two of its own four as of the same date -- account age
+    and karma (`opencli reddit user`, same author_profiles cache) --
+    subreddit diversity and posting-rate anomaly are not built.
 
-    So in practice f2 today is an Amazon-credibility factor that returns ~the
-    prior for YouTube units. That is the correct behaviour -- shrinkage toward
-    0.5 is precisely "we do not know" -- but it means f2 must NOT be read as
-    comparing platforms. It is not a cross-platform factor; f4 is.
+    So f2 is asymmetric across sources by DESIGN, not oversight: shrinkage
+    toward 0.5 is precisely "we do not know," and a source supplying fewer
+    signals correctly sits closer to the prior. This means f2 must NOT be
+    read as comparing platforms. It is not a cross-platform factor; f4 is.
 """
 
 from __future__ import annotations
@@ -64,13 +67,19 @@ W_HELPFUL = 0.20
 W_RATING_MODERATION = 0.15
 
 # YouTube rubric weights. The spec allocates 0.50 channel_age + 0.30 likes +
-# 0.20 custom_name; only likes are obtainable without an extra API call, and the
-# available weights are renormalised over what is present rather than treating
-# an unobtainable signal as a zero score.
+# 0.20 custom_name. channel_age is live since 2026-08-20
+# (src/collect/author_profiles.py, a channels.list lookup, cached per author
+# in author_profiles); custom_name is not built. The available weights are
+# renormalised over what is present rather than treating an unobtainable
+# signal as a zero score.
 W_YT_LIKES = 0.30
+W_YT_AGE = 0.50
 
-# Reddit rubric weights, unused while Reddit is deferred but kept so the
-# collector can switch on without a second implementation appearing elsewhere.
+# Reddit rubric weights. age/karma are live since 2026-08-20
+# (src/collect/author_profiles.py, an `opencli reddit user` lookup, cached
+# per author in author_profiles); diversity/rate are not built -- kept here,
+# same as before, so the collector can switch them on without a second
+# implementation appearing elsewhere.
 W_RD_AGE = 0.35
 W_RD_KARMA = 0.35
 W_RD_DIVERSITY = 0.15
@@ -127,10 +136,14 @@ def _amazon_signals(unit, n_reviews: int) -> list[tuple[float, float]]:
 
 
 def _youtube_signals(unit) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
     likes = getattr(unit, "like_count", None)
-    if likes is None:
-        return []
-    return [(W_YT_LIKES, log_scale(likes, CAP_COMMENT_LIKES))]
+    if likes is not None:
+        out.append((W_YT_LIKES, log_scale(likes, CAP_COMMENT_LIKES)))
+    age = getattr(unit, "account_age_days", None)
+    if age is not None:
+        out.append((W_YT_AGE, log_scale(age, CAP_ACCOUNT_AGE_DAYS)))
+    return out
 
 
 def _reddit_signals(unit) -> list[tuple[float, float]]:

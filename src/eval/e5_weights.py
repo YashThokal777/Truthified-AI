@@ -73,10 +73,15 @@ from src.trust.weights import DEFAULT_WEIGHTS
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 OUT = DATA_DIR / "eval" / "e5_weights.json"
 
-# Factors that vary on the annotated sample. f1 is closed (E14) and f3 is
-# effectively constant here -- 1.0 wherever no sponsored video was declared,
-# which on 60 products leaves no rank order to fit against.
-FIT_KEYS = ("f2", "f4", "f5", "f6")
+# Factors that vary on the annotated sample. f1 WAS excluded here because f1
+# was closed (E14) -- stale as of 2026-08-27, see score_corpus.py's own
+# staleness note: heuristic_fabrication has been live since 2026-08-20 and
+# this script simply was not re-run against it until now. Re-checked live:
+# score_annotation's STEP 2c reports f1 at n=22, rho=+0.031, genuinely
+# variable (not constant), so it belongs in the fit. f3 stays excluded --
+# still "constant over these products -- no rank order to correlate" per
+# that same re-run, unchanged by anything f1 or f4 touched.
+FIT_KEYS = ("f1", "f2", "f4", "f5", "f6")
 GRID_STEP = 0.05
 
 

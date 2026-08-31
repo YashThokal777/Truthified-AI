@@ -3,6 +3,11 @@ datasets==3.2.0
 huggingface_hub==0.27.0
 
 # --- intelligence layer -----------------------------------------------------
+# YouTube video transcripts -- the creator's own spoken review, collected by
+# src/collect/youtube_transcript.py. Hits the timedtext endpoint, NOT the
+# YouTube Data API, so it consumes no API quota; it is rate-limited by IP
+# instead (that module documents the block observed at ~40 consecutive fetches).
+youtube-transcript-api==1.2.4
 transformers==4.47.1
 torch==2.6.0
 
@@ -22,6 +27,11 @@ xgboost==2.1.3                   # src/intelligence/fake_detect.py
 scikit-learn                     # TF-IDF, isotonic calibration
 # scipy arrives with scikit-learn; fake_detect uses it for rank-based ROC-AUC
 pandas                           # Salminen CSV
+
+# --- AI review summary & RAG chat generation ---------------------------------
+# src/intelligence/gemini.py (shared client, called from llm_summary.py and
+# src/rag/retrieve.py) talks to the Gemini REST API directly over `requests`
+# rather than a dedicated SDK; needs GEMINI_API_KEY in .env (not committed).
 
 # --- next phase (uncomment as each component lands) -------------------------
 # sentence-transformers==3.3.1   # product identity resolution, RAG embeddings

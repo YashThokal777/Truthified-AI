@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 700" role="img"
+     aria-label="How Truthified AI turns a product name into a trust score: gather opinions from four platforms, filter out what is not usable evidence, read each surviving opinion five ways, weigh six trust checks, then return a score with a range or refuse to score."
+     font-family="'IBM Plex Sans','Segoe UI',Arial,Helvetica,sans-serif">
+<title>Truthified AI &#8212; from a product name to a trust score, or an honest refusal</title>
+<desc>A left-to-right flow of five stages. A typed product name enters stage one, which gathers opinions from Amazon, YouTube, Reddit and Flipkart. Stage two filters out text that is not usable evidence; the discarded stream drops away and is never scored. Stage three reads each surviving opinion five ways. Stage four weighs six trust checks. Stage five returns either a trust score with an uncertainty range, or a refusal when there is too little credible evidence. A separate path runs from the filtered evidence to a plain-English question box, showing that the assistant can only ever read opinions that survived the filter.</desc>
+
+<defs>
+  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0.5 L9.5,5 L0,9.5 z" fill="var(--dg-line, #2C3B38)"/>
+  </marker>
+  <marker id="ar-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0.5 L9.5,5 L0,9.5 z" fill="var(--dg-warn, #97650F)"/>
+  </marker>
+  <marker id="ar-keep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0.5 L9.5,5 L0,9.5 z" fill="var(--dg-accent, #0B6E63)"/>
+  </marker>
+</defs>
+
+<rect x="0" y="0" width="1440" height="700" fill="var(--dg-bg, #FFFFFF)"/>
+
+<!-- ============================== THE QUERY ============================== -->
+<rect x="37" y="24" width="206" height="38" rx="19"
+      fill="var(--dg-accent-wash, #E8F1EF)" stroke="var(--dg-accent, #0B6E63)" stroke-width="1.4"/>
+<text x="140" y="49" text-anchor="middle" font-size="13.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">boAt Airdopes 141</text>
+<text x="262" y="39" font-size="12.5" fill="var(--dg-ink, #12211F)">Someone types a product name.</text>
+<text x="262" y="55" font-size="11" fill="var(--dg-muted, #5E6E6A)">Everything below happens for that one product.</text>
+<path d="M140,62 L140,90" fill="none" stroke="var(--dg-line, #2C3B38)" stroke-width="1.6" marker-end="url(#ar)"/>
+
+<!-- ========================== 01 &#183; GATHER ========================== -->
+<rect x="37" y="96" width="206" height="372" rx="10"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1.3"/>
+<text x="53" y="124" font-size="10" letter-spacing="1.4" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">01 &#183; GATHER</text>
+<text x="53" y="148" font-size="15.5" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-ink, #12211F)">Four places people talk</text>
+<line x1="53" y1="159" x2="227" y2="159" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<text x="53" y="188" font-size="12.5" font-weight="600" fill="var(--dg-ink, #12211F)">Amazon</text>
+<text x="227" y="188" text-anchor="end" font-size="11" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">51,420</text>
+<text x="53" y="203" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">reviews &#183; already collected</text>
+
+<text x="53" y="240" font-size="12.5" font-weight="600" fill="var(--dg-ink, #12211F)">YouTube</text>
+<text x="227" y="240" text-anchor="end" font-size="11" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">11,462</text>
+<text x="53" y="255" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">video comments &#183; fetched live</text>
+
+<text x="53" y="292" font-size="12.5" font-weight="600" fill="var(--dg-ink, #12211F)">Reddit</text>
+<text x="227" y="292" text-anchor="end" font-size="11" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">9,187</text>
+<text x="53" y="307" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">discussions &#183; fetched live</text>
+
+<text x="53" y="344" font-size="12.5" font-weight="600" fill="var(--dg-ink, #12211F)">Flipkart</text>
+<text x="227" y="344" text-anchor="end" font-size="11" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">6,825</text>
+<text x="53" y="359" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">reviews &#183; already collected</text>
+
+<line x1="53" y1="393" x2="227" y2="393" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="53" y="416" font-size="13" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">78,894</text>
+<text x="53" y="432" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">opinions held so far,</text>
+<text x="53" y="446" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">across 380 products.</text>
+
+<!-- arrow 1 -->
+<text x="285" y="259" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">raw</text>
+<text x="285" y="271" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">opinions</text>
+<path d="M243,282 L322,282" fill="none" stroke="var(--dg-line, #2C3B38)" stroke-width="1.6" marker-end="url(#ar)"/>
+
+<!-- ========================== 02 &#183; FILTER ========================== -->
+<rect x="327" y="96" width="206" height="372" rx="10"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1.3"/>
+<text x="343" y="124" font-size="10" letter-spacing="1.4" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">02 &#183; FILTER</text>
+<text x="343" y="148" font-size="15.5" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-ink, #12211F)">Keep only real evidence</text>
+<line x1="343" y1="159" x2="517" y2="159" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<text x="343" y="181" font-size="11" fill="var(--dg-ink, #12211F)">Much of what comes back is</text>
+<text x="343" y="195" font-size="11" fill="var(--dg-ink, #12211F)">not about the product at all.</text>
+
+<text x="343" y="221" font-size="9" letter-spacing="1.2" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-warn, #97650F)">THROWN OUT</text>
+
+<text x="343" y="243" font-size="11" fill="var(--dg-warn, #97650F)">&#215;</text>
+<text x="357" y="243" font-size="11" fill="var(--dg-ink, #12211F)">a different product</text>
+<text x="343" y="265" font-size="11" fill="var(--dg-warn, #97650F)">&#215;</text>
+<text x="357" y="265" font-size="11" fill="var(--dg-ink, #12211F)">not written in English</text>
+<text x="343" y="287" font-size="11" fill="var(--dg-warn, #97650F)">&#215;</text>
+<text x="357" y="287" font-size="11" fill="var(--dg-ink, #12211F)">praise for the YouTuber</text>
+<text x="343" y="309" font-size="11" fill="var(--dg-warn, #97650F)">&#215;</text>
+<text x="357" y="309" font-size="11" fill="var(--dg-ink, #12211F)">a question, not an opinion</text>
+<text x="343" y="331" font-size="11" fill="var(--dg-warn, #97650F)">&#215;</text>
+<text x="357" y="331" font-size="11" fill="var(--dg-ink, #12211F)">a copy of another review</text>
+
+<line x1="343" y1="356" x2="517" y2="356" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="343" y="378" font-size="10.5" fill="var(--dg-ink, #12211F)">One wrongly kept opinion</text>
+<text x="343" y="392" font-size="10.5" fill="var(--dg-ink, #12211F)">quietly bends every single</text>
+<text x="343" y="406" font-size="10.5" fill="var(--dg-ink, #12211F)">number that comes after it.</text>
+<text x="343" y="430" font-size="10" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">So it runs first,</text>
+<text x="343" y="444" font-size="10" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">not last.</text>
+
+<!-- arrow 2 -->
+<text x="575" y="259" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">what</text>
+<text x="575" y="271" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">survived</text>
+<path d="M533,282 L612,282" fill="none" stroke="var(--dg-line, #2C3B38)" stroke-width="1.6" marker-end="url(#ar)"/>
+
+<!-- ========================== 03 &#183; READ ========================== -->
+<rect x="617" y="96" width="206" height="372" rx="10"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1.3"/>
+<text x="633" y="124" font-size="10" letter-spacing="1.4" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">03 &#183; READ</text>
+<text x="633" y="148" font-size="15.5" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-ink, #12211F)">Understand each opinion</text>
+<line x1="633" y1="159" x2="807" y2="159" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<text x="633" y="179" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">Five readings of every one.</text>
+
+<text x="633" y="207" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">What is the feeling?</text>
+<text x="633" y="221" font-size="10" fill="var(--dg-muted, #5E6E6A)">positive &#183; neutral &#183; negative</text>
+
+<text x="633" y="251" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">Which feature?</text>
+<text x="633" y="265" font-size="10" fill="var(--dg-muted, #5E6E6A)">battery &#183; sound &#183; price &#183; fit</text>
+
+<text x="633" y="295" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">Does it look made up?</text>
+<text x="633" y="309" font-size="10" fill="var(--dg-muted, #5E6E6A)">a probability, not a verdict</text>
+
+<text x="633" y="339" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">Was it paid for?</text>
+<text x="633" y="353" font-size="10" fill="var(--dg-muted, #5E6E6A)">the creator's own declaration</text>
+
+<text x="633" y="383" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">Is the author credible?</text>
+<text x="633" y="397" font-size="10" fill="var(--dg-muted, #5E6E6A)">verified buyer, helpful votes</text>
+
+<line x1="633" y1="420" x2="807" y2="420" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="633" y="441" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">Nothing is averaged yet. Each</text>
+<text x="633" y="455" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">opinion is still its own thing.</text>
+
+<!-- arrow 3 -->
+<text x="865" y="259" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">5 readings</text>
+<text x="865" y="271" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">per opinion</text>
+<path d="M823,282 L902,282" fill="none" stroke="var(--dg-line, #2C3B38)" stroke-width="1.6" marker-end="url(#ar)"/>
+
+<!-- ========================== 04 &#183; WEIGH ========================== -->
+<rect x="907" y="96" width="206" height="372" rx="10"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1.3"/>
+<text x="923" y="124" font-size="10" letter-spacing="1.4" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">04 &#183; WEIGH</text>
+<text x="923" y="148" font-size="15.5" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-ink, #12211F)">Six trust checks</text>
+<line x1="923" y1="159" x2="1097" y2="159" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<text x="923" y="179" font-size="10.5" fill="var(--dg-muted, #5E6E6A)">Asked of the whole pile now.</text>
+
+<text x="923" y="205" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">f1</text>
+<text x="950" y="205" font-size="11" fill="var(--dg-muted, #5E6E6A)">Are the reviews real?</text>
+<text x="950" y="219" font-size="9.5" fill="var(--dg-warn, #97650F)">tested, and it does not work</text>
+
+<text x="923" y="249" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">f2</text>
+<text x="950" y="249" font-size="11" fill="var(--dg-ink, #12211F)">Are the authors worth</text>
+<text x="950" y="262" font-size="11" fill="var(--dg-ink, #12211F)">listening to?</text>
+
+<text x="923" y="292" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">f3</text>
+<text x="950" y="292" font-size="11" fill="var(--dg-ink, #12211F)">Any declared sponsor?</text>
+
+<text x="923" y="322" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">f4</text>
+<text x="950" y="322" font-size="11" fill="var(--dg-ink, #12211F)">Do the platforms</text>
+<text x="950" y="335" font-size="11" fill="var(--dg-ink, #12211F)">agree with each other?</text>
+
+<text x="923" y="365" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">f5</text>
+<text x="950" y="365" font-size="11" fill="var(--dg-ink, #12211F)">Natural pace, or all</text>
+<text x="950" y="378" font-size="11" fill="var(--dg-ink, #12211F)">at once?</text>
+
+<text x="923" y="408" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">f6</text>
+<text x="950" y="408" font-size="11" fill="var(--dg-ink, #12211F)">Is there enough of it?</text>
+
+<line x1="923" y1="428" x2="1097" y2="428" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="923" y="447" font-size="10.5" fill="var(--dg-ink, #12211F)">The checks that separate</text>
+<text x="923" y="459" font-size="10.5" fill="var(--dg-ink, #12211F)">products best count most.</text>
+
+<!-- arrow 4 -->
+<text x="1155" y="259" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">6 checks</text>
+<text x="1155" y="271" text-anchor="middle" font-size="9.5"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">combined</text>
+<path d="M1113,282 L1192,282" fill="none" stroke="var(--dg-line, #2C3B38)" stroke-width="1.6" marker-end="url(#ar)"/>
+
+<!-- ========================== 05 &#183; ANSWER ========================== -->
+<rect x="1197" y="96" width="206" height="372" rx="10"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1.3"/>
+<text x="1213" y="124" font-size="10" letter-spacing="1.4" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">05 &#183; ANSWER</text>
+<text x="1213" y="148" font-size="15.5" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-ink, #12211F)">A score, or an honest no</text>
+<line x1="1213" y1="159" x2="1387" y2="159" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<rect x="1213" y="172" width="174" height="158" rx="8"
+      fill="var(--dg-accent-wash, #E8F1EF)" stroke="var(--dg-accent, #0B6E63)" stroke-width="1.6"/>
+<text x="1229" y="193" font-size="9" letter-spacing="1.2" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">TRUST SCORE &#183; 0&#8211;100</text>
+<text x="1229" y="235" font-size="38" font-weight="600"
+      font-family="'IBM Plex Sans Condensed','IBM Plex Sans','Segoe UI',Arial,sans-serif"
+      fill="var(--dg-accent, #0B6E63)">62</text>
+<text x="1281" y="235" font-size="15" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">&#177; 4.9</text>
+<text x="1229" y="257" font-size="11.5" font-weight="600" fill="var(--dg-ink, #12211F)">Reasonably trustworthy</text>
+<line x1="1229" y1="271" x2="1371" y2="271" stroke="var(--dg-accent, #0B6E63)" stroke-width="0.8" opacity="0.4"/>
+<text x="1229" y="289" font-size="10" fill="var(--dg-ink, #12211F)">Every number on screen</text>
+<text x="1229" y="302" font-size="10" fill="var(--dg-ink, #12211F)">clicks through to the</text>
+<text x="1229" y="315" font-size="10" fill="var(--dg-ink, #12211F)">opinions behind it.</text>
+
+<line x1="1229" y1="352" x2="1276" y2="352" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="1300" y="356" text-anchor="middle" font-size="10" letter-spacing="1.2"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-muted, #5E6E6A)">OR</text>
+<line x1="1324" y1="352" x2="1371" y2="352" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+
+<rect x="1213" y="366" width="174" height="92" rx="8"
+      fill="var(--dg-stop-wash, #F7EAEB)" stroke="var(--dg-stop, #8E3038)" stroke-width="1.6"/>
+<text x="1229" y="387" font-size="9" letter-spacing="1.2" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-stop, #8E3038)">NO SCORE</text>
+<text x="1229" y="408" font-size="12" font-weight="600" fill="var(--dg-ink, #12211F)">Not enough credible</text>
+<text x="1229" y="422" font-size="12" font-weight="600" fill="var(--dg-ink, #12211F)">evidence to judge.</text>
+<text x="1229" y="438" font-size="9.5" fill="var(--dg-muted, #5E6E6A)">Under 20 credible opinions,</text>
+<text x="1229" y="450" font-size="9.5" fill="var(--dg-muted, #5E6E6A)">or under 10 from any source.</text>
+
+<!-- ===================== THE DISCARDED STREAM ===================== -->
+<path d="M430,468 L430,507" fill="none" stroke="var(--dg-warn, #97650F)" stroke-width="1.6"
+      stroke-dasharray="5 4" marker-end="url(#ar-warn)"/>
+<text x="440" y="493" font-size="9.5" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-warn, #97650F)">dropped</text>
+
+<rect x="327" y="512" width="206" height="66" rx="8"
+      fill="var(--dg-warn-wash, #FAF2E2)" stroke="var(--dg-warn, #97650F)" stroke-width="1.4"
+      stroke-dasharray="6 4"/>
+<text x="343" y="534" font-size="9" letter-spacing="1.2" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-warn, #97650F)">DISCARDED</text>
+<text x="343" y="553" font-size="11" fill="var(--dg-ink, #12211F)">Never scored, never</text>
+<text x="343" y="567" font-size="11" fill="var(--dg-ink, #12211F)">quoted, never counted.</text>
+
+<!-- ===================== THE ASSISTANT PATH ===================== -->
+<circle cx="575" cy="282" r="4" fill="var(--dg-accent, #0B6E63)"/>
+<path d="M575,282 L575,660 L1300,660 L1300,637" fill="none" stroke="var(--dg-accent, #0B6E63)"
+      stroke-width="1.6" marker-end="url(#ar-keep)"/>
+<text x="940" y="650" text-anchor="middle" font-size="10.5" fill="var(--dg-accent, #0B6E63)">the same surviving opinions &#8212; and only those &#8212; are what questions get answered from</text>
+
+<rect x="1197" y="512" width="206" height="118" rx="8"
+      fill="var(--dg-surface, #FBFCFB)" stroke="var(--dg-accent, #0B6E63)" stroke-width="1.6"/>
+<text x="1213" y="534" font-size="9" letter-spacing="1.2" font-weight="600"
+      font-family="'IBM Plex Mono','Consolas','Courier New',monospace"
+      fill="var(--dg-accent, #0B6E63)">ASK IN PLAIN ENGLISH</text>
+<text x="1213" y="554" font-size="12.5" font-weight="600" fill="var(--dg-ink, #12211F)">&#8220;How is the battery?&#8221;</text>
+<line x1="1213" y1="566" x2="1387" y2="566" stroke="var(--dg-edge, #C6D2CE)" stroke-width="1"/>
+<text x="1213" y="585" font-size="10" fill="var(--dg-muted, #5E6E6A)">The answer can only quote</text>
+<text x="1213" y="598" font-size="10" fill="var(--dg-muted, #5E6E6A)">opinions that got through</text>
+<text x="1213" y="611" font-size="10" fill="var(--dg-muted, #5E6E6A)">step 02 &#8212; enforced in code,</text>
+<text x="1213" y="624" font-size="10" fill="var(--dg-muted, #5E6E6A)">not by asking it politely.</text>
+</svg>

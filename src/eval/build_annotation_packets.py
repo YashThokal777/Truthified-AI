@@ -72,6 +72,65 @@ def load_sheet(path: Optional[Path] = None) -> list[dict]:
         return list(csv.DictReader(f))
 
 
+# A population this size or larger gets to show its OWN shape (a burst, a
+# long tail) rather than one or two token units an annotator cannot read any
+# pattern from at all. See _split_proportionally's own docstring for the bug
+# this floor coexists with fixing.
+MIN_VISIBLE_PER_POPULATION = 4
+
+
+def _split_proportionally(n_timed: int, n_untimed: int, k: int,
+                          floor: int = MIN_VISIBLE_PER_POPULATION) -> tuple[int, int]:
+    """
+    How many of the k sample slots go to the timed population vs. the
+    untimed one.
+
+    REPLACES A REAL BUG, FOUND 2026-08-29 reading an actual evidence packet:
+    the previous rule was `n_timed = min(len(timed), k - min(len(untimed),
+    k // 4))` -- untimed's slot count was CAPPED at k//4 regardless of how
+    much of the real evidence was actually untimed. For IN-CANON-EOS3000D
+    (1021 Flipkart units, no timestamps; 80 YouTube units, timestamped) that
+    produced a 20-unit sample that was 75% YouTube and 25% Flipkart, the
+    exact inverse of the product's real 93%-Flipkart evidence base -- an
+    annotator reading it would see page after page of YouTube "great video!"
+    chatter and a handful of the real reviews, and could reasonably rate the
+    evidence as thinner and noisier than it actually is.
+
+    Proportional to the REAL population sizes now, with `floor` as a
+    visibility guarantee for whichever side is smaller (so a genuinely
+    YouTube-light product doesn't disappear from a Flipkart-heavy sample
+    entirely) -- not a fixed quota that ignores how the evidence is actually
+    distributed.
+    """
+    if n_timed == 0:
+        return 0, min(k, n_untimed)
+    if n_untimed == 0:
+        return min(k, n_timed), 0
+
+    total = n_timed + n_untimed
+    a = round(k * n_timed / total)
+    b = k - a
+    f = min(floor, n_timed, n_untimed)
+    if a < f:
+        b -= (f - a)
+        a = f
+    if b < f:
+        a -= (f - b)
+        b = f
+    a = min(a, n_timed)
+    b = min(b, n_untimed)
+
+    # Rounding/flooring can leave the two slightly short of k; hand any
+    # leftover to whichever side still has real units left to give.
+    leftover = k - a - b
+    if leftover > 0:
+        give_a = min(leftover, n_timed - a)
+        a += give_a
+        leftover -= give_a
+        b += min(leftover, n_untimed - b)
+    return a, b
+
+
 def sample_across_time(units: Sequence, k: int = UNITS_PER_PRODUCT,
                        seed: int = SEED) -> list:
     """
@@ -79,7 +138,9 @@ def sample_across_time(units: Sequence, k: int = UNITS_PER_PRODUCT,
 
     Units with no timestamp (Flipkart supplies none) are appended at the end
     rather than dropped -- they are real evidence, and dropping a whole source
-    would misrepresent the evidence base the annotator is rating.
+    would misrepresent the evidence base the annotator is rating. How many of
+    each this function actually samples is `_split_proportionally`'s job; see
+    that function's own docstring for the bug this used to have.
     """
     timed = [u for u in units if getattr(u, "timestamp", None) is not None]
     untimed = [u for u in units if getattr(u, "timestamp", None) is None]
@@ -88,7 +149,7 @@ def sample_across_time(units: Sequence, k: int = UNITS_PER_PRODUCT,
     if len(timed) + len(untimed) <= k:
         return timed + untimed
 
-    n_timed = min(len(timed), max(0, k - min(len(untimed), k // 4)))
+    n_timed, n_untimed = _split_proportionally(len(timed), len(untimed), k)
     if n_timed and len(timed) > n_timed:
         # Even intervals, not a random draw: a random sample of a bursty stream
         # can miss the burst entirely, and the burst is exactly what the rubric
@@ -99,9 +160,8 @@ def sample_across_time(units: Sequence, k: int = UNITS_PER_PRODUCT,
         chosen_timed = timed[:n_timed]
 
     rng = np.random.default_rng(seed)
-    room = k - len(chosen_timed)
-    if untimed and room > 0:
-        idx = rng.choice(len(untimed), size=min(room, len(untimed)), replace=False)
+    if untimed and n_untimed > 0:
+        idx = rng.choice(len(untimed), size=min(n_untimed, len(untimed)), replace=False)
         chosen_untimed = [untimed[int(i)] for i in sorted(idx)]
     else:
         chosen_untimed = []

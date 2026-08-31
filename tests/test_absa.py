@@ -136,6 +136,45 @@ class TestApplyAbsa:
         assert apply_absa([], analyse=fake_analyse({})) == 0
 
 
+class TestAbsaModelFlag:
+    """
+    ABSA_MODEL selects the default `analyse` when none is injected -- see
+    that constant's own comment for why it stays "baseline" (the fine-
+    tuned model's held-out improvement doesn't clear significance yet).
+    These test the SWITCH itself, not either model: `apply_absa`'s own
+    `analyse=` parameter always overrides ABSA_MODEL regardless of its
+    value, which the tests above already establish; what's new here is
+    that _default_analyse degrades to baseline when "finetuned" is
+    selected but nothing has been trained.
+    """
+
+    def test_default_is_baseline(self):
+        import src.intelligence.absa as absa_module
+
+        assert absa_module.ABSA_MODEL == "baseline"
+
+    def test_finetuned_with_no_saved_model_degrades_to_baseline(self, monkeypatch):
+        import src.intelligence.absa as absa_module
+
+        monkeypatch.setattr(absa_module, "ABSA_MODEL", "finetuned")
+        monkeypatch.setattr("src.intelligence.absa_model.load_finetuned", lambda: None)
+        # Must not raise, and must return something callable in the same
+        # analyse(list[str]) -> list[dict] shape the baseline uses.
+        analyse = absa_module._default_analyse(batch=8)
+        assert callable(analyse)
+
+    def test_finetuned_with_a_saved_model_uses_make_analyse(self, monkeypatch):
+        import src.intelligence.absa as absa_module
+
+        sentinel = object()
+        monkeypatch.setattr(absa_module, "ABSA_MODEL", "finetuned")
+        monkeypatch.setattr("src.intelligence.absa_model.load_finetuned",
+                            lambda: ("fake-model", "fake-tokenizer"))
+        monkeypatch.setattr("src.intelligence.absa_model.make_analyse",
+                            lambda model, tokenizer, batch_size: sentinel)
+        assert absa_module._default_analyse(batch=8) is sentinel
+
+
 class TestSemEvalLoader:
     def test_missing_directory_is_empty_not_an_error(self, tmp_path):
         assert load_semeval(tmp_path, domains=("laptops",)) == []

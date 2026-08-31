@@ -7,24 +7,39 @@ retrieved, ranked or cited by any code path. That is mechanically checkable,
 which is the whole reason the requirement is written that way rather than as a
 prompt instruction.
 
-Every test here sets `fabrication_prob` EXPLICITLY. f1 is currently closed, so
-phi is None across the live corpus and the exclusion clause would never fire on
-real data — a suite that relied on the corpus would pass while testing nothing.
+Every test here sets `fabrication_prob` EXPLICITLY. f1 is live
+(src/intelligence/heuristic_fabrication.py) but label-free, so phi is still
+None for any unit no signal happens to touch -- a suite that relied on which
+units trip a signal on the live corpus would pass or fail by luck, not test
+the exclusion clause itself.
 """
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
-from src.rag.retrieve import EvidenceIndex, answer, is_retrievable, retrieve
+from src.rag.retrieve import EvidenceIndex, _confidence, answer, is_retrievable, retrieve
 from src.trust.constants import TAU_FAB, TAU_PROMO, TAU_RET
 
 BASE = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_real_gemini_calls(monkeypatch):
+    """
+    This suite must stay offline regardless of what's in the developer's real
+    .env -- same rule test_llm_summary.py states for the same reason. Without
+    this, a locally-configured GEMINI_API_KEY would make answer() attempt a
+    real network call during these tests; TestGeneration below opts back into
+    a (mocked) key per-test where it actually wants to exercise that path.
+    """
+    monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: None)
+
+
 class U:
     def __init__(self, text, phi=None, promo=None, sponsored=None,
-                 source="amazon", day=0):
+                 source="amazon", day=0, sentiment=None):
         self.text = text
         self.source = source
         self.timestamp = BASE + timedelta(days=day)
@@ -35,6 +50,7 @@ class U:
         self.fabrication_prob = phi
         self.promo_prob = promo
         self.video_sponsored = sponsored
+        self.sentiment_label = sentiment
 
 
 BATTERY = "the battery lasts about two days on a full charge in normal use"
@@ -67,7 +83,9 @@ class TestIsRetrievable:
     def test_unknown_phi_is_admitted(self):
         """
         Matches factors.credible_subset: absence of evidence of fabrication is
-        not evidence of fabrication. With f1 closed this is the live case.
+        not evidence of fabrication. Still the common case even with f1 live:
+        a unit no heuristic signal touches gets phi = None, not a guessed-clean
+        score.
         """
         assert is_retrievable(U(BATTERY, phi=None))
 
@@ -166,12 +184,151 @@ class TestLexicalCorroboration:
         assert all("battery" in t.lower() for t in texts)
 
 
+class TestSentimentFallback:
+    """
+    Regression for a real bug, verified live: "What do people complain
+    about?" is a SHIPPED suggestion chip (frontend/src/App.jsx's
+    SUGGESTIONS), and it abstained against a product with genuinely
+    negative reviews because none of them contain the literal words
+    "complain" or "about" -- query()'s lexical-corroboration requirement
+    (TestLexicalCorroboration above) correctly refuses to guess there, but
+    the question has a real answer this project already computed:
+    sentiment_label. This fallback only fires when the lexical path found
+    nothing AND the question's own words name a sentiment category.
+    """
+
+    def test_complaint_question_finds_negative_units_with_no_word_overlap(self):
+        units = [
+            U("quality control issue, mine arrived with a rattling noise",
+              phi=0.0, sentiment="negative"),
+            U("works exactly as expected, no complaints from me",
+              phi=0.0, sentiment="positive", day=1),
+        ]
+        got = retrieve(units, "What do people complain about?")
+        assert got["abstained"] is False
+        assert len(got["passages"]) == 1
+        assert "rattling" in got["passages"][0]["text"]
+
+    def test_positive_intent_is_symmetric(self):
+        units = [
+            U("battery drains within a few hours, disappointing",
+              phi=0.0, sentiment="negative"),
+            U("sound stage is impressively wide for the price",
+              phi=0.0, sentiment="positive", day=1),
+        ]
+        got = retrieve(units, "What do people like about it?")
+        assert got["abstained"] is False
+        assert "sound stage" in got["passages"][0]["text"]
+
+    def test_fallback_never_returns_a_unit_the_hard_filter_excluded(self):
+        """FR30 still holds: the fallback only ever draws from
+        EvidenceIndex.units, which is already the filtered subset -- a
+        fabricated unit must not surface just because it's also sentiment-
+        negative and the question asks about complaints."""
+        units = [U("terrible, broke on day one", phi=TAU_RET + 0.01, sentiment="negative")]
+        got = retrieve(units, "What do people complain about?")
+        assert got["abstained"] is True
+        assert got["passages"] == []
+
+    def test_unrelated_question_still_abstains_rather_than_guessing(self):
+        """A question that isn't asking for a sentiment category must not
+        get this fallback just because the normal path found nothing --
+        sentiment_label answers "what's negative", not an arbitrary
+        feature question no unit happens to discuss."""
+        units = [U("great for commuting, fits in a small bag",
+                   phi=0.0, sentiment="positive")]
+        got = retrieve(units, "does it support bluetooth 5.2?")
+        assert got["abstained"] is True
+
+    def test_lexical_path_is_tried_first(self):
+        """If a unit genuinely uses the word "complain", the ordinary
+        lexical path already finds it -- the fallback is for when that
+        path finds NOTHING, not a replacement for it."""
+        units = [U("I have zero complaints about this after a month", phi=0.0,
+                   sentiment="positive")]
+        got = retrieve(units, "any complaints?")
+        assert got["abstained"] is False
+        assert "zero complaints" in got["passages"][0]["text"]
+
+
+class TestConfidence:
+    """
+    _confidence() is a COMPUTED reading of retrieve()'s own numbers, not a
+    model-guessed score -- App.jsx's header comment records why a fabricated
+    confidence figure was rejected from an earlier mockup. Every level here
+    must trace back to n_searched/passage count/similarity, never to
+    anything else, and `reason` must always carry the real numbers a reader
+    could check for themselves.
+    """
+
+    def _found(self, n_searched, sims):
+        return {"abstained": False, "n_searched": n_searched,
+                "passages": [{"similarity": s} for s in sims]}
+
+    def test_abstained_is_insufficient(self):
+        got = _confidence({"abstained": True})
+        assert got["level"] == "insufficient"
+
+    def test_many_strong_matches_is_strong(self):
+        got = _confidence(self._found(50, [0.9, 0.6, 0.4]))
+        assert got["level"] == "strong"
+        assert "3 of 50" in got["reason"]
+
+    def test_a_couple_of_weak_matches_is_moderate(self):
+        got = _confidence(self._found(20, [0.2, 0.16]))
+        assert got["level"] == "moderate"
+
+    def test_one_thin_match_is_limited(self):
+        got = _confidence(self._found(20, [0.06]))
+        assert got["level"] == "limited"
+
+    def test_reason_always_carries_the_real_numbers(self):
+        """Whatever the bucket, the justification must be independently
+        checkable -- never just a label with nothing behind it."""
+        got = _confidence(self._found(164, [0.18, 0.16, 0.12, 0.05]))
+        assert "4 of 164" in got["reason"]
+        assert "0.18" in got["reason"]
+
+
 class TestAnswer:
     def test_cites_the_units_it_used(self):
         units = [U(BATTERY, phi=0.0)]
         out = answer(units, "how is the battery?", {"factors": {"f5": 0.4}})
         assert out["passages"]
         assert all(p["unit_id"] for p in out["passages"])
+
+    def test_structured_fields_agree_with_the_flat_summary(self):
+        """
+        The split fields are additive, not a second answer -- direct_answer
+        must be the same text summary was built from, and the constant
+        NFR11 caveat must be identical in both places.
+        """
+        units = [U(BATTERY, phi=0.0)]
+        out = answer(units, "how is the battery?", {"factors": {}})
+        assert out["direct_answer"] in out["summary"]
+        assert out["evidence_caveat"] in out["summary"]
+        assert out["evidence_caveat"] == "This describes the EVIDENCE, not the product."
+        assert out["key_findings"] == []
+        assert out["confidence"] in {"strong", "moderate", "limited", "insufficient"}
+
+    def test_limitation_is_none_when_nothing_was_excluded(self):
+        out = answer([U(BATTERY, phi=0.0)], "battery", {"factors": {}})
+        assert out["limitation"] is None
+
+    def test_limitation_matches_the_exclusion_count_when_present(self):
+        units = [U(BATTERY, phi=0.0), U(BATTERY, phi=0.99)]
+        out = answer(units, "battery", {"factors": {}})
+        assert out["limitation"] is not None
+        assert "excluded from retrieval" in out["limitation"]
+
+    def test_abstained_direct_answer_is_the_abstain_reason(self):
+        out = answer([U("the charging cable is too short", phi=0.0)],
+                     "how is the camera resolution?", {"factors": {}})
+        assert out["abstained"] is True
+        assert out["direct_answer"] == ("No unit in the credible evidence base "
+                                         "is close enough to this question to answer it.")
+        assert out["confidence"] == "insufficient"
+        assert out["key_findings"] == []
 
     def test_names_the_factor_when_the_question_is_about_one(self):
         units = [U("reviews all appeared in one week", phi=0.0)]
@@ -204,6 +361,78 @@ class TestAnswer:
         """NFR11: the copy must never imply a verdict on the product."""
         out = answer([U(BATTERY, phi=0.0)], "battery", {"factors": {"f5": 0.4}})
         assert "EVIDENCE, not the product" in out["summary"]
+
+
+class TestGeneration:
+    """
+    The generative layer added on top of retrieve()'s passages. These
+    override the file's own no_real_gemini_calls fixture per-test to
+    exercise the path, and never touch retrieve()/EvidenceIndex -- the
+    guarantee under test is that generation is additive, not a second
+    retrieval mechanism.
+    """
+
+    def test_used_when_a_key_is_configured_and_prepended_to_the_template(self, monkeypatch):
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr("src.intelligence.gemini.generate_json",
+                             lambda *a, **k: {"answer": "Reviewers say battery lasts two days."})
+        out = answer([U(BATTERY, phi=0.0)], "how is the battery?", {"factors": {}})
+        assert out["generated"] is True
+        assert out["summary"].startswith("Reviewers say battery lasts two days.")
+        # The template's NFR11 line still ships even when the model generated
+        # something -- the model is never trusted alone for that guarantee.
+        assert "EVIDENCE, not the product" in out["summary"]
+
+    def test_abstained_question_never_calls_the_model(self, monkeypatch):
+        """No grounded passages means nothing to generate from -- generation
+        must not be attempted just because a key happens to be configured."""
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        mock_gen = MagicMock()
+        monkeypatch.setattr("src.intelligence.gemini.generate_json", mock_gen)
+        out = answer([U("the charging cable is too short", phi=0.0)],
+                      "how is the camera resolution on this laptop?", {"factors": {}})
+        assert out["abstained"] is True
+        assert out["generated"] is False
+        mock_gen.assert_not_called()
+
+    def test_model_failure_falls_back_to_the_template(self, monkeypatch):
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr("src.intelligence.gemini.generate_json",
+                             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+        out = answer([U(BATTERY, phi=0.0)], "how is the battery?", {"factors": {}})
+        assert out["generated"] is False
+        assert "no language model is" in out["note"].lower()
+
+    def test_key_findings_are_passed_through_when_the_model_provides_them(self, monkeypatch):
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr(
+            "src.intelligence.gemini.generate_json",
+            lambda *a, **k: {"answer": "Battery lasts about two days.",
+                              "key_findings": ["Lasts ~2 days per charge", "  ", 42, None]})
+        out = answer([U(BATTERY, phi=0.0)], "how is the battery?", {"factors": {}})
+        # Blank strings and non-string junk from a malformed model reply are
+        # dropped rather than crashing the endpoint or reaching the UI.
+        assert out["key_findings"] == ["Lasts ~2 days per charge"]
+
+    def test_missing_key_findings_in_the_model_reply_defaults_to_empty(self, monkeypatch):
+        """An older/malformed model reply with only `answer` must not break --
+        this is the exact case test_used_when_a_key_is_configured_and_prepended_
+        to_the_template above exercises for `summary`; this asserts the new
+        field degrades the same way."""
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr("src.intelligence.gemini.generate_json",
+                            lambda *a, **k: {"answer": "Reviewers say battery lasts two days."})
+        out = answer([U(BATTERY, phi=0.0)], "how is the battery?", {"factors": {}})
+        assert out["key_findings"] == []
+
+    def test_no_key_configured_uses_the_template(self):
+        """The default state for this repo: no GEMINI_API_KEY anywhere, so
+        the offline template is the answer, exactly as before generation
+        existed. (The file's own no_real_gemini_calls fixture enforces the
+        "no key" state here, not the developer's actual environment.)"""
+        out = answer([U(BATTERY, phi=0.0)], "how is the battery?", {"factors": {}})
+        assert out["generated"] is False
+        assert "credible" in out["summary"]
 
 
 class TestChromaIsActuallyUsed:

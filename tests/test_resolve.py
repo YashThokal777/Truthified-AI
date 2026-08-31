@@ -12,6 +12,7 @@ import pytest
 from src.resolve.matcher import (
     ACCESSORY_CEILING,
     MODEL_CONFLICT_CEILING,
+    TIER_CONFLICT_CEILING,
     accessory_markers,
     brand_of,
     model_number,
@@ -19,6 +20,7 @@ from src.resolve.matcher import (
     resolve_query,
     similarity,
     squash,
+    tier_markers,
     token_overlap,
     trigram_containment,
     trigram_cosine,
@@ -28,7 +30,7 @@ from src.trust.constants import SIM_GREY_LOW, SIM_MATCH
 
 BRANDS = ["boAt", "JBL", "Sony", "Samsung", "OnePlus", "Realme", "Redmi", "Noise",
           "Boult", "Mivi", "pTron", "Zebronics", "Canon", "Google", "RCA", "Maxjoy",
-          "Pigeon", "Bajaj", "Crompton", "Atomberg", "Hindware", "OmniMount"]
+          "Pigeon", "Bajaj", "Crompton", "Atomberg", "Hindware", "OmniMount", "Apple"]
 
 CATALOGUE = [
     {"product_id": "IN-BOAT-AIRDOPES141", "brand": "boAt",
@@ -159,6 +161,16 @@ class TestSimilarity:
         """'z2' as a suffix of 'xz2' is coincidence, not abbreviation."""
         assert similarity("phone z2", "phone xz2", []) < SIM_MATCH
 
+    def test_run_together_words_still_agree_on_a_short_model(self):
+        """REGRESSION. 'oneplus bulletsz2 bluetoothwireless' -- a query typed
+        with no spaces between words -- read 'bulletsz2' as one strong model
+        token. Against the catalogue's 'z2' the short-fragment guard vetoed it,
+        even though 'bulletsz2' is just 'bullets' + 'z2' with the space lost,
+        and 'bullets' is right there in the title."""
+        s = similarity("earphones oneplus bulletsz2 bluetoothwireless",
+                       "OnePlus Bullets Z2 Bluetooth Wireless Earphones", BRANDS)
+        assert s >= SIM_MATCH
+
     def test_bare_number_agreement_is_not_evidence_alone(self):
         """REGRESSION. Treating a shared bare digit as a strong model match
         resolved 'jbl go 3' to an unrelated US product containing a 3."""
@@ -167,6 +179,60 @@ class TestSimilarity:
     def test_brand_conflict_caps_score(self):
         s = similarity("Realme Buds Wireless 3", "Redmi Buds Wireless 3", BRANDS)
         assert s < SIM_MATCH
+
+
+class TestTierRule:
+    """
+    REGRESSION, found live 2026-08-21. A bootstrapped catalogue entry titled
+    just "iphone 17" matched a search for "iphone 17 pro max" at similarity
+    1.0000 -- every trigram and every token of the shorter name sits inside
+    the longer one, and the bare model number '17' plus the brand both
+    "agree", which is exactly what MODEL_AGREE_FLOOR (0.90) boosts. 'iPhone
+    17' and 'iPhone 17 Pro Max' are different, separately-priced,
+    separately-reviewed products -- this is the exact "confidently returns
+    one for the other" failure this module's own header names as the worst
+    outcome, not a milder cousin of a correct match.
+    """
+
+    def test_tier_markers_detected(self):
+        assert tier_markers("iPhone 17 Pro Max") == {"pro", "max"}
+        assert tier_markers("iPhone 17") == set()
+
+    def test_bare_model_vs_pro_max_is_capped(self):
+        s = similarity("iphone 17 pro max", "iphone 17", BRANDS)
+        assert s <= TIER_CONFLICT_CEILING
+        assert s < SIM_MATCH
+
+    def test_pro_vs_pro_max_is_also_capped(self):
+        """Sharing ONE tier word is not sharing the tier -- 'Pro' and 'Pro
+        Max' are still two different products."""
+        s = similarity("iPhone 16 Pro", "iPhone 16 Pro Max", BRANDS)
+        assert s <= TIER_CONFLICT_CEILING
+
+    def test_same_tier_on_both_sides_is_unaffected(self):
+        """The rule fires on DISAGREEMENT, not on a tier word's mere
+        presence -- extra descriptive words after a shared tier must not be
+        newly penalised by this rule."""
+        s = similarity("Samsung Galaxy S24 Ultra",
+                       "Samsung Galaxy S24 Ultra 256GB Titanium Black", BRANDS)
+        assert s >= SIM_MATCH
+
+    def test_neither_side_naming_a_tier_is_unaffected(self):
+        """The ordinary case -- no tier word anywhere -- must resolve
+        exactly as it did before this rule existed.
+
+        NOTE: deliberately avoids the word "noise" in the long title --
+        "Noise" is also a real brand in BRANDS, and brand_of's longest-match
+        rule picks it over "Sony" in a title containing "Noise Canceling",
+        capping the score via BRAND_CONFLICT_CEILING for a reason that has
+        nothing to do with tiers. That is a real, separate, pre-existing
+        gap in brand_of (a generic feature word colliding with an actual
+        brand name), found while writing this test -- not introduced or
+        fixed here."""
+        s = similarity("sony wh-1000xm5",
+                       "Sony WH-1000XM5 Wireless Bluetooth Over-Ear "
+                       "Headphones with Auto Optimizer", BRANDS)
+        assert s >= SIM_MATCH
 
 
 class TestAccessoryRule:

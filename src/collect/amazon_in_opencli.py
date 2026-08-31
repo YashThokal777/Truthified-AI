@@ -1,0 +1,631 @@
+"""
+Amazon.in collection via OpenCLI (part of Agent Reach), browser-session
+backend.
+
+WHY THIS EXISTS
+    The 2nd-review panel's feedback was that the system must scrape live,
+    during a real pipeline run, for whatever product a viewer types -- not
+    only serve the pre-built batch corpus (see REVIEW_GUIDE.md). Amazon.in
+    is the natural first live source for that: real per-unit review dates
+    (unlike Flipkart's month-only resolution) and this project's own primary
+    India retail marketplace target.
+
+WHY NO DEDICATED `amazon` ADAPTER
+    `amazon_opencli.py` already drives OpenCLI's structured `amazon`
+    adapter -- but confirmed live via `opencli amazon search --help`, that
+    adapter is hardcoded to `Domain: amazon.com`, with no marketplace/region
+    flag to point it at amazon.in.
+
+SEARCH uses generic `opencli web read`; REVIEWS use `opencli browser open`/
+`extract` instead -- TWO DIFFERENT FETCH MECHANISMS, AND HERE IS WHY
+    `web read` works cleanly on amazon.in's SEARCH results page (confirmed
+    live 2026-08-20: a full, clean Markdown dump of a real "boat rockerz 255
+    pro" search). It does NOT work on an individual product or
+    /product-reviews/ page -- confirmed live, same session, same day:
+    `opencli web read --url https://www.amazon.in/product-reviews/B0CKRC958Z
+    --stdout true` fails outright with "Cannot read properties of undefined
+    (reading 'parentNode')", an internal error in opencli's own readability-
+    style extraction, not a real navigation or access problem -- the exact
+    same URL opens and renders completely normally
+    (title "Amazon.in:Customer reviews: boAt Rockerz 255 Pro+...") via the
+    session-based `opencli browser <session> open <url>` +
+    `opencli browser <session> extract` pair used below by
+    `_fetch_reviews_page`. Likely cause: these are large, script-heavy pages
+    (the product page alone is 127K+ characters) that trip up whatever
+    single-pass DOM-to-Markdown heuristic `web read` uses internally; `extract`
+    does not have this problem and returns the full page's Markdown
+    (`--chunk-size 60000` was enough to capture all ~23K chars of a real
+    10-review first page in one call, confirmed live). Search stays on
+    `web read` because it demonstrably works there and is one subprocess
+    call instead of three (open/extract/close).
+
+THIS IS A DOCUMENTED ToS DEPARTURE, SAME CATEGORY AS THE OTHER THREE
+    OpenCLI (github.com/jackwener/opencli) reaches amazon.in through the
+    project owner's own logged-in Chrome session, not a sanctioned API.
+    Amazon's Conditions of Use prohibit exactly this kind of automated
+    access without written permission -- the same departure amazon_opencli.py
+    and flipkart_opencli.py already record for amazon.com and Flipkart, and
+    reddit_opencli.py records for Reddit. Decided by the project owner,
+    recorded rather than laundered -- see write_provenance().
+
+THE REVIEW-CARD PARSER BELOW IS VERIFIED, NOT GUESSED
+    Confirmed live 2026-08-20 against a real amazon.in review page (boAt
+    Rockerz 255 Pro+, ASIN B0CKRC958Z, 10 reviews on the first page): every
+    field of every review parsed correctly, including a non-English
+    (Tamil-language) review. Two things the naive "split on 'N out of 5
+    stars'" strategy (flipkart_opencli.py's own technique, which THIS
+    module's first draft copied) gets wrong on Amazon's actual markup, and
+    why the anchor below is different:
+
+      A review carrying a customer photo renders TWICE in the page's
+      Markdown -- once as the real, visible card, and again immediately
+      after as a duplicate block feeding an image-lightbox popup (their
+      `ref=` query params end `_gw_btm` vs `_gw_pop` respectively). The
+      duplicate's rating text is a BARE `_N.N out of 5 stars_`, with no
+      surrounding `#####` heading or review-permalink -- so anchoring on
+      `##### [_N.N out of 5 stars_ TITLE](/portal/customer-reviews/srp/-/
+      REVIEW_ID/ref=cm_cr_arp_d_rvw_ttl...)` (see _REVIEW_HEADER_RE) matches
+      only the real card and the duplicate is never even considered, with
+      no separate dedup step needed. The bare-marker split flipkart_opencli's
+      technique uses would have double-counted every reviewer who attached a
+      photo.
+
+      The author's name is not on the line directly above the rating (the
+      pattern flipkart_opencli.py's own card layout has) -- it is wrapped in
+      its own separate Markdown link a few lines earlier,
+      `[NAME](/gp/profile/...)`. _AUTHOR_RE finds the LAST such link before
+      each review's header, i.e. the one belonging to THIS card and not an
+      earlier one.
+
+    Re-verified 2026-08-20 against two more products spanning different
+    categories and brands (Redmi Note 13, a phone; JBL Go 3, a speaker), on
+    top of the boAt earbuds case above -- surfacing two more real bugs, both
+    fixed and covered by _is_video_chrome_line / the label-stripping order
+    below, not left as known limitations: a VIDEO-carrying review (as
+    opposed to a photo one) renders its player widget's UI chrome
+    ("Video Player is loading.", "Current Time", "1x", caption-menu items,
+    ...) directly ahead of the real body, and search-result titles were
+    never actually losing their "## " Markdown heading prefix in practice --
+    the anchored heading-prefix pattern cannot match a label that starts
+    with the blank lines the
+    surrounding link syntax puts before the "##", so `.strip()` has to run
+    first.
+
+WHY product_id AND query ARE BOTH CALLER-SUPPLIED, NOT DERIVED FROM A CATALOGUE
+    Unlike amazon_opencli.py (which walks phone_catalogue.PHONES, a fixed
+    list), this module has no fixed product list to walk -- it exists so
+    src/collect/amazon_in_live.py can call it for ANY product_id/query pair,
+    including one just minted for a product that has never been seen before.
+    `collect_for_query(product_id, query)` deliberately mirrors
+    reddit_opencli.collect_for_product's and youtube_loader.collect_for_product's
+    signature shape so all three drop into the same lazy-collection pattern.
+
+MATCHING, AND WHY IT IS LOOSER THAN amazon_opencli.py's
+    amazon_opencli.py validates every candidate against phone_catalogue's
+    hand-tuned keyword/exclude rules. There is no such rule list for an
+    arbitrary typed query, so this reuses src.resolve.matcher's own
+    similarity primitives (trigram_containment, token_overlap) -- the same
+    ones the search box's own product resolution already relies on -- as a
+    loose relevance gate against Amazon's own top search result, rather than
+    inventing a second, unvalidated matching scheme.
+
+RUN IT
+    python -m src.collect.amazon_in_opencli "boat rockerz 255 pro"
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from src.preprocess.schema import OpinionUnit
+from src.resolve.matcher import token_overlap, trigram_containment
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+PROGRESS = DATA_DIR / "amazon_in_opencli_progress.json"
+PROVENANCE = DATA_DIR / "amazon_in_opencli_PROVENANCE.md"
+
+REQUEST_SLEEP = 2.0        # seconds after every opencli call; real browser, real account
+CLI_TIMEOUT = 90           # seconds per opencli subprocess call
+MAX_CANDIDATES = 6         # search results checked before giving up on a query
+MIN_RELEVANCE = 0.3        # loose gate against Amazon's own top result -- see module docstring
+REVIEW_LIMIT = 20          # review cards kept per product
+
+# Fixed, reused across every call: opencli's own doc recommends this to keep
+# a tab's state alive across a sequence of open/extract/close, and this
+# collector's REQUEST_SLEEP throttle already serialises calls one at a time,
+# so nothing here needs a fresh session name per product.
+_SESSION = "truthified-amazon-in"
+
+
+class OpenCliError(RuntimeError):
+    """opencli failed, timed out, or returned something unparseable."""
+
+
+_OPENCLI = shutil.which("opencli")
+
+# Same Windows cmd.exe `&`-splitting hazard flipkart_opencli.py documents in
+# detail: opencli's npm .cmd shim is executed VIA cmd.exe even with
+# shell=False, so an unescaped `&` in a URL argument splits the command line
+# in two. Every URL builder below (see search_amazon_in, _reviews_url)
+# constructs single-query-param URLs so `&` never appears; this regex refuses
+# anything that slips through rather than trying to escape it.
+_UNSAFE_URL_CHARS = re.compile(r"[&|<>^\"'\r\n\t\x00]")
+
+
+def _require_opencli() -> None:
+    if _OPENCLI is None:
+        raise OpenCliError(
+            "opencli not found on PATH. Install: "
+            "agent-reach install --system --channels web\n"
+            "Then connect the browser extension; verify with `opencli doctor`."
+        )
+
+
+def _read_page(url: str) -> str:
+    """`opencli web read --url <url> --stdout true` -> the page's raw
+    Markdown, printed directly to stdout. Verified live to work for
+    amazon.in's SEARCH page -- see module docstring for why individual
+    product/review pages use `_fetch_reviews_page` instead."""
+    if _UNSAFE_URL_CHARS.search(url):
+        raise OpenCliError(
+            f"refusing to pass a URL containing a shell metacharacter to "
+            f"opencli (see _UNSAFE_URL_CHARS): {url!r}"
+        )
+    _require_opencli()
+    cmd = [_OPENCLI, "web", "read", "--url", url, "--stdout", "true"]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
+            encoding="utf-8", errors="replace",
+        )
+    except FileNotFoundError as e:
+        raise OpenCliError(f"could not execute {_OPENCLI!r}: {e}")
+    except subprocess.TimeoutExpired:
+        raise OpenCliError(f"opencli timed out after {CLI_TIMEOUT}s: web read {url}")
+    finally:
+        time.sleep(REQUEST_SLEEP)
+
+    if proc.returncode != 0:
+        raise OpenCliError(f"opencli failed (web read {url}): {proc.stderr.strip()[:400]}")
+    return proc.stdout
+
+
+def _browser_cmd(*args: str) -> dict:
+    """Run `opencli browser <_SESSION> <args...>` and parse its JSON stdout
+    -- unlike `web read`, these subcommands print JSON by default, no
+    `-f json` needed (confirmed live)."""
+    _require_opencli()
+    cmd = [_OPENCLI, "browser", _SESSION, *args]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
+            encoding="utf-8", errors="replace",
+        )
+    except FileNotFoundError as e:
+        raise OpenCliError(f"could not execute {_OPENCLI!r}: {e}")
+    except subprocess.TimeoutExpired:
+        raise OpenCliError(f"opencli timed out after {CLI_TIMEOUT}s: browser {' '.join(args)}")
+    finally:
+        time.sleep(REQUEST_SLEEP)
+
+    if proc.returncode != 0:
+        raise OpenCliError(f"opencli failed (browser {' '.join(args)}): "
+                           f"{proc.stderr.strip()[:400]}")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        raise OpenCliError(f"could not parse opencli output as JSON: {e}")
+
+
+def _fetch_reviews_page(url: str) -> str:
+    """The review page's full Markdown, via a session-based open/extract/
+    close rather than `web read` -- see module docstring for why. The tab is
+    always released (`close`), even on failure; a failed close is logged to
+    nowhere and swallowed rather than masking the real error, since leaking
+    one tab is a far smaller problem than losing the actual failure reason."""
+    if _UNSAFE_URL_CHARS.search(url):
+        raise OpenCliError(
+            f"refusing to pass a URL containing a shell metacharacter to "
+            f"opencli (see _UNSAFE_URL_CHARS): {url!r}"
+        )
+    try:
+        _browser_cmd("open", url)
+        # 60000: comfortably above the ~23K chars a real 10-review first page
+        # used (confirmed live) -- one call, no next_start_char pagination,
+        # for the review volume this collector actually needs.
+        data = _browser_cmd("extract", "--chunk-size", "60000")
+        return data.get("content", "") or ""
+    finally:
+        try:
+            _browser_cmd("close")
+        except OpenCliError:
+            pass
+
+
+# --------------------------------------------------------------------- search
+
+# Amazon search-result cards render as `[TITLE](https://www.amazon.in/.../dp/
+# ASIN/...)`, confirmed live -- the ASIN is pulled from the href itself
+# (_asin_from_url) rather than from the card body, since the URL is the one
+# part of a product link every plausible Markdown rendering preserves intact.
+# Sponsored cards' links are Amazon's own `/sspa/click?...&url=%2F...%2Fdp%2F
+# ASIN%2F...` redirect wrapper -- URL-ENCODED, so `%2Fdp%2F` never matches
+# _ASIN_RE's literal `/dp/` and sponsored results are skipped as a side
+# effect of that, not a deliberate sponsored-flag check (there is none here,
+# unlike amazon_opencli.py's structured `is_sponsored` field).
+_LINK_RE = re.compile(r"\[([^\]]*)\]\((https://www\.amazon\.in/[^)\s]+)\)")
+_ASIN_RE = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})(?:[/?]|$)")
+# Search-result titles are Markdown H2 headings ("## boAt Rockerz ..."),
+# confirmed live -- stripped so the relevance gate scores the title text
+# itself, not "## " plus the title.
+_HEADING_PREFIX_RE = re.compile(r"^#+\s*")
+
+
+def _asin_from_url(url: str) -> Optional[str]:
+    m = _ASIN_RE.search(url)
+    return m.group(1) if m else None
+
+
+def search_amazon_in(query: str) -> list[tuple[str, str]]:
+    """[(title, asin), ...] in Amazon.in's own relevance order, deduplicated
+    on ASIN (the same product's image link and title link both match
+    _LINK_RE in principle, though in practice the image link's alt text
+    itself contains a `]` and never matches -- see _LINK_RE's own comment)."""
+    url = "https://www.amazon.in/s?k=" + urllib.parse.quote(query)
+    text = _read_page(url)
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for label, href in _LINK_RE.findall(text):
+        asin = _asin_from_url(href)
+        if not asin or asin in seen:
+            continue
+        # .strip() BEFORE the heading-prefix regex, not after: the raw label
+        # is "\n\n## Title\n\n" (blank lines from the surrounding Markdown
+        # link syntax), and ^#+ never matches a string that starts with
+        # "\n" -- confirmed live 2026-08-20, a JBL Go 3 search returned every
+        # title still carrying its "## " prefix before this fix.
+        label = " ".join(_HEADING_PREFIX_RE.sub("", label.strip()).split())
+        if not label or len(label) < 4:  # image alt text is often empty or ""
+            continue
+        seen.add(asin)
+        out.append((label, asin))
+    return out
+
+
+def _reviews_url(asin: str) -> str:
+    return f"https://www.amazon.in/product-reviews/{asin}"
+
+
+def find_listing(query: str) -> Optional[tuple[str, str, str]]:
+    """Search Amazon.in for `query`; return (title, asin, reviews_url) of the
+    first candidate whose title clears a loose relevance bar against the
+    query, or None -- meaning the search RAN and nothing matched. See module
+    docstring on why this gate is looser than amazon_opencli.py's
+    keyword/exclude rules -- there is no hand-tuned rule list for an
+    arbitrary typed query.
+
+    OpenCliError from the search itself is DELIBERATELY NOT CAUGHT HERE --
+    it propagates to collect_for_query's own try/except, which is what lets
+    that caller tell "the search failed" (retry next view) apart from "the
+    search ran and found nothing" (cached as a real empty result). A version
+    of this function used to catch it and return None either way; confirmed
+    live 2026-08-20 that this permanently marked a product "attempted" with
+    zero evidence on a single transient opencli daemon hiccup -- the same
+    failure mode reddit_opencli.collect_for_product's own docstring warns
+    against, reintroduced here by accident and then caught by an end-to-end
+    live re-test, not a unit test."""
+    results = search_amazon_in(query)
+
+    for title, asin in results[:MAX_CANDIDATES]:
+        relevance = max(trigram_containment(query, title), token_overlap(query, title))
+        if relevance < MIN_RELEVANCE:
+            continue
+        return title, asin, _reviews_url(asin)
+    return None
+
+
+# ------------------------------------------------------------------ reviews
+
+# Anchors a REAL review card, and only a real one -- see module docstring on
+# why a photo-carrying review's duplicate popup block (a bare
+# "_N.N out of 5 stars_" with no heading or permalink) does NOT match this
+# and is never even considered, no separate dedup step needed. Confirmed
+# live 2026-08-20 against B0CKRC958Z's review page: 10/10 cards parsed
+# correctly, including a Tamil-language one.
+_REVIEW_HEADER_RE = re.compile(
+    r"#####\s*\[_(\d(?:\.\d)?) out of 5 stars_\s+([^\]]*)\]"
+    r"\(/portal/customer-reviews/srp/-/([A-Za-z0-9]+)/ref=cm_cr_arp_d_rvw_ttl"
+)
+
+# The reviewer's name is its own separate link, `[NAME](/gp/profile/...)`, a
+# few lines above the header -- confirmed live, not on the line directly
+# above the rating the way flipkart_opencli.py's cards are.
+_AUTHOR_RE = re.compile(r"\[([^\]]*)\]\(/gp/profile/")
+
+# "Reviewed in India on 29 October 2024" -- India's Amazon renders a day-
+# month-year date with no comma, unlike amazon_opencli.py's US "June 27,
+# 2026" (_INDIA_DATE_RE below reuses this same pattern for parsing).
+_DATE_RE = re.compile(r"Reviewed in India on\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4})")
+
+# Where a card's real content ends and its footer (or a photo-review's
+# duplicate popup block, which always opens with a customer-image line)
+# begins. Confirmed live: every one of these appears verbatim.
+_STOP_MARKERS = ("people found this helpful", "person found this helpful",
+                  "Sending feedback...", "Report", "Images in this review")
+
+
+def _is_stop_line(line: str) -> bool:
+    return line.startswith("![") or any(m in line for m in _STOP_MARKERS)
+
+
+# A review carrying a VIDEO (not a photo) renders that video's player widget
+# -- its own UI chrome, not reviewer content -- directly ahead of the real
+# body. Confirmed live 2026-08-20 (JBL Go 3, review "Review after 1yr of
+# heavy usage"): without this filter, "The video showcases the product in
+# use...", "Video Player is loading.", "Current Time", "Duration",
+# "Loaded: 0%", playback-speed lines like "1x" and the player's caption/
+# chapter menu items all landed IN the stored review text, ahead of what the
+# reviewer actually wrote. Fixed Markdown Amazon's own player emits, not
+# reviewer-authored text, so filtered out by content rather than position --
+# unlike the metadata line, this can repeat an unknown number of lines.
+_VIDEO_CHROME_MARKERS = (
+    "Video Player is loading", "Current Time", "Duration", "Loaded:",
+    "Stream Type", "Remaining Time", "Chapters", "descriptions off",
+    "Captions off", "default, selected", "captions settings",
+    "The video showcases the product",
+)
+_PLAYBACK_SPEED_RE = re.compile(r"^[\d.]+x$")
+
+
+def _is_video_chrome_line(line: str) -> bool:
+    return (line.startswith("[](javascript:void")
+            or bool(_PLAYBACK_SPEED_RE.match(line))
+            or any(m in line for m in _VIDEO_CHROME_MARKERS))
+
+
+def _parse_reviews(text: str) -> list[dict]:
+    """
+    Splits the review page's Markdown on _REVIEW_HEADER_RE -- which captures
+    rating, title and the review's own permalink id in one match -- then
+    reads each card's author from the text BEFORE its header and its date/
+    verified-purchase badge/body from the text AFTER, stopping body
+    collection at the first footer or duplicate-popup marker.
+
+    A card with no recognisable "Reviewed in India on ..." date line is
+    skipped rather than guessed, same discipline flipkart_opencli.py and
+    amazon_opencli.py both apply to their own unparseable cases -- though
+    none were seen in the live page this was verified against.
+    """
+    matches = list(_REVIEW_HEADER_RE.finditer(text))
+    reviews = []
+    for i, m in enumerate(matches):
+        pre = text[matches[i - 1].end() if i > 0 else 0:m.start()]
+        seg_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        seg = text[m.end():seg_end]
+
+        authors = _AUTHOR_RE.findall(pre)
+        author = " ".join(authors[-1].split()) if authors else None
+
+        lines = [l.strip() for l in seg.split("\n") if l.strip()]
+        date_idx = next((j for j, l in enumerate(lines) if _DATE_RE.search(l)), None)
+        if date_idx is None:
+            continue
+        date_text = _DATE_RE.search(lines[date_idx]).group(1)
+
+        # The line right after the date is the "Colour: X Style: Y
+        # [Verified Purchase]" metadata line, when present -- not part of
+        # the review body. Skipped only when actually recognised as that
+        # line, so a body that happens to start on the very next line isn't
+        # eaten by mistake.
+        verified = False
+        body_start = date_idx + 1
+        if body_start < len(lines):
+            meta_line = lines[body_start]
+            if "Verified Purchase" in meta_line or meta_line.startswith("[Colour"):
+                verified = "Verified Purchase" in meta_line
+                body_start += 1
+
+        body_lines = []
+        for l in lines[body_start:]:
+            if _is_stop_line(l):
+                break
+            # Only skips LEADING chrome, before any real content has been
+            # collected -- a legitimate body line mentioning "Duration" or
+            # similar mid-review is never at risk once body_lines is non-empty.
+            if not body_lines and _is_video_chrome_line(l):
+                continue
+            body_lines.append(l)
+        body = " ".join(body_lines).strip()
+
+        try:
+            rating = float(m.group(1))
+        except ValueError:
+            rating = None
+
+        reviews.append({
+            "rating": rating, "title": " ".join(m.group(2).split()), "body": body,
+            "author": author, "date_text": date_text, "verified": verified,
+        })
+    return reviews[:REVIEW_LIMIT]
+
+
+_MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11,
+    "december": 12,
+}
+_INDIA_DATE_RE = re.compile(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})")
+
+
+def _review_timestamp(date_text: Optional[str]) -> Optional[datetime]:
+    """'29 October 2024' -> UTC midnight that day. Day resolution only, same
+    limitation amazon_opencli.py documents for amazon.com -- Amazon's review
+    page never gives a clock time on either marketplace."""
+    if not date_text:
+        return None
+    m = _INDIA_DATE_RE.search(date_text)
+    if not m:
+        return None
+    day, month_name, year = m.groups()
+    month = _MONTHS.get(month_name.lower())
+    if month is None:
+        return None
+    try:
+        return datetime(int(year), month, int(day), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _hash_author(author: Optional[str]) -> str:
+    return hashlib.sha256((author or "Amazon Customer").encode("utf-8")).hexdigest()
+
+
+def _to_opinion_unit(review: dict, product_id: str, source_url: str) -> Optional[OpinionUnit]:
+    ts = _review_timestamp(review.get("date_text"))
+    if ts is None:
+        return None
+    body = (review.get("body") or "").strip()
+    title = (review.get("title") or "").strip()
+    text = f"{title}\n{body}".strip() if body else title
+    if not text:
+        return None
+    return OpinionUnit(
+        text=text,
+        source="amazon",
+        timestamp=ts,
+        author_hash=_hash_author(review.get("author")),
+        rating=review.get("rating"),
+        product_id=product_id,
+        source_url=source_url,
+        verified_purchase=review.get("verified"),
+    )
+
+
+def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], Optional[str]]:
+    """
+    Collect opinion units for one free-text query.
+
+    Returns (units, error), same shape as reddit_opencli.collect_for_product
+    and youtube_loader.collect_for_product. `error` is set only when the
+    SEARCH or the review-page FETCH itself could not run (a dead browser
+    session, a timeout) -- not when the query simply has no matching
+    amazon.in listing, which is a normal empty result reported by the
+    caller, not an error.
+    """
+    try:
+        found = find_listing(query)
+    except OpenCliError as e:
+        return [], str(e)
+    if found is None:
+        return [], None
+    _title, _asin, reviews_url = found
+
+    try:
+        page = _fetch_reviews_page(reviews_url)
+    except OpenCliError as e:
+        return [], str(e)
+    if not page:
+        return [], None
+
+    units = []
+    for review in _parse_reviews(page):
+        unit = _to_opinion_unit(review, product_id, reviews_url)
+        if unit is not None:
+            units.append(unit)
+    return units, None
+
+
+# --------------------------------------------------------------------- progress / provenance
+
+def load_progress() -> set[str]:
+    if not PROGRESS.exists():
+        return set()
+    try:
+        return set(json.loads(PROGRESS.read_text(encoding="utf-8")).get("attempted", []))
+    except (json.JSONDecodeError, AttributeError):
+        return set()
+
+
+def save_progress(attempted: set[str]) -> None:
+    PROGRESS.parent.mkdir(parents=True, exist_ok=True)
+    PROGRESS.write_text(json.dumps({"attempted": sorted(attempted)}, indent=0),
+                         encoding="utf-8")
+
+
+def write_provenance() -> None:
+    PROVENANCE.parent.mkdir(parents=True, exist_ok=True)
+    PROVENANCE.write_text(
+        "# Provenance -- Amazon.in OpenCLI live corpus\n\n"
+        "Method: **browser-session scraper** (OpenCLI, github.com/jackwener/opencli),\n"
+        "`web read` for search + a session-based `browser open`/`extract` for review\n"
+        "pages (no dedicated amazon.in adapter exists -- OpenCLI's `amazon` adapter is\n"
+        "hardcoded to amazon.com), driven through the project owner's own logged-in\n"
+        "Chrome session, live during a pipeline run rather than as a batch sweep.\n\n"
+        "This is NOT collected through any Amazon-sanctioned program. Amazon's\n"
+        "Conditions of Use prohibit automated data collection without written\n"
+        "permission; this corpus is a documented departure from that, same\n"
+        "category and mechanism as amazon_opencli.py, flipkart_opencli.py and\n"
+        "reddit_opencli.py's corpora. Report it as browser-session-scraped\n"
+        "wherever it appears.\n\n"
+        "## Known limitations\n\n"
+        "- **Day resolution only.** Amazon's review page gives a date, never a\n"
+        "  clock time -- every unit's timestamp is that day at 00:00 UTC.\n"
+        "- **Author is a display name, not a stable id.** Hashed the same way\n"
+        "  every other source's author identity is.\n"
+        "- **`helpful_vote` is not parsed by this adapter** and is left unset.\n"
+        "- **Only the first page of reviews (up to REVIEW_LIMIT, typically ~10)**,\n"
+        "  not the full review history -- one `extract` call, no \"Show N more\n"
+        "  reviews\" pagination followed.\n"
+        "- **Relevance gate is loose** (trigram/token overlap against the typed\n"
+        "  query, not a hand-tuned keyword/exclude list) -- an arbitrary query\n"
+        "  has no such list to validate against, unlike amazon_opencli.py's\n"
+        "  fixed phone catalogue.\n",
+        encoding="utf-8",
+    )
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(
+        description="Look up one product on live amazon.in via OpenCLI "
+                     "browser-session scraping and print what was found. "
+                     "See module docstring for the ToS departure this "
+                     "records.")
+    ap.add_argument("query", help='e.g. "boat rockerz 255 pro"')
+    args = ap.parse_args(argv)
+
+    # Review text is arbitrary Unicode -- Hindi, Tamil, emoji, all seen live
+    # -- and Windows' default console codepage cannot encode most of it. See
+    # youtube_loader._console_safe's own docstring: a bare print() crashed a
+    # 50-product run on the first non-cp1252 character. Reused rather than
+    # duplicated -- this codebase already shares underscore-named collect/
+    # helpers across modules (e.g. reddit_opencli.py imports
+    # reddit_loader._hash_author, _dedup_key the same way).
+    from src.collect.youtube_loader import _console_safe
+
+    write_provenance()
+    units, error = collect_for_query("CLI-CHECK", args.query)
+    if error is not None:
+        print(_console_safe(f"search failed: {error}"))
+        return 1
+    if not units:
+        print("no listing found, or the listing had no parseable reviews")
+        return 0
+    print(f"{len(units)} review unit(s):\n")
+    for u in units[:5]:
+        print(_console_safe(f"  [{u.rating}] {u.text[:100]!r}  ({u.timestamp.date()})"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

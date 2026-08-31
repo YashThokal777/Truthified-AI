@@ -239,14 +239,22 @@ class TestProductionWiring:
         Strengthened 2026-08-04: the transfer is no longer merely unvalidated,
         it is MEASURED AND FAILED (E9b, AUC 0.550). Quoting the 0.905 without
         the 0.550 beside it is the specific misreading this pins against, so
-        both numbers are required, not just the word "unvalidated".
+        both numbers are required.
+
+        Strengthened again 2026-08-20: the LLM-based E9b finding this test
+        used to flag as "UNVALIDATED" has since been replicated by three real
+        human annotators (data/annotation/f1_validation_provenance.md) and
+        confirmed, not overturned -- precision 0.375, recall 0.097. The
+        provenance string must carry THAT number now, not the stale
+        "awaits human replication" wording.
         """
         from src.intelligence.fake_detect import F1_PROVENANCE
 
         assert "Ott" in F1_PROVENANCE
         assert "0.905" in F1_PROVENANCE
         assert "0.550" in F1_PROVENANCE
-        assert "UNVALIDATED" in F1_PROVENANCE  # now the LLM labels, not the transfer
+        assert "0.375" in F1_PROVENANCE  # human-confirmed precision, not the LLM estimate
+        assert "heuristic_fabrication" in F1_PROVENANCE  # names what replaced it
 
     def test_f1_is_disabled_until_a_human_replication_clears_it(self):
         """

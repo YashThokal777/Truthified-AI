@@ -89,6 +89,10 @@ BRAND_CONFLICT_CEILING = 0.50
 # Below SIM_GREY_LOW, so an unrequested accessory is rejected outright rather
 # than surfaced as a candidate a caller might accept.
 ACCESSORY_CEILING = 0.50
+# Same severity as MODEL_CONFLICT_CEILING -- a tier mismatch ('17' vs
+# '17 Pro Max') is the same category of identity conflict as a disagreeing
+# model number, not a milder one.
+TIER_CONFLICT_CEILING = 0.40
 
 # Catalogue filler with no identifying power. A name is not more likely to be
 # the right product because it also says "wireless".
@@ -119,6 +123,28 @@ tips eartips earpads cushions replacement spare kit
 def accessory_markers(text: str) -> set[str]:
     """Accessory nouns present in a name."""
     return _ACCESSORY_MARKERS.intersection(_WORD.findall(text.lower()))
+
+
+# Product-TIER qualifiers -- 'iPhone 17' and 'iPhone 17 Pro Max' share a
+# generation number and a brand, and every trigram of the shorter name sits
+# inside the longer one, so containment-based similarity alone scores them
+# ~1.0 -- confirmed live 2026-08-21: a bootstrapped catalogue entry titled
+# just "iphone 17" matched a query for "iphone 17 pro max" at exactly 1.0.
+# They are different products with different prices and different reviews.
+#
+# Kept deliberately short. 'note', 'edge', 'air', 'se' and 'neo' are
+# excluded on purpose -- each is legitimately part of a BASE product name
+# for a real product line (Galaxy Note, Motorola Edge, iPad Air, iPhone SE,
+# Moto/Crest Neo), not only a tier suffix, and including them would veto
+# real matches rather than catch a real conflict. The five kept here are
+# high-confidence tier suffixes with no equivalent double life in this
+# catalogue's brands.
+_TIER_MARKERS = frozenset("pro max plus ultra mini".split())
+
+
+def tier_markers(text: str) -> set[str]:
+    """Product-tier qualifiers present in a name -- see _TIER_MARKERS."""
+    return _TIER_MARKERS.intersection(_WORD.findall(text.lower()))
 
 
 def names_target_of(query: str, listing: str) -> bool:
@@ -359,6 +385,17 @@ def similarity(a: str, b: str, known_brands: Sequence[str] = ()) -> float:
                 return min(base, BRAND_CONFLICT_CEILING)
             brands_agree = True
 
+    # A tier conflict is checked BEFORE the model-number logic and returns
+    # immediately, rather than merely capping `base` -- it must win over the
+    # model-agreement floor below too. 'iPhone 17' and 'iPhone 17 Pro Max'
+    # share the bare model token '17' and the brand, which is exactly what
+    # MODEL_AGREE_FLOOR boosts to 0.90+; without this check running first,
+    # that floor would re-inflate the score straight back past the cap this
+    # check exists to apply. See _TIER_MARKERS' own comment for what this
+    # does and does not cover, and why.
+    if tier_markers(a) != tier_markers(b):
+        return min(base, TIER_CONFLICT_CEILING)
+
     ma, mb = model_number(a), model_number(b)
 
     # An accessory FOR a product is not that product. The test is "b names an
@@ -478,15 +515,33 @@ def _models_agree(a: ModelToken, b: ModelToken,
     appear as a real word in the other name: 'buds2' -> 'buds' + '2', and the
     query does say "buds". Checking the stem is what keeps this narrow -- a bare
     '2' does NOT agree with '512' or with an unrelated 'a2'.
+
+    MISSING SPACE, BOTH SIDES STRONG -- a user runs two words together instead
+    of dropping one: 'oneplus bulletsz2 bluetoothwireless' for 'OnePlus Bullets
+    Z2 Bluetooth Wireless Earphones'. 'bulletsz2' mixes letters and digits, so
+    it reads as its own strong model token, and against the catalogue's 'z2' the
+    short-fragment guard below fires -- 'z2' is exactly the coincidence it
+    exists to catch (a suffix of unrelated 'xz2'). The two cases are told apart
+    by the leftover text: strip the shared suffix/prefix and 'bulletsz2' leaves
+    'bullets', a real word the title itself uses; 'xz2' leaves 'x', which
+    'phone z2' does not say anywhere. Measured 2026-08-19: the correctly-spaced
+    query resolved at 1.0 while the run-together one scored 0.40 and vanished
+    from the candidate list entirely, on a product that is in the catalogue.
     """
     if a.value == b.value:
         return True
 
     if a.strong and b.strong:
-        short, long_ = sorted((a.value, b.value), key=len)
-        if len(short) < MIN_PARTIAL_MODEL:
+        if len(a.value) <= len(b.value):
+            short, short_text, long_ = a.value, text_a, b.value
+        else:
+            short, short_text, long_ = b.value, text_b, a.value
+        if not (long_.startswith(short) or long_.endswith(short)):
             return False
-        return long_.startswith(short) or long_.endswith(short)
+        if len(short) >= MIN_PARTIAL_MODEL:
+            return True
+        remainder = long_[:-len(short)] if long_.endswith(short) else long_[len(short):]
+        return remainder in set(_WORD.findall(short_text.lower()))
 
     # One strong, one a bare number.
     strong, weak = (a, b) if a.strong else (b, a)

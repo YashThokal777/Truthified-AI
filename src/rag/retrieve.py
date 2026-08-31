@@ -39,15 +39,19 @@ CHROMADB IS THE STORE (FR29), WITH PRECOMPUTED EMBEDDINGS
 
     If sentence embeddings are ever wanted, only `_embed` changes.
 
-WHY THE ANSWER IS A TEMPLATE, NOT GENERATED PROSE
-    No LLM API key is configured for this project. Rather than skip FR29-FR32,
-    the retrieval half -- which is the testable half, and the half the
-    definition of done names -- is built, and the "answer" is assembled from the
-    factor breakdown plus the retrieved units. Every sentence is therefore
-    traceable to a number or a quoted unit by construction.
-
-    A generative layer drops in at `answer()` without touching retrieval. That
-    it is absent is a stated limitation, not a hidden one.
+THE ANSWER: TEMPLATE BY DEFAULT, GENERATED WHEN A KEY IS CONFIGURED
+    Retrieval -- the testable half, and the half the definition of done names
+    -- never changes: `retrieve()` below is the same hard pre-filter plus
+    similarity search regardless of whether a model is available. What
+    `answer()` does with the passages it gets back does change: with no
+    GEMINI_API_KEY configured, the "answer" is assembled from the factor
+    breakdown plus the retrieved units, so every sentence is traceable to a
+    number or a quoted unit by construction. With a key configured, those
+    SAME already-filtered passages are handed to Gemini to write a real
+    answer from -- generation is strictly additive on top of retrieval, never
+    a second path that could see anything the filter excluded, and an
+    abstained question is never sent to the model at all (there is nothing
+    grounded to generate from). See `_try_generate` below.
 """
 
 from __future__ import annotations
@@ -118,10 +122,13 @@ def is_retrievable(unit) -> bool:
 
     Units with NO fabrication estimate are ADMITTED, matching
     factors.credible_subset: absence of evidence of fabrication is not evidence
-    of fabrication. f1 is currently closed, so in practice phi is None
-    everywhere and this clause carries the whole corpus -- which is exactly why
-    the promotional and sponsorship clauses matter, and why the test suite must
-    exercise the phi path with explicit values rather than relying on live data.
+    of fabrication. f1 is live (src/intelligence/heuristic_fabrication.py), but
+    label-free by design: a unit that no signal touches gets phi = None rather
+    than a guessed-clean score, so None is still the common case even with f1
+    on, and this clause still carries real weight on live data -- which is
+    exactly why the promotional and sponsorship clauses matter too, and why the
+    test suite exercises the phi path with explicit values rather than relying
+    on which units happen to trip a signal on any given live corpus.
     """
     phi = getattr(unit, "fabrication_prob", None)
     if phi is not None and phi >= TAU_RET:
@@ -130,6 +137,27 @@ def is_retrievable(unit) -> bool:
     if promo is not None and promo > TAU_PROMO:
         return False
     if getattr(unit, "video_sponsored", None) is True:
+        # DISCLOSURE EARNS ADMISSION, and only for the creator's own words.
+        #
+        # A sponsored creator who SAYS SO is giving the reader exactly what
+        # they need to discount the review themselves, and answering "what did
+        # reviewers say about the battery" by silently withholding the one
+        # detailed review that exists serves nobody. It is admitted at a
+        # reduced weight (constants.LAMBDA_TRANSCRIPT_DISCLOSED) and must be
+        # surfaced with its disclosure quote attached -- sponsored is not fake,
+        # but it is not free of interest either.
+        #
+        # An UNDISCLOSED sponsored transcript stays excluded: the creator was
+        # paid and chose not to say so, which is the case the reader cannot
+        # discount for themselves.
+        #
+        # Comments are unaffected. A viewer under a sponsored video disclosed
+        # nothing and is not the sponsored party -- what is compromised there
+        # is the sampling frame, which is f3's job, not retrieval's (see
+        # sponsorship.py's own docstring on that distinction).
+        if (getattr(unit, "source", None) == "youtube_transcript"
+                and getattr(unit, "sponsorship_disclosure", None)):
+            return True
         return False
     return True
 
@@ -252,11 +280,86 @@ class EvidenceIndex:
                 timestamp=ts.isoformat() if ts is not None else None))
         return out
 
+    def query_by_sentiment(self, text: str, label: str, k: int = 5) -> list[Passage]:
+        """
+        Fallback for `retrieve()` below: units already scored `label` by
+        sentiment.py's own pipeline, ranked by cosine similarity to `text`
+        for ORDER only -- NOT gated by query()'s lexical-corroboration
+        requirement (every query token must appear verbatim in the
+        passage).
+
+        Exists because that gate, correctly, makes "what do people complain
+        about" abstain against a unit reading "the battery drains within a
+        day" -- neither "complain" nor "about" appears in it, so query()
+        cannot tell that passage from an unrelated one sharing no real
+        content. But this project already computed a real, honest answer
+        to "which units are negative": sentiment_label. This is not a
+        second, looser retrieval path standing beside the first -- see
+        retrieve()'s docstring for the one restriction that keeps it from
+        being that.
+        """
+        doc = tokenise(text)
+        qvec = self._embed(doc) if doc else None
+        scored = []
+        for u, d in zip(self.units, self._docs):
+            if getattr(u, "sentiment_label", None) != label:
+                continue
+            sim = sum(a * b for a, b in zip(qvec, self._embed(d))) if qvec else 0.0
+            scored.append((sim, u))
+        scored.sort(key=lambda p: -p[0])
+        out = []
+        for sim, u in scored[:k]:
+            ts = getattr(u, "timestamp", None)
+            out.append(Passage(
+                unit_id=getattr(u, "source_url", None) or f"{u.source}:{u.author_hash[:12]}",
+                text=u.text, source=u.source, similarity=round(sim, 4),
+                fabrication_prob=getattr(u, "fabrication_prob", None),
+                timestamp=ts.isoformat() if ts is not None else None))
+        return out
+
+
+# Word-boundary matched against tokenise(question), never substring-matched
+# against raw text -- "con" must not fire on "connect" or "convenient". Two
+# directions because the SAME lexical gap query_by_sentiment fixes for
+# "what do people complain about" (a shipped suggestion chip -- verified
+# live, it abstained on real complaint content phrased without the word
+# "complain") applies just as much to "what do people like about it".
+_NEGATIVE_INTENT_WORDS = frozenset({
+    "complain", "complains", "complaint", "complaints", "problem", "problems",
+    "issue", "issues", "downside", "downsides", "dislike", "dislikes",
+    "con", "cons", "wrong", "bad", "worst", "hate", "hated", "annoying",
+    "negative", "negatives", "gripe", "gripes", "flaw", "flaws",
+})
+_POSITIVE_INTENT_WORDS = frozenset({
+    "like", "likes", "liked", "love", "loves", "loved", "praise", "praised",
+    "pro", "pros", "best", "good", "positive", "positives", "highlight",
+    "highlights", "strength", "strengths",
+})
+
 
 def retrieve(units: Sequence, question: str, k: int = 5) -> dict:
-    """Retrieve with the filter applied, or abstain. Never both."""
+    """
+    Retrieve with the filter applied, or abstain. Never both.
+
+    Tries the lexical path (query()) first, always -- it is strictly the
+    more trustworthy one: real term overlap, not a sentiment label standing
+    in for relevance. query_by_sentiment() only runs as a FALLBACK, and
+    only when the lexical path found NOTHING and the question's own words
+    say it's asking for a sentiment category ("complain", "like", ...).
+    A question with real content words that just happens to also abstain
+    on the lexical path (e.g. asking about a feature no unit discusses)
+    does NOT get this fallback -- "negative"/"positive" sentiment is a
+    real, computed fact about units, but it is not evidence that a unit
+    answers an unrelated question.
+    """
     index = EvidenceIndex(units)
     passages = index.query(question, k=k)
+    if len(passages) < MIN_PASSAGES:
+        words = set(tokenise(question))
+        if words & _NEGATIVE_INTENT_WORDS:
+            passages = index.query_by_sentiment(question, "negative", k=k)
+        elif words & _POSITIVE_INTENT_WORDS:
+            passages = index.query_by_sentiment(question, "positive", k=k)
     if len(passages) < MIN_PASSAGES:
         return {"abstained": True,
                 "reason": "No unit in the credible evidence base is close enough "
@@ -281,12 +384,125 @@ _FACTOR_SENTENCE = {
 }
 
 
+# The exact NFR11 reminder, shared by the template string built inside
+# answer() and the standalone `evidence_caveat` field the structured
+# response carries for a UI that renders sections separately from prose.
+EVIDENCE_CAVEAT = "This describes the EVIDENCE, not the product."
+
+
+def _try_generate(question: str, factor_key: Optional[str], factor_value: Optional[float],
+                   passages: Sequence[dict]) -> Optional[dict]:
+    """
+    Best-effort generation ON TOP OF passages `retrieve()` already returned --
+    never a second retrieval path, and never able to see anything the hard
+    pre-filter (FR30) excluded, since it only ever receives what's already in
+    `passages`. Returns None on ANY failure (no key, network, malformed
+    reply, an empty/missing `answer`), matching the never-crash contract
+    every external call in this project has -- the caller's template answer
+    is the guaranteed fallback.
+
+    Returns {"answer": str, "key_findings": list[str]} on success, not a
+    bare string -- `key_findings` is optional in the model's own reply (an
+    older or malformed response with just `answer` still works, findings
+    just come back empty) so this never depends on the model doing more
+    than the one thing `_try_generate` already required.
+    """
+    from src.intelligence.gemini import api_key, generate_json
+
+    if not api_key():
+        return None
+
+    quotes = "\n".join(f'- ({p["source"]}) "{p["text"]}"' for p in passages)
+    factor_line = ""
+    if factor_key and factor_value is not None:
+        factor_line = (f"The {factor_key} factor scores {factor_value:.2f} out of "
+                        f"1.00, measuring {_FACTOR_SENTENCE[factor_key]}.\n")
+    user_prompt = (f"Question: {question}\n\n{factor_line}"
+                   f"Quoted reviews (the ONLY evidence you may use):\n{quotes}")
+    system_prompt = (
+        "You answer a question about product reviews using ONLY the quotes "
+        "given below -- never outside knowledge, never a claim not present "
+        "in them. Give a direct one-to-two sentence answer, then up to four "
+        "short key findings (each a standalone fact from the quotes, not a "
+        "sentence fragment) -- an empty list if the quotes don't support "
+        "distinct findings. You are describing what the EVIDENCE says, "
+        "never whether the product is good or worth buying -- that "
+        "judgement is out of scope by design. If the quotes don't actually "
+        "address the question, say so plainly in the answer and return no "
+        "key findings, instead of guessing. Respond with a JSON object and "
+        'nothing else: {"answer": "...", "key_findings": ["...", "..."]}'
+    )
+    try:
+        parsed = generate_json(system_prompt, user_prompt)
+        text = parsed.get("answer")
+        if not (isinstance(text, str) and text.strip()):
+            return None
+        raw_findings = parsed.get("key_findings")
+        findings = ([f.strip() for f in raw_findings if isinstance(f, str) and f.strip()]
+                    if isinstance(raw_findings, list) else [])
+        return {"answer": text.strip(), "key_findings": findings[:4]}
+    except Exception:  # noqa: BLE001 -- a generation failure costs one card, not the endpoint
+        return None
+
+
+def _confidence(found: dict) -> dict:
+    """
+    A COMPUTED evidence-coverage signal, never a model-guessed one.
+
+    App.jsx's own header comment records why: the Stitch mockups this UI is
+    drawn from included an "AI Confidence 91%" dial with no real quantity
+    behind it, and it was rejected for exactly that reason. This is
+    different in kind, not just in degree -- it is a bucketed reading of
+    numbers retrieve() already computed (how many credible units matched
+    this question and how strongly), always returned alongside the real
+    numbers in `reason` so nothing here is asserted without also being
+    shown. It says how well the EVIDENCE covers this question, never
+    anything about the product (NFR11) -- an "insufficient" reading means
+    the question wasn't answerable from what's available, not that the
+    product scored badly.
+
+    Thresholds are a legibility choice, not a measured boundary -- picked so
+    "strong" requires more than a single thin match. They are not a
+    contract: nothing downstream depends on the exact cutoffs, only on the
+    reason string carrying the real n/similarity a reader can judge for
+    themselves.
+    """
+    if found["abstained"]:
+        return {"level": "insufficient",
+                "reason": "No credible unit matched this question closely "
+                          "enough to answer from."}
+    passages = found["passages"]
+    n = len(passages)
+    top_sim = max((p["similarity"] for p in passages), default=0.0)
+    if n >= 3 and top_sim >= 0.30:
+        level = "strong"
+    elif n >= 2 and top_sim >= 0.15:
+        level = "moderate"
+    else:
+        level = "limited"
+    return {"level": level,
+            "reason": f"{n} of {found['n_searched']} credible units matched "
+                      f"(top similarity {top_sim:.2f})."}
+
+
 def answer(units: Sequence, question: str, assessment: dict, k: int = 4) -> dict:
     """
     A grounded response: the relevant factor, the retrieved units, the citations.
 
-    Assembled from numbers and quotes rather than generated, so every claim is
-    traceable (FR32). `assessment` is the dict from compute_trust_score.
+    The template lines below are ALWAYS built and ALWAYS appended after
+    anything Gemini generates -- so even a generated answer still carries the
+    filter-exclusion count and the NFR11 reminder verbatim, rather than
+    trusting the model to have included them. `assessment` is the dict from
+    compute_trust_score.
+
+    Returns BOTH a flat `summary` string (the original shape -- template
+    text with anything generated prepended, still exactly what it was) AND
+    the same content split into `direct_answer` / `key_findings` /
+    `confidence` / `confidence_reason` / `limitation` / `evidence_caveat`
+    fields, for a UI that renders those as separate sections instead of one
+    paragraph. Splitting it is additive, not a second answer -- both shapes
+    are built from the same `found`/`generated` values, so they cannot
+    disagree with each other.
     """
     found = retrieve(units, question, k=k)
     factors = assessment.get("factors") or {}
@@ -305,25 +521,54 @@ def answer(units: Sequence, question: str, assessment: dict, k: int = 4) -> dict
     key = next((f for f, words in cues.items()
                 if any(w in q for w in words) and factors.get(f) is not None), None)
 
+    limitation = (f"{found['n_excluded_by_filter']} unit(s) were excluded from "
+                  f"retrieval by the authenticity filter and cannot be cited."
+                  if found["n_excluded_by_filter"] else None)
+
+    # This one line is BOTH the no-generation `direct_answer` AND the second
+    # sentence of the flat `template` -- built once so the two response
+    # shapes can never drift into two different phrasings of the same fact.
+    coverage_line = (found["reason"] if found["abstained"] else
+                      f"{len(found['passages'])} of {found['n_searched']} credible "
+                      f"units are relevant; they are quoted below.")
+
     lines = []
     if key:
         lines.append(f"{key} is {factors[key]:.2f} out of 1.00 — this measures "
                      f"{_FACTOR_SENTENCE[key]}.")
-    if found["abstained"]:
-        lines.append(found["reason"])
-    else:
-        lines.append(f"{len(found['passages'])} of {found['n_searched']} credible "
-                     f"units are relevant; they are quoted below.")
-    if found["n_excluded_by_filter"]:
-        lines.append(f"{found['n_excluded_by_filter']} unit(s) were excluded from "
-                     f"retrieval by the authenticity filter and cannot be cited.")
-    lines.append("This describes the EVIDENCE, not the product.")
+    lines.append(coverage_line)
+    if limitation:
+        lines.append(limitation)
+    lines.append(EVIDENCE_CAVEAT)
+    template = " ".join(lines)
 
-    return {"question": question, "factor": key, "summary": " ".join(lines),
+    generated = None
+    if not found["abstained"] and found["passages"]:
+        generated = _try_generate(question, key, factors.get(key), found["passages"])
+    generated_prose = generated["answer"] if generated else None
+
+    direct_answer = generated_prose if generated_prose else coverage_line
+
+    confidence = _confidence(found)
+
+    return {"question": question, "factor": key,
+            "summary": f"{generated_prose} {template}" if generated_prose else template,
+            "direct_answer": direct_answer,
+            "key_findings": generated["key_findings"] if generated else [],
+            "confidence": confidence["level"],
+            "confidence_reason": confidence["reason"],
+            "limitation": limitation,
+            "evidence_caveat": EVIDENCE_CAVEAT,
             "abstained": found["abstained"], "passages": found["passages"],
             "n_searched": found["n_searched"],
             "n_excluded_by_filter": found["n_excluded_by_filter"],
-            "generated": False,
-            "note": "Retrieval-grounded, not generated: no language model is "
-                    "configured. Every sentence above is a number from the "
-                    "scorer or a quotation from a cited unit."}
+            "generated": generated is not None,
+            "note": (
+                "Generated by Gemini from the quotes cited below -- every quote it "
+                "saw already passed the authenticity filter, and it was instructed "
+                "never to comment on product quality."
+                if generated_prose else
+                "Retrieval-grounded, not generated: no language model is "
+                "configured. Every sentence above is a number from the "
+                "scorer or a quotation from a cited unit."
+            )}

@@ -29,7 +29,25 @@ SOURCE_CACHES = {
     "amazon": "raw_cache.jsonl",
     "flipkart": "flipkart_cache.jsonl",
     "youtube": "youtube_cache.jsonl",
-    "reddit": "reddit_cache.jsonl",
+    # reddit_cache.jsonl HAS NEVER EXISTED. The Reddit collector writes
+    # reddit_opencli_cache.jsonl (src/collect/reddit_opencli.py), so every
+    # corpus read since Reddit was added has silently seen zero Reddit units --
+    # the same filename drift this module's own load_corpus() docstring
+    # records for flipkart_cache.jsonl in 2026-07-30, repeated for a second
+    # source. Found 2026-08-29 when not one of the 60 E5 annotation products
+    # showed a reddit unit despite Reddit being a documented fourth source.
+    #
+    # The blast radius is small only because the cache itself is small (146
+    # units, 2 products): live Reddit collection writes to the DATABASE, not
+    # here. It was still wrong, and it was invisible.
+    "reddit": "reddit_opencli_cache.jsonl",
+    # The creator's own spoken review, one unit per video, built by
+    # src/intelligence/transcript_evidence.py from the raw transcripts
+    # src/collect/youtube_transcript.py fetches. Registered here so it reaches
+    # score_corpus and the eval tools the same way every other source does --
+    # this dict is the single place a source is declared (see load_corpus()'s
+    # own docstring on what a second copy cost the last time one existed).
+    "youtube_transcript": "youtube_transcript_cache.jsonl",
 }
 
 

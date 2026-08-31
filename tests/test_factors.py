@@ -440,6 +440,77 @@ class TestF4NeutralIsAbstention:
         assert F.f4_cross_platform_agreement(offset) == pytest.approx(1.0, abs=1e-6)
 
 
+class TestF4BaselineCalibration:
+    """
+    F4_BASELINE_PAIR_DISTANCE corrects a real, measured confound: even two
+    sources that agreed PERFECTLY about a product show a nonzero raw JS
+    distance from platform-level selection effects alone (a purchase-gated
+    marketplace reads more positive than an open comment section,
+    regardless of the product) -- see that constant's own comment for the
+    corpus measurement. Uncorrected, every product was charged roughly
+    this same amount as if it were product-specific disagreement.
+    """
+
+    def test_measured_pair_gets_its_baseline_subtracted(self):
+        raw = 0.15
+        excess = F._excess_pair_distance("amazon", "youtube", raw)
+        assert excess == pytest.approx(raw - 0.0938, abs=1e-6)
+
+    def test_unmeasured_pair_passes_through_unchanged(self):
+        """Reddit postdates the corpus this baseline was measured on -- an
+        unmeasured pair must get NO correction, not a guessed one."""
+        raw = 0.20
+        assert F._excess_pair_distance("amazon", "reddit", raw) == raw
+        assert F._excess_pair_distance("reddit", "youtube", raw) == raw
+
+    def test_floored_at_zero_not_negative(self):
+        """A product where the two sources agree MORE than their own
+        baseline is real evidence of agreement -- it must read as 0 excess
+        disagreement, not a negative number that could invert the sign
+        somewhere downstream."""
+        assert F._excess_pair_distance("amazon", "youtube", 0.01) == 0.0
+
+    def test_lookup_is_symmetric_in_source_order(self):
+        assert (F._excess_pair_distance("amazon", "youtube", 0.15)
+                == F._excess_pair_distance("youtube", "amazon", 0.15))
+
+    def test_a_product_within_the_platform_baseline_now_reads_as_full_agreement(self):
+        """
+        Integration-level check through the real f4 function: amazon and
+        youtube distributions close enough that their RAW distance sits
+        inside the measured baseline gap must now score perfect agreement,
+        where the uncalibrated version would have read this as partial
+        disagreement purely from the platform-typical gap.
+        """
+        amazon_scores = {"positive": 0.80, "neutral": 0.10, "negative": 0.10}
+        youtube_scores = {"positive": 0.76, "neutral": 0.10, "negative": 0.14}
+        units = ([make_unit("amazon", phi=0.0, day=d, scores=amazon_scores)
+                  for d in range(15)]
+                 + [make_unit("youtube", phi=0.0, day=d, scores=youtube_scores)
+                    for d in range(15)])
+
+        dists = F.source_direction_distributions(units)
+        raw = F.jensen_shannon_distance(dists["amazon"], dists["youtube"])
+        assert raw < 0.0938, "fixture must sit inside the measured baseline to test the floor"
+
+        assert F.f4_cross_platform_agreement(units) == pytest.approx(1.0, abs=1e-6)
+
+    def test_calibration_never_lowers_f4_relative_to_the_raw_calculation(self):
+        """Excess distance <= raw distance always (the floor is 0, never a
+        boost past it) -- calibration can only remove a penalty, never add
+        one a genuine disagreement didn't already have."""
+        rosy = {"positive": 0.85, "neutral": 0.10, "negative": 0.05}
+        grim = {"positive": 0.20, "neutral": 0.25, "negative": 0.55}
+        units = ([make_unit("amazon", phi=0.0, day=d, scores=rosy) for d in range(15)]
+                 + [make_unit("youtube", phi=0.0, day=d, scores=grim) for d in range(15)])
+
+        dists = F.source_direction_distributions(units)
+        raw_d = F.jensen_shannon_distance(dists["amazon"], dists["youtube"])
+        raw_f4 = math.exp(-raw_d / D0)
+        calibrated_f4 = F.f4_cross_platform_agreement(units)
+        assert calibrated_f4 >= raw_f4 - 1e-9
+
+
 class TestF4Continued:
     def test_js_distance_beats_raw_jsd_for_spread(self):
         """The reason f4 uses sqrt(JSD) with exponential decay, pinned as a test."""

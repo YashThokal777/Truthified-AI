@@ -49,7 +49,17 @@ import re
 SPEC_UNITS = (
     "mm cm m km l ml g kg mg w kw v mv hz khz mhz ghz kb mb gb tb "
     "inch in ft feet foot yd oz lb lbs mah wh rpm cmh k a x "
-    "pack pk pc pcs piece pieces set"
+    "pack pk pc pcs piece pieces set "
+    "h hr hrs"
+    # 'h'/'hr'/'hrs' (battery-life HOURS) added 2026-08-31: CONFIRMED LIVE
+    # that model_number() read '60H' (from "60H Battery") as a STRONG model
+    # token for boAt Rockerz listings, capping similarity() at
+    # MODEL_CONFLICT_CEILING against the query's real (weak) model number
+    # '255' -- trigram/token overlap were both a perfect 1.0 for the exact
+    # right product, and the veto still fired. Same failure class this
+    # module's own docstring already documents for pack/pcs/oz/l/mah/k/wh/
+    # rpm; "60H Battery"/"40HRS Battery Life" is simply as common on live
+    # Amazon.in listings as those units are, just not in either original list.
 ).split()
 
 # Optional space or hyphen between number and unit: '1200 mm', '32-Inch' and

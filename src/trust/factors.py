@@ -26,6 +26,7 @@ from src.trust.constants import (
     CRED_PRIOR,
     D0,
     F3_SRC_MIN,
+    F4_BASELINE_PAIR_DISTANCE,
     F5_BURST_WEIGHT,
     F5_NULL_SIMS,
     F5_SPIKE_DIVISOR,
@@ -35,19 +36,51 @@ from src.trust.constants import (
     K_SHRINK,
     KAPPA,
     LAMBDA,
+    LAMBDA_TRANSCRIPT_DISCLOSED,
     N_SRC,
     OMEGA_CAP_MULTIPLE,
     SEED,
     TAU_FAB,
     TAU_PROMO,
+    TAU_RELEVANCE,
 )
 
 SENTIMENT_KEYS = ("positive", "neutral", "negative")
 
 
 # ===================================================================== helpers
+# A creator's video and the comment section underneath it are NOT independent
+# platforms: same site, same self-selected audience, one drawn directly by the
+# other. f4 measures whether INDEPENDENT sources corroborate each other, so
+# counting them as two would manufacture cross-platform agreement out of one
+# platform talking to itself -- and would let a product with a single video
+# escape `single_source` without a second real source existing.
+#
+# Deliberately NOT applied to f5 (which groups by raw source, so a handful of
+# transcripts form their own group and fall below F5_SRC_MIN rather than
+# polluting comment arrival times with video publication dates) or to the
+# per-source counts the UI shows, where the distinction is the whole point.
+PLATFORM_OF = {"youtube_transcript": "youtube"}
+
+
+def platform_of(source: str) -> str:
+    """The PLATFORM a source belongs to, for cross-platform independence."""
+    return PLATFORM_OF.get(source, source)
+
+
 def source_weight(unit) -> float:
-    """lambda_s -- used on its own ONLY for f1."""
+    """
+    lambda_s -- used on its own ONLY for f1.
+
+    Transcripts are the one source whose weight depends on a property of the
+    unit rather than the source alone: a creator who disclosed a commercial
+    relationship is weighted down (LAMBDA_TRANSCRIPT_DISCLOSED) rather than
+    dropped, because disclosure makes evidence interpretable, not worthless.
+    See constants.LAMBDA's rubric table for the derivation of both values.
+    """
+    if unit.source == "youtube_transcript" and getattr(
+            unit, "sponsorship_disclosure", None):
+        return LAMBDA_TRANSCRIPT_DISCLOSED
     return LAMBDA.get(unit.source, min(LAMBDA.values()))
 
 
@@ -67,18 +100,23 @@ def effective_weight(unit) -> float:
 
 def credible_subset(units: Sequence) -> list:
     """
-    C(p) = units passing BOTH thresholds.
+    C(p) = units passing all three thresholds.
 
     Units missing an estimate are kept: absence of evidence of fabrication is
     not evidence of fabrication, and f6/the CI already penalise thin evidence.
+    Same rule for irrelevance_prob (src/intelligence/relevance.py) -- a unit
+    no relevance signal could evaluate is kept, not assumed off-topic.
     """
     out = []
     for u in units:
         phi = getattr(u, "fabrication_prob", None)
         sig = getattr(u, "promo_prob", None)
+        irr = getattr(u, "irrelevance_prob", None)
         if phi is not None and phi > TAU_FAB:
             continue
         if sig is not None and sig > TAU_PROMO:
+            continue
+        if irr is not None and irr > TAU_RELEVANCE:
             continue
         out.append(u)
     return out
@@ -400,7 +438,11 @@ def _scored_units(credible: Sequence, aspect: Optional[str] = None):
             scores = getattr(u, "sentiment_scores", None)
             if not scores:
                 continue
-        yield u.source, effective_weight(u), scores
+        # PLATFORM, not raw source -- every consumer of this generator is a
+        # cross-platform view (f4's distributions, per-aspect divergence), and
+        # those must not treat a video and its own comments as two independent
+        # sources. See PLATFORM_OF.
+        yield platform_of(u.source), effective_weight(u), scores
 
 
 def source_sentiment_distributions(
@@ -516,11 +558,33 @@ def source_direction_distributions(
     return out
 
 
+def _excess_pair_distance(source_a: str, source_b: str, raw_distance: float) -> float:
+    """
+    raw_distance minus this pair's MEASURED baseline JS distance
+    (F4_BASELINE_PAIR_DISTANCE), floored at 0 -- "how much MORE these two
+    platforms disagree about this product than they typically disagree
+    about any product", not the raw disagreement itself. See that
+    constant's own comment for what it corrects, the measurement behind
+    it, and why a pair naming "reddit" is deliberately absent.
+
+    An unmeasured pair (currently anything involving reddit) gets baseline
+    0.0 -- raw_distance passes through unchanged, i.e. exactly today's
+    uncalibrated behaviour -- rather than a guessed correction for a
+    platform this was never measured against.
+
+    Floored at 0, never negative: two sources CAN disagree less than their
+    own baseline (an unusually consistent product), and that is real
+    evidence of agreement, not a quantity to be inflated back up.
+    """
+    baseline = F4_BASELINE_PAIR_DISTANCE.get(frozenset({source_a, source_b}), 0.0)
+    return max(0.0, raw_distance - baseline)
+
+
 def f4_cross_platform_agreement(
     credible: Sequence, aspect: Optional[str] = None
 ) -> Optional[float]:
     """
-    d_bar = mean over source pairs of sqrt(JSD(Q_a, Q_b))
+    d_bar = mean over source pairs of EXCESS sqrt(JSD(Q_a, Q_b))
     f4    = exp(-d_bar / D0)
 
     Q is the TWO-BIN direction distribution, not the three-bin sentiment one --
@@ -530,6 +594,15 @@ def f4_cross_platform_agreement(
     contradiction, and the neutral rate was measured to be a platform constant
     (corr between the two sources' neutral rates across products: -0.032).
 
+    EXCESS, NOT RAW, DISTANCE -- baseline-calibrated per source pair. Even two
+    sources that agreed perfectly about a product still show a nonzero raw JS
+    distance from their own structural selection effects (a purchase-gated
+    marketplace reads more positive than an open comment section, independent
+    of any one product) -- see F4_BASELINE_PAIR_DISTANCE for the measurement.
+    Charging every product that same roughly-constant amount is not a
+    property of the product. _excess_pair_distance subtracts it per pair,
+    floored at 0, and passes an unmeasured pair through unchanged.
+
     Returns None with fewer than two qualifying sources -- single-source mode.
     See constants.WHY_NOT_1_MINUS_JSD for why this is not 1 - JSD.
     """
@@ -538,7 +611,7 @@ def f4_cross_platform_agreement(
     if len(keys) < 2:
         return None
     pair_distances = [
-        jensen_shannon_distance(dists[a], dists[b])
+        _excess_pair_distance(a, b, jensen_shannon_distance(dists[a], dists[b]))
         for i, a in enumerate(keys)
         for b in keys[i + 1:]
     ]
@@ -944,6 +1017,73 @@ def f6_evidence_sufficiency(credible: Sequence) -> Optional[float]:
     if not credible:
         return 0.0
     n_eff = kish_effective_n(effective_weight(u) for u in credible)
+    return 1.0 - math.exp(-n_eff / KAPPA)
+
+
+def _f6_informativeness_weight(unit) -> float:
+    """1.0 for a unit with no informativeness estimate -- absence of an
+    estimate is not evidence of low value, same rule fabrication_prob/
+    irrelevance_prob already follow. Only a unit informativeness.py actually
+    scored gets discounted or boosted."""
+    w = getattr(unit, "informativeness_weight", None)
+    return w if w is not None else 1.0
+
+
+def f6_evidence_sufficiency_weighted(credible: Sequence) -> Optional[float]:
+    """
+    ABLATION VARIANT of f6, NOT the production factor. Never called from
+    compute_all_factors/compute_trust_score -- see src/eval/
+    e18_informativeness_ablation.py, which is the only caller, and this
+    function's own reason for existing.
+
+    NOT simply "fold informativeness into the same per-unit weight Kish
+    already uses", and that was tried first -- caught by this module's own
+    test suite (test_informativeness.py), not by inspection. Kish's N_eff
+    is SCALE-INVARIANT to a uniform reweighting: N_eff = (sum w)^2 / sum(w^2)
+    depends only on the RELATIVE spread of weights, so multiplying every
+    unit's weight by the same 0.15 (all-LOW-tier) changes nothing -- a
+    product with 30 units of "Excellent!" got IDENTICAL N_eff to 30 detailed
+    reviews under that first version. That is exactly backwards from "150
+    reviews saying 'Excellent!' do not provide 150 pieces of evidence",
+    which is the whole reason this ablation exists.
+
+    So the two effects are computed separately and multiplied, not fused
+    into one Kish call:
+      - `base_n_eff`: Kish effective N on effective_weight ALONE, identical
+        to the baseline f6 -- still captures source-mixing inequality
+        (a product split across low- and high-lambda sources) exactly as
+        before.
+      - `avg_info`: the mean informativeness weight across credible units,
+        itself weighted by effective_weight (so a high-lambda source's
+        informativeness counts for more, consistent with every other
+        average in this project) -- THIS is what actually scales down a
+        uniformly low-information product, because it is a plain weighted
+        mean, not a Kish ratio, and plain means are not scale-invariant.
+
+    A unit with no informativeness estimate contributes weight 1.0 to
+    avg_info (_f6_informativeness_weight's own rule) -- absence of an
+    estimate is not evidence of low value, so a product where nothing was
+    ever scored reproduces baseline f6 exactly, verified in
+    test_informativeness.py.
+
+    WHY A SEPARATE FUNCTION, NOT A CHANGE TO f6 ITSELF: the whole point of
+    an ablation is comparing two versions against the SAME held-out target
+    (once E5 has real annotator data). Overwriting f6_evidence_sufficiency
+    directly would make that comparison impossible to run after the fact --
+    there would be no baseline left to compare against, and every existing
+    corpus_scores.json number computed with the old f6 would become
+    silently incomparable to anything computed after the change. This
+    function is deliberately inert in production until measured.
+    """
+    if not credible:
+        return 0.0
+    base_n_eff = kish_effective_n(effective_weight(u) for u in credible)
+    total_w = sum(effective_weight(u) for u in credible)
+    if total_w <= 0:
+        return 0.0
+    avg_info = sum(effective_weight(u) * _f6_informativeness_weight(u)
+                   for u in credible) / total_w
+    n_eff = base_n_eff * avg_info
     return 1.0 - math.exp(-n_eff / KAPPA)
 
 

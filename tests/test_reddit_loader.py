@@ -83,11 +83,11 @@ class TestQueryBuilding:
         q = build_query("Sony WH-1000XM5 Wireless Industry Leading Noise Canceling "
                         "Headphones with Auto Optimizer", brand="Sony")
         assert "WH-1000XM5" in q
-        assert len(q.split()) <= 6
+        assert len(q.split()) <= 7  # 6-token cap + the fixed "review" suffix
 
     def test_keyword_stuffed_title_is_truncated(self):
         long_title = " ".join(["Ultra"] * 40)
-        assert len(build_query(long_title).split()) <= 6
+        assert len(build_query(long_title).split()) <= 7
 
     def test_punctuation_stripped(self):
         assert "," not in build_query("Anker, Soundcore! Life Q30 (Black)")
@@ -95,6 +95,26 @@ class TestQueryBuilding:
     def test_no_duplicate_tokens(self):
         q = build_query("Sony Sony Sony WH-1000XM5", brand="Sony")
         assert q.lower().split().count("sony") == 1
+
+    def test_always_ends_in_review(self):
+        """
+        REGRESSION 2026-08-21: a bare product name is a site-wide Reddit
+        search with nothing biasing it toward actual discussion of the
+        product -- confirmed live to pull in posts sharing only a word, not
+        a product (see build_query's own docstring). "review" is a fixed,
+        always-present suffix, not something that only shows up sometimes.
+        """
+        assert build_query("iPhone 17").endswith("review")
+        assert build_query("Arctic Fox Mouse", brand="Arctic Fox").endswith("review")
+        assert build_query("").endswith("review")
+
+    def test_review_suffix_is_not_counted_against_the_word_cap(self):
+        """The 6-token cap bounds the product-identifying phrase; "review"
+        is appended after, not one of the 6 competing keywords."""
+        long_title = " ".join(["Ultra"] * 40)
+        q = build_query(long_title)
+        assert q.endswith(" review")
+        assert len(q[: -len(" review")].split()) <= 6
 
 
 # ---------------------------------------------------------------------------

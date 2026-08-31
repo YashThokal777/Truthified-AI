@@ -152,6 +152,25 @@ def build_query(title: str, brand: Optional[str] = None) -> str:
     """
     Distil a keyword-stuffed Amazon title into a short search query.
     Brand + model number is what people type on Reddit.
+
+    Always ends in "review" -- a bare product name is Reddit's own general
+    search over EVERY subreddit, with nothing biasing it toward people
+    discussing their actual experience with the thing. Confirmed live
+    2026-08-21: a plain "iphone 17" / "arctic fox mouse"-style query pulls
+    in posts that only share a WORD, not a product -- Reddit's own AI
+    Answers feature made exactly this mistake on "arctic fox mouse" (r/
+    cornsnakes' "alternatives to arctic mice", r/UndertaleYellow's "arctic
+    fox wants to eat a mouse" -- animals and a game, matched on shared
+    words alone). "review" is one cheap, fixed suffix that nudges Reddit's
+    own ranking toward relevant discussion without needing a second
+    relevance filter here -- it does not replace matches_phone/verify_alias
+    where those already run, only reduces how often they have to veto
+    something this obviously off-topic in the first place.
+
+    Appended AFTER the 6-token cap below, not counted against it: that cap
+    exists to keep the PRODUCT-IDENTIFYING phrase short (guarding against a
+    keyword-stuffed 40-word Amazon title), and "review" is a fixed suffix
+    with a separate job, not one more keyword competing for those 6 slots.
     """
     cleaned = re.sub(r"[^\w\s-]", " ", title)
     tokens = [t for t in cleaned.split() if t.strip()]
@@ -169,7 +188,7 @@ def build_query(title: str, brand: Optional[str] = None) -> str:
         if low not in seen and len(p) > 1:
             seen.add(low)
             out.append(p)
-    return " ".join(out[:6])
+    return " ".join(out[:6] + ["review"])
 
 
 def _make_unit(text: str, created_utc: float, author: Optional[str],
