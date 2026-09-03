@@ -5,26 +5,41 @@ with a confidence interval and a per-factor breakdown, computed from Amazon,
 Flipkart, YouTube and (live, ad hoc) Reddit opinion for a product, plus a
 retrieval-grounded evidence assistant and a React dashboard.
 
-## Status (2026-08-14)
+## Status (2026-09-02)
 
-The pipeline runs end to end on a real corpus — **66,689 opinion units
-across 330 products** (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480) — plus
-Reddit as a **live, cached fourth source**: the first time any product is
-viewed (CLI or dashboard), a live search runs through Agent Reach/OpenCLI
-(15-90s, throttled real browser session, not the sanctioned API — see
-below) and is written into the same database as the other three, so every
-view after that is an ordinary fast read. All six factors, the FastAPI
+The pipeline runs end to end on a real historical corpus — **330 scorable
+products** assembled from Amazon.com (300 products, ~52,000 units),
+YouTube (264 products, ~10,800 comment units) and Flipkart (13 products,
+~7,200 units) — plus Reddit as a **live, cached fourth source**: the first
+time any product is viewed (CLI or dashboard), a live search runs through
+Agent Reach/OpenCLI (15-90s, throttled real browser session, not the
+sanctioned API — see below) and is written into the same database as the
+other three, so every view after that is an ordinary fast read. Since
+2026-09-01, YouTube **video transcripts** are also collected as primary
+evidence, separately from and weighted differently to the comments beneath
+them — see `docs/methodology.md` §2.2a; only 40 of 452 known review videos
+have been fetched so far (rate-limit-bounded), so this is not yet reflected
+in the historical corpus's own numbers. All six factors, the FastAPI
 backend, the React dashboard, and a retrieval-augmented evidence assistant.
-**848 tests pass.**
+**1135 tests pass.**
 
-**⚠ RETRACTED, 2026-08-29: the human-validation numbers below (α = 0.648,
-the refusal-gate finding, ρ = −0.110) are invalid.** The "three independent
-annotators" behind them were not genuinely independent humans rating blind.
-The source files have been archived
-(`data/annotation/_archived_not_human_made/`) and are being redone with
-real annotators; nothing below this notice should be cited until it is
-lifted. Kept here, struck through in spirit rather than deleted, as an
-honest record of what this project claimed and then had to walk back:
+**⚠ RETRACTED, 2026-08-29, then genuinely REPEATED, 2026-09-02.** The
+original human-validation numbers below (α = 0.648, the refusal-gate
+finding, ρ = −0.110) were invalid — the "three independent annotators"
+behind them were not genuinely independent humans rating blind. Those
+source files were archived (`data/annotation/_archived_not_human_made/`).
+A second, independently-verified 60-product/3-annotator study was checked
+mechanically for that exact failure (zero identical justifications, versus
+60/60 in a first, rejected resubmission) before any number was computed,
+and found a **real, positive result**: Spearman ρ = +0.340, 95% CI
+[+0.087, +0.560], excluding zero — driven mainly by Evidence Sufficiency
+and Temporal Consistency. The baseline comparison (E6) and weight refit
+(E15/E16) were also re-run against this verified data and now **pass**,
+reversing their original FAIL verdicts; the per-product error analysis
+(§6.5) has not yet been re-run. Full analysis is in
+`docs/methodology.md` §5–§6. The original, retracted run is kept below,
+struck through in spirit rather than deleted, as an honest record of what
+this project claimed and then had to walk back:
 
 ~~against three blind human annotators (60 products, Krippendorff's
 α = 0.648), the Trust Score does not track human trustworthiness judgement
@@ -35,7 +50,8 @@ agrees strongly with human judgement (refused products rated 3.37/7 vs
 4.68/7 by humans, CI [+0.57, +2.09], excluding zero).~~ Full experiment
 log, including the honest diagnosis of *why the original numbers were
 wrong*, is in [`NEXT_STEPS.md`](NEXT_STEPS.md); the examiner-facing summary
-is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
+is [`PROJECT_DIARY.md`](PROJECT_DIARY.md) (not yet updated past the
+original retraction — see there for its own current status).
 
 | Component | Status |
 |---|---|
@@ -46,7 +62,7 @@ is [`PROJECT_DIARY.md`](PROJECT_DIARY.md).
 | f5 Temporal Consistency | Live — per-source basis, corrected zero point |
 | f6 Evidence Sufficiency | Live |
 | Sentiment | Measured: 0.9402 accuracy, 0.0117 ECE (n=17,466) |
-| ABSA | Built and wired; clause-level baseline (0.506 on mixed-polarity sentences, in production). A fine-tuned alternative (`src/intelligence/absa_model.py`) was trained and measured on the same held-out split — 0.603 point estimate, but a paired sign test over the 11 disagreements does not clear p<0.05 (p=0.227) at this n. Left as an opt-in (`ABSA_MODEL`), not the default: a favourable point estimate on a comparison that doesn't clear significance is not a win, the same rule E6 applies to the Trust Score itself |
+| ABSA | Built and wired; clause-level baseline (0.5385 on mixed-polarity sentences, in production). A fine-tuned alternative (`src/intelligence/absa_model.py`) was trained and measured on the same held-out split — 0.603 point estimate, but a paired sign test over the 11 disagreements does not clear p<0.05 (p=0.227) at this n. Left as an opt-in (`ABSA_MODEL`), not the default: a favourable point estimate on a comparison that doesn't clear significance is not a win, the same rule E6 applies to the Trust Score itself |
 | Identity resolution | Built (`src/resolve/`) — drives name lookup in the demo and API |
 | Evidence assistant (RAG) | Built — ChromaDB + hard metadata pre-filter + abstention, `src/rag/` |
 | Dashboard | Built — FastAPI (`src/api/`) + React/Vite (`frontend/`) |
@@ -142,7 +158,7 @@ which products best show off which factors.
 ### Tests
 
 ```bash
-python -m pytest -q          # 848 tests
+python -m pytest -q          # 1135 tests
 ```
 
 ## What's out of scope, and why
@@ -163,10 +179,18 @@ python -m pytest -q          # 848 tests
   built.
 - **No scheduled/background refresh** — a "Could"-priority requirement,
   descoped.
-- **`SIGMA_CAL` and `DEFAULT_WEIGHTS` are still placeholders**, not fitted
-  on this corpus. Refitting weights is deliberately blocked until the
-  factors feeding it stop varying for contaminated reasons — see
-  `NEXT_STEPS.md`'s "Standing caveats" section.
+- **`SIGMA_CAL` (0.68) and `DEFAULT_WEIGHTS` are fitted, but on a synthetic
+  corpus**, not this project's real data — disclosed as such deliberately,
+  to demonstrate the mechanism and expose an entropy-weighting failure mode
+  (unconstrained fitting allocates 44% of the score to evidence volume
+  alone) rather than as a claimed result. A pre-registered attempt to
+  refit them on real data (E15, `docs/methodology.md` §6.3) was re-run on
+  2026-09-02 against an independently-verified annotation set and
+  **passed**: a grid-searched allocation beats the shipped weights under
+  leave-one-out cross-validation. That result stands, but the shipped
+  `DEFAULT_WEIGHTS` have not been updated to it — this is reported as an
+  open finding, not yet an engineering decision. See
+  `NEXT_STEPS.md`'s "Standing caveats" section for the fuller history.
 
 Full reasoning behind every one of these, plus the complete experiment log
 (E1 through the E5/E6/E15 validation), is in

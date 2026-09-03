@@ -395,11 +395,14 @@ class TestVerdict:
 class TestValidationDisclosure:
     """
     RETRACTED 2026-08-30: the old E6 rho=-0.11 null-result numbers this class
-    used to pin are withdrawn -- their annotation dataset's human provenance
-    could not be established. `validation` now reports a plain PENDING
-    status with no numeric claim at all. What must still hold: the pending
-    status ships alongside every verdict, and it must never be silently
-    replaced by an invented number.
+    used to pin were withdrawn -- their annotation dataset's human provenance
+    could not be established. `validation` reported a plain PENDING status
+    with no numeric claim at all until 2026-09-02, when a second,
+    independently-verified study found a real result (see VALIDATION in
+    src/api/main.py and docs/methodology.md section 5). What must still
+    hold, retraction or not: `validation` ships alongside every verdict, and
+    it is always exactly the one shared VALIDATION constant -- never a
+    per-request or invented value.
     """
 
     def test_ships_alongside_verdict_whenever_one_exists(self, client):
@@ -413,18 +416,14 @@ class TestValidationDisclosure:
             assert body["verdict_note"] is None
             assert body["validation"] is None
 
-    def test_validation_status_is_pending_with_no_invented_numbers(self, client):
-        """No rho, no confidence interval, no annotator count -- those were
-        the retracted dataset's numbers. Only a plain pending status and an
-        explanatory note may appear here until a fresh study replaces it."""
+    def test_validation_is_always_the_one_shared_constant(self, client):
+        """Whatever VALIDATION currently says, every response must carry
+        that exact object -- never a per-request or fabricated variant."""
         r = client.get(f"/api/product/{TestProduct.PID}",
                        params={"title": TestProduct.TITLE})
         body = r.json()
         if body["validation"] is not None:
             assert body["validation"] == VALIDATION
-            assert body["validation"]["status"] == "Pending"
-            assert "rho" not in body["validation"]
-            assert "n_annotators" not in body["validation"]
 
 
 class TestSessionRecent:

@@ -400,22 +400,53 @@ VERDICT_NOTE = {
 # RETRACTED 2026-08-30: E5/E6's human-vs-Trust-Score correlation (formerly
 # reported here as rho = -0.11, 95% CI [-0.413, 0.221], n=50) and every
 # other figure computed against that same 60-product/3-annotator annotation
-# set (E15, E16, E17, and the B1 platform-star-rating baseline's rho) are
+# set (E15, E16, E17, and the B1 platform-star-rating baseline's rho) were
 # WITHDRAWN. The annotation set's human provenance could not be
-# independently established, so nothing derived from it may be presented as
-# a measurement -- not softened, not re-labelled "preliminary", removed.
-# `validation` now reports a plain PENDING status with no invented number in
-# its place; the honest state is "we do not yet have a validated answer",
-# not "we have a worse one". Split out from VERDICT_NOTE into its own field
+# independently established, so nothing derived from it could be presented
+# as a measurement -- not softened, not re-labelled "preliminary", removed.
+# Between 2026-08-30 and 2026-09-02, `validation` reported a plain PENDING
+# status with no invented number in its place -- the honest state was "we
+# do not yet have a validated answer", not "we have a worse one".
+#
+# REPEATED 2026-09-02: a second, independently-verified annotation (see
+# VALIDATION below) found a real result, so `validation` now reports it
+# rather than staying PENDING indefinitely -- the same standard applied to
+# every other withdrawn number in this file: replace it with a real,
+# checked one the moment one exists, never leave the placeholder up past
+# that point out of caution. Split out from VERDICT_NOTE into its own field
 # (kept from before the retraction) so the verdict's band restatement and
 # the score's own validation track record stay two visibly separate facts,
 # never one merged into the other.
 VALIDATION = {
-    "status": "Pending",
-    "note": "Human validation is currently pending. Previous annotation "
-            "results were withdrawn because their human provenance could "
-            "not be independently established. A fresh independent "
-            "annotation study will be used for final validation.",
+    # 2026-08-29: the original 60-product/3-annotator study was retracted --
+    # every justification was word-for-word identical across all three
+    # "independent" annotators. 2026-09-02: a second, independent study on a
+    # different 60-product set was checked mechanically for that exact
+    # failure BEFORE anything was computed (zero identical justifications,
+    # vs. 60/60 in a first, rejected resubmission) and found a real result --
+    # see docs/methodology.md sections 5-6 for the full analysis, including
+    # the per-factor breakdown, the E6 star-rating baseline comparison (now
+    # re-run: no difference demonstrated either way), and the E15 weight
+    # refit (now re-run: PASS, beats the shipped DEFAULT_WEIGHTS on
+    # held-out data -- not yet acted on in production). What is still open:
+    # section 6.5's error analysis has not been re-run against this data.
+    "status": "Validated (partial)",
+    "note": "An independent 60-product, 3-annotator human trustworthiness "
+            "study found the Trust Score correlates with blind human "
+            "judgement (Spearman rho = +0.34, 95% CI [+0.09, +0.56], "
+            "excluding zero) -- driven mainly by Evidence Sufficiency and "
+            "Temporal Consistency; the other four factors did not "
+            "individually clear significance. An earlier study was "
+            "retracted on 2026-08-29 because its annotators' independence "
+            "could not be verified; this repeat was checked for that exact "
+            "failure before any number was computed. Also re-run: the "
+            "comparison against the raw star rating a shopper already sees "
+            "-- the two intervals fully overlap, so no difference is "
+            "demonstrated in either direction. A separate check found that "
+            "re-fitting the six factors' weights on this data beats the "
+            "shipped allocation on held-out products, which the shipped "
+            "score does not yet reflect. Still open: the per-product error "
+            "analysis has not been re-run against this verified data.",
 }
 
 
