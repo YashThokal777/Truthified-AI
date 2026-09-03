@@ -35,6 +35,41 @@ def text_hash(unit: OpinionUnit) -> str:
     return hashlib.sha256(normalised.encode("utf-8")).hexdigest()
 
 
+def unit_to_row(unit: OpinionUnit, th: str) -> dict:
+    """
+    OpinionUnit -> an opinion_units row dict, matching OpinionUnitRecord's
+    columns exactly. Split out from load_opinion_units() so this mapping can
+    be unit-tested without a live Postgres connection.
+
+    `timestamp_inherited` was previously missing from this dict despite
+    OpinionUnitRecord having had the column since 2026-08-14 (see that
+    column's own comment on the fabricated-burstiness bug it exists to
+    prevent) -- every unit loaded into Postgres came back as if it had its
+    own independent timestamp regardless of what the collector actually
+    recorded. Fixed here alongside the four transcript fields below, since
+    this is the one place both belong.
+    """
+    return {
+        "id": row_id(unit),
+        "product_id": unit.product_id,
+        "source": unit.source,
+        "text": unit.text,
+        "text_hash": th,
+        "timestamp": unit.timestamp,
+        "author_hash": unit.author_hash,
+        "rating": unit.rating,
+        "source_url": unit.source_url,
+        "verified_purchase": unit.verified_purchase,
+        "helpful_vote": unit.helpful_vote,
+        "like_count": unit.like_count,
+        "timestamp_inherited": unit.timestamp_inherited,
+        "video_sponsored": unit.video_sponsored,
+        "transcript_passages": unit.transcript_passages,
+        "transcript_dropped": unit.transcript_dropped,
+        "sponsorship_disclosure": unit.sponsorship_disclosure,
+    }
+
+
 def load_opinion_units(units: list[OpinionUnit]) -> None:
     init_db()
     session = SessionLocal()
@@ -50,20 +85,7 @@ def load_opinion_units(units: list[OpinionUnit]) -> None:
                 continue
             seen_text.add(th)
 
-            row = {
-                "id": row_id(unit),
-                "product_id": unit.product_id,
-                "source": unit.source,
-                "text": unit.text,
-                "text_hash": th,
-                "timestamp": unit.timestamp,
-                "author_hash": unit.author_hash,
-                "rating": unit.rating,
-                "source_url": unit.source_url,
-                "verified_purchase": unit.verified_purchase,
-                "helpful_vote": unit.helpful_vote,
-                "like_count": unit.like_count,
-            }
+            row = unit_to_row(unit, th)
             stmt = pg_insert(OpinionUnitRecord).values(**row)
             # ARBITRATE ON THE PRIMARY KEY, not on uq_opinion_unit_identity.
             # ON CONFLICT ignores only the index it is told to arbitrate on; a

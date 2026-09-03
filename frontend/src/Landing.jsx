@@ -87,6 +87,28 @@ function MiniSentBar({ pos, neu, neg }) {
 
 const _URL_RE = /^https?:\/\//i
 
+// Rotating example placeholder -- inspired by buyhatke.com's search bar,
+// which cycles its placeholder through several retailer names. Ours cycles
+// through real example queries plus a reminder that a pasted link works
+// from ANY store, not a fixed list -- `_URL_RE` above accepts any
+// http(s) URL, and src/resolve/link_preview.py resolves it generically via
+// Open Graph tags, so "any store" here isn't an exaggeration.
+const SEARCH_PLACEHOLDERS = [
+  'Try "boat rockerz 255 pro"…',
+  'Try "oneplus 13s"…',
+  'Try "noise buds vs104"…',
+  'Paste a product link from any store…',
+]
+
+function useRotatingPlaceholder(list, intervalMs = 2600) {
+  const [i, setI] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setI(v => (v + 1) % list.length), intervalMs)
+    return () => clearInterval(id)
+  }, [list, intervalMs])
+  return list[i]
+}
+
 // Query-resolution confirmation ("do you mean this product?"): before a
 // typed name commits to a live, 30-90s assessment, show what Amazon.in
 // actually thinks it matched -- title AND image -- so a wrong guess gets
@@ -102,6 +124,7 @@ const _URL_RE = /^https?:\/\//i
 // side.
 function AssessSearch({ onPick }) {
   const [q, setQ] = useState('')
+  const placeholder = useRotatingPlaceholder(SEARCH_PLACEHOLDERS)
   const [state, setState] = useState({})
   const [candidates, setCandidates] = useState(null)
   const [linkCandidate, setLinkCandidate] = useState(null)
@@ -169,7 +192,7 @@ function AssessSearch({ onPick }) {
       <div className="searchwrap">
         <form className="searchbar" onSubmit={go}>
           <input value={q} onChange={e => setQ(e.target.value)}
-                 placeholder="Try “boat rockerz 255 pro” or paste a product link…"
+                 placeholder={placeholder}
                  aria-label="Product name or link" />
           <button className="primary" type="submit" disabled={state.loading}>
             {state.loading ? 'Looking…' : 'Assess'}

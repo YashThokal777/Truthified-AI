@@ -7,23 +7,40 @@ import { motion, useReducedMotion } from './motion-kit.jsx'
 // and served by src/api/main.py.
 //
 // It also shows NOTHING THE SYSTEM CANNOT PRODUCE -- and, as of the 2026-08-30
-// pass, nothing the system can no longer STAND BEHIND. The previous human
+// pass, nothing the system can no longer STAND BEHIND. The original human
 // annotation dataset (E5/E6/E15/E16/E17: 60 products, 3 annotators) was
 // withdrawn because its human provenance could not be independently
-// established, so every number derived from it (rho = -0.11 against human
-// trust judgement, rho = -0.2014 for the platform-star baseline,
-// Krippendorff's alpha = 0.648) is gone from this file -- not softened, not
-// re-labelled "preliminary". `p.validation` now reports a plain PENDING
-// status; see src/api/main.py's VALIDATION for the single source of that copy.
+// established, so every number derived from it was removed from this file --
+// not softened, not re-labelled "preliminary". A REPEATED study
+// (2026-09-02), checked mechanically for that exact failure before any
+// number was computed, found a real, positive result -- `p.validation`
+// reports it as "Validated (partial)" since the composite-score question is
+// answered but the baseline-comparison one (does it beat a raw star rating)
+// has not yet been re-run against the new data. See src/api/main.py's
+// VALIDATION for the single source of that copy.
 //
-// This pass also draws a harder line between the DASHBOARD (Overview,
-// Evidence, Chat, Recommendations, Sources -- built for someone deciding
-// whether to trust the evidence in front of them) and the RESEARCH page
-// (Model Validation -- built for someone checking how that assessment was
-// computed). Raw factor codes, weight*value arithmetic, rho, confidence-
-// interval formulas and Kish effective-sample-size never appear outside
-// Evidence/Model Validation; Overview and Recommendations state findings in
-// plain language instead (see FACTOR_WHY_PHRASE / buildWhyPoints below).
+// LAYOUT, 2026-09-01: reworked from a top-tab bar into a sidebar, inspired
+// by reference mockups the user shared. Those mockups' STRUCTURE (sidebar
+// nav, an evidence-quality matrix, a source funnel, a live evidence stream,
+// a split-view chat with a persistent citation panel, a pipeline-rationale
+// diagram) is real and worth keeping. Their CONTENT was not: generic
+// placeholder factor names ("Bias Indication", "Contextual Relevance"),
+// fabricated sources ("TechTest Independent Labs Report"), an invented
+// future-plan and fake version numbers. None of that is reproduced here --
+// every card below is wired to a real field this system actually computes
+// (see DASHBOARD_DESIGN_BRIEF.md for the full field inventory).
+//
+// Re-cut again the same day, per the user's own explicit sidebar spec, into
+// Analysis / Chat / Evidence / Sources, with Model Validation pinned
+// separately at the bottom: Analysis is the trust score + overall sentiment
+// + AI summary in one place; Chat is the RAG chat on its own; Evidence is
+// the factor breakdown and the raw unit stream; Sources is "access the
+// evidence" -- the source funnel plus every YouTube video, each linking
+// straight back to the real page or video it came from. Model Validation is
+// for someone checking HOW that assessment was computed -- raw factor
+// codes, weight*value arithmetic and confidence-interval formulas stay out
+// of Analysis, which states findings in plain language instead (see
+// FACTOR_WHY_PHRASE / buildWhyPoints below).
 
 // Keys must match src/trust/constants.py's SCORE_BANDS labels exactly.
 const BANDS = {
@@ -32,9 +49,8 @@ const BANDS = {
   Mixed: 'mid',
   'Low - treat with caution': 'bad',
 }
-const RING = { good: 'var(--tertiary)', mid: 'var(--warning)', bad: 'var(--danger)' }
 
-// Plain-language reading of the band, for the Trust Score card -- "68 /
+// Plain-language reading of the band, for the trust-score card -- "68 /
 // Evidence Trust / Reasonably strong evidence", never "68 = trustworthy
 // product". Keys again match SCORE_BANDS exactly.
 const BAND_EVIDENCE_PHRASE = {
@@ -45,8 +61,8 @@ const BAND_EVIDENCE_PHRASE = {
 }
 
 // Adjective form for the "The available review evidence is ___" sentence --
-// kept separate from BAND_EVIDENCE_PHRASE (a noun phrase, used on the
-// Evidence Trust card) so that sentence never reads "is mixed evidence".
+// kept separate from BAND_EVIDENCE_PHRASE (a noun phrase) so that sentence
+// never reads "is mixed evidence".
 const BAND_ADJECTIVE = {
   Strong: 'strong',
   'Reasonably trustworthy': 'reasonably strong',
@@ -89,7 +105,7 @@ const FACTOR_WHY_PHRASE = {
 // Up to four plain-language reasons, strongest-first then weakest-first,
 // with a fifth possible slot for a low-information-evidence note derived
 // from the Evidence Quality numbers rather than a formal factor. Shared by
-// Overview's hero card and the Recommendations tab so neither can ever say
+// Overview's score card and its Recommendation card so neither can ever say
 // something the other doesn't.
 function buildWhyPoints(strengths, concerns, eq) {
   const pts = []
@@ -108,10 +124,26 @@ function buildWhyPoints(strengths, concerns, eq) {
   return pts.slice(0, 4)
 }
 
+// Landing-page-only now -- the dashboard renders its own brand button
+// inline in Assessment's tabbar (see below), sharing this same "brand" CSS
+// class, so logo + nav sit in one combined bar instead of two stacked ones.
 function Nav({ onHome }) {
   return (
     <div className="nav">
       <button className="brand" onClick={onHome}>
+        <ShieldLogo size={26} /><span>Truthified AI</span>
+      </button>
+    </div>
+  )
+}
+
+// The brand button alone, for Assessment's loading/error/refused states --
+// before real data exists there's no tab bar to put it in, but the logo
+// should never disappear entirely while an assessment is in flight.
+function TopBrand({ onBack }) {
+  return (
+    <div className="navbar">
+      <button className="brand" onClick={onBack}>
         <ShieldLogo size={26} /><span>Truthified AI</span>
       </button>
     </div>
@@ -136,9 +168,7 @@ function SentimentBar({ dist, small }) {
 
 // Bucket a pos/neu/neg distribution into one word -- Positive / Mixed /
 // Negative -- for Overview's simplified aspect chips. The Evidence tab
-// still shows the real bars/percentages for anyone who wants them; this is
-// the one-glance version. Thresholds are a plain-language reading, not a
-// new measurement: nothing here changes what the evidence actually says.
+// still shows the real bars/percentages for anyone who wants them.
 function bucketSentiment(dist) {
   if (!dist) return null
   const pos = dist.positive ?? 0, neg = dist.negative ?? 0
@@ -182,10 +212,10 @@ function AspectChips({ aspects }) {
   )
 }
 
-// The detailed, per-source version -- moved here from Overview so the
-// consumer-facing tab stays a one-glance read. `p.aspects` is only ever
-// aspects that cleared a real evidence threshold (src/trust/factors.py) --
-// an aspect nobody said enough about is omitted, not shown at zero.
+// The detailed, per-source version -- Evidence tab only. `p.aspects` is
+// only ever aspects that cleared a real evidence threshold
+// (src/trust/factors.py) -- an aspect nobody said enough about is omitted,
+// never shown at zero.
 function FeatureSentiment({ aspects, caveat }) {
   if (!aspects || aspects.length === 0) return null
   const crossPlatform = aspects.filter(a => a.mode === 'cross_platform')
@@ -234,12 +264,11 @@ function FeatureSentiment({ aspects, caveat }) {
   )
 }
 
-// GET /api/product/{id}/summary -- restructured into "what people like /
-// what people dislike / common themes", grounded in the same pros/cons/
-// summary fields the API already returns (llm_summary.py's NFR11 boundary
-// still applies: what reviewers said, never whether the product is good).
-// Renders nothing for a refused product, and an honest "not available" note
-// when no API key is configured or the model call failed.
+// GET /api/product/{id}/summary -- "what people like / dislike / common
+// themes", grounded in the same pros/cons/summary fields the API returns
+// (llm_summary.py's NFR11 boundary still applies: what reviewers said,
+// never whether the product is good). Renders nothing for a refused
+// product, and an honest "not available" note on failure.
 function AiSummary({ productId, title, refused }) {
   const [d, setD] = useState(null)
   useEffect(() => {
@@ -290,27 +319,72 @@ function AiSummary({ productId, title, refused }) {
   )
 }
 
-function ScoreRing({ value, band, size = 176 }) {
-  const tone = RING[BANDS[band]] || 'var(--text-secondary)'
-  const r = size / 2 - 12
-  const c = 2 * Math.PI * r
+// Five fixed colour stops sweeping the gauge red -> green. Three of the five
+// (indices 0, 2, 4) are the exact --danger/--warning/--tertiary tokens the
+// rest of the app already uses for bad/mid/good; the other two are
+// interpolated so the arc reads as one smooth gradient band rather than a
+// literal red/green split.
+const GAUGE_COLORS = ['#F87171', '#FB923C', '#FBBF24', '#A3E635', '#4ADE80']
+
+// gaugeAngle runs 0 (left end, value 0) -> 180 (right end, value 100) across
+// the TOP of the circle. theta = 180 - gaugeAngle converts that into a
+// standard screen-space angle (0 = right, 90 = up, 180 = left) so cos/sin
+// place the point correctly without a case-by-case quadrant check.
+function polarPoint(cx, cy, r, gaugeAngle) {
+  const theta = ((180 - gaugeAngle) * Math.PI) / 180
+  return { x: cx + r * Math.cos(theta), y: cy - r * Math.sin(theta) }
+}
+
+// One donut wedge between gauge-angles g1 and g2, outer radius rOuter down
+// to inner radius rInner -- the shape each coloured gauge segment is drawn
+// as. Both bounding arcs sweep less than 180 degrees for any segment count
+// this component actually uses, so the large-arc-flag is always 0.
+function annularSectorPath(cx, cy, rOuter, rInner, g1, g2) {
+  const o1 = polarPoint(cx, cy, rOuter, g1)
+  const o2 = polarPoint(cx, cy, rOuter, g2)
+  const i2 = polarPoint(cx, cy, rInner, g2)
+  const i1 = polarPoint(cx, cy, rInner, g1)
+  return `M ${o1.x} ${o1.y} A ${rOuter} ${rOuter} 0 0 1 ${o2.x} ${o2.y} ` +
+         `L ${i2.x} ${i2.y} A ${rInner} ${rInner} 0 0 0 ${i1.x} ${i1.y} Z`
+}
+
+// A speedometer, not a filling ring -- five fixed colour bands sweeping
+// 0->100 with a needle pointing at the real value. Reads at a glance closer
+// to a dashboard gauge than a progress ring does; purely a visual re-skin,
+// the score number itself is still rendered by the caller, unchanged.
+function ScoreGauge({ value, size = 150 }) {
+  const width = size
+  const height = size * 0.6
+  const cx = width / 2
+  const cy = height - size * 0.05
+  const rOuter = size / 2 - 6
+  const rInner = rOuter - Math.max(9, size * 0.16)
   const pct = Math.max(0, Math.min(100, value ?? 0)) / 100
+  const needleAngle = pct * 180
+  const gapDeg = 3
+  const segSpan = 180 / GAUGE_COLORS.length
+  const tip = polarPoint(cx, cy, rInner - 4, needleAngle)
+  const pivotR = Math.max(7, size * 0.09)
+
   return (
-    <div className="ring" style={{ width: size, height: size }}>
-      <svg width={size} height={size}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none"
-                stroke="var(--surface-high)" strokeWidth="10" />
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none"
-                stroke={tone} strokeWidth="10" strokeLinecap="butt"
-                strokeDasharray={`${c * pct} ${c}`}
-                transform={`rotate(-90 ${size / 2} ${size / 2})`}
-                style={{ transition: 'stroke-dasharray .9s cubic-bezier(.2,.7,.3,1)' }} />
+    <div className="gauge" style={{ width }}>
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+        {GAUGE_COLORS.map((c, i) => {
+          const g1 = i * segSpan + (i === 0 ? 0 : gapDeg / 2)
+          const g2 = (i + 1) * segSpan - (i === GAUGE_COLORS.length - 1 ? 0 : gapDeg / 2)
+          return <path key={i} d={annularSectorPath(cx, cy, rOuter, rInner, g1, g2)} fill={c} />
+        })}
+        <line x1={cx} y1={cy} x2={tip.x} y2={tip.y}
+              stroke="var(--text-primary)" strokeWidth={Math.max(3, size * 0.035)}
+              strokeLinecap="round"
+              style={{ transition: 'x2 .9s cubic-bezier(.2,.7,.3,1), y2 .9s cubic-bezier(.2,.7,.3,1)' }} />
+        <circle cx={cx} cy={cy} r={pivotR} fill="var(--surface-card)"
+                stroke="var(--text-primary)" strokeWidth={Math.max(2, size * 0.022)} />
+        <circle cx={cx} cy={cy} r={pivotR * 0.42} fill="var(--primary)" />
       </svg>
-      <div className="ringtext">
-        <div className="score" style={{ color: tone, fontSize: 48 }}>
-          {value == null ? '—' : value.toFixed(0)}
-        </div>
-        <div className="muted" style={{ fontSize: 12 }}>/ 100</div>
+      <div className="gaugelabels">
+        <span className="lo">0</span>
+        <span className="hi">100</span>
       </div>
     </div>
   )
@@ -330,10 +404,10 @@ function SendIcon() {
   )
 }
 
-// evidence_kind / source -> a plain platform name for the Chat's "Sources:"
-// line -- distinct kinds (Amazon review, Flipkart review, Reddit
-// discussion, viewer comment, creator review) collapse to their platform so
-// "Reddit · Amazon · YouTube" reads as three sources, not five.
+// evidence_kind / source -> a plain platform name -- distinct kinds (Amazon
+// review, Flipkart review, Reddit discussion, viewer comment, creator
+// review) collapse to their platform so "Reddit · Amazon · YouTube" reads
+// as three sources, not five.
 const SOURCE_DISPLAY = {
   amazon: 'Amazon', flipkart: 'Flipkart', reddit: 'Reddit',
   youtube: 'YouTube', youtube_transcript: 'YouTube',
@@ -349,11 +423,19 @@ function passageSources(passages) {
   return out
 }
 
+// The "Analysis" tab: the RAG chat, plus a persistent right-hand "Evidence
+// record" panel showing the CURRENT (most recent) answer's real cited
+// passages -- source, date, the real cosine-similarity score
+// src/rag/retrieve.py computed, and the actual quoted text. Replaces the
+// old per-message collapsible citation list with something closer to the
+// reference mockups' split-view chat -- but every field in the panel is
+// real (src.rag.retrieve's own `passages` shape), never a fabricated
+// source or a made-up confidence percentage.
 function Chat({ productId, title, onFactor, initialQuestion, onConsumedInitial }) {
   const [msgs, setMsgs] = useState([])
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
-  const [openEvidence, setOpenEvidence] = useState({})
+  const [lastPassages, setLastPassages] = useState([])
   const end = useRef(null)
   const sentInitial = useRef(false)
   const reducedMotion = useReducedMotion()
@@ -378,6 +460,7 @@ function Chat({ productId, title, onFactor, initialQuestion, onConsumedInitial }
         `?title=${encodeURIComponent(title)}&q=${encodeURIComponent(question)}`)
       const reply = await r.json()
       setMsgs(m => [...m, { me: false, ...reply }])
+      setLastPassages(reply.passages || [])
     } catch (err) {
       setMsgs(m => [...m, { me: false, direct_answer: 'Not enough product-specific evidence was found to answer this reliably.', passages: [] }])
     }
@@ -389,114 +472,118 @@ function Chat({ productId, title, onFactor, initialQuestion, onConsumedInitial }
   const rowTransition = reducedMotion ? { duration: 0.2 } : BUBBLE_SPRING
 
   return (
-    <>
-      <p className="muted">
-        Answers are grounded only in cited evidence that passed the
-        authenticity filter — nothing here can cite a unit the filter
-        excluded. If there isn't enough evidence, the assistant says so
-        instead of guessing.
-      </p>
-      {msgs.length === 0 && (
-        <div className="chips">
-          {SUGGESTIONS.map(s => <button className="chip" key={s} onClick={() => send(s)}>{s}</button>)}
-        </div>
-      )}
-      {msgs.length > 0 && (
-        <div className="chat">
-          {msgs.map((m, i) => {
-            const sources = passageSources(m.passages)
-            return (
-            <motion.div className={`msgrow ${m.me ? 'me' : 'ai'}`} key={i}
-                        initial={rowInitial} animate={rowShow} transition={rowTransition}>
-              {!m.me && <div className="avatar"><ShieldLogo size={16} /></div>}
-              <div className={`msg ${m.me ? 'me' : 'ai'}`}>
-                {m.me ? m.text : (
-                  <>
-                    <div>{m.direct_answer}</div>
+    <div className="analysissplit">
+      <div className="analysismain">
+        <p className="muted">
+          Answers are grounded only in cited evidence that passed the
+          authenticity filter — nothing here can cite a unit the filter
+          excluded. If there isn't enough evidence, the assistant says so
+          instead of guessing.
+        </p>
+        {msgs.length === 0 && (
+          <div className="chips">
+            {SUGGESTIONS.map(s => <button className="chip" key={s} onClick={() => send(s)}>{s}</button>)}
+          </div>
+        )}
+        {msgs.length > 0 && (
+          <div className="chat">
+            {msgs.map((m, i) => {
+              const sources = passageSources(m.passages)
+              return (
+              <motion.div className={`msgrow ${m.me ? 'me' : 'ai'}`} key={i}
+                          initial={rowInitial} animate={rowShow} transition={rowTransition}>
+                {!m.me && <div className="avatar"><ShieldLogo size={16} /></div>}
+                <div className={`msg ${m.me ? 'me' : 'ai'}`}>
+                  {m.me ? m.text : (
+                    <>
+                      <div>{m.direct_answer}</div>
 
-                    {m.confidence && (
-                      <div className={`confbadge ${m.confidence}`} style={{ marginTop: 9 }}>
-                        <span className="dot" />
-                        {CONFIDENCE_LABEL[m.confidence] || m.confidence}
-                      </div>
-                    )}
-                    {m.confidence_reason && (
-                      <p className="muted" style={{ marginTop: 4, fontSize: 12.5 }}>
-                        {m.confidence_reason}
-                      </p>
-                    )}
+                      {m.confidence && (
+                        <div className={`confbadge ${m.confidence}`} style={{ marginTop: 9 }}>
+                          <span className="dot" />
+                          {CONFIDENCE_LABEL[m.confidence] || m.confidence}
+                        </div>
+                      )}
+                      {m.confidence_reason && (
+                        <p className="muted" style={{ marginTop: 4, fontSize: 12.5 }}>
+                          {m.confidence_reason}
+                        </p>
+                      )}
 
-                    {m.key_findings?.length > 0 && (
-                      <ul className="findings">
-                        {m.key_findings.slice(0, 4).map((f, j) => <li key={j}>{f}</li>)}
-                      </ul>
-                    )}
+                      {m.key_findings?.length > 0 && (
+                        <ul className="findings">
+                          {m.key_findings.slice(0, 4).map((f, j) => <li key={j}>{f}</li>)}
+                        </ul>
+                      )}
 
-                    {m.factor && onFactor && (
-                      <button className="linky" style={{ marginTop: 8, fontSize: 12.5 }}
-                              onClick={() => onFactor(m.factor)}>
-                        evidence behind this →
-                      </button>
-                    )}
-
-                    {(m.limitation || m.evidence_caveat) && (
-                      <p className="caveat" style={{ marginTop: 9, marginBottom: 0 }}>
-                        {[m.limitation, m.evidence_caveat].filter(Boolean).join(' ')}
-                      </p>
-                    )}
-
-                    {sources.length > 0 && (
-                      <p className="muted" style={{ marginTop: 10, fontSize: 12.5,
-                                                      textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                        Sources: {sources.join(' · ')}
-                      </p>
-                    )}
-
-                    {m.passages?.length > 0 && (
-                      <>
-                        <button className="linky" style={{ marginTop: 6, fontSize: 12.5 }}
-                                onClick={() => setOpenEvidence(o => ({ ...o, [i]: !o[i] }))}>
-                          {openEvidence[i] ? 'Hide' : 'View'} supporting evidence ({m.passages.length}) →
+                      {m.factor && onFactor && (
+                        <button className="linky" style={{ marginTop: 8, fontSize: 12.5 }}
+                                onClick={() => onFactor(m.factor)}>
+                          evidence behind this →
                         </button>
-                        {openEvidence[i] && (
-                          <div className="cite">
-                            {m.passages.map((p, j) => (
-                              <div className="quote" key={j}>
-                                <span className="m">
-                                  {p.timestamp ? p.timestamp.slice(0, 10) : 'no date'} · {SOURCE_DISPLAY[p.source] || p.source}
-                                  {' · similarity '}{p.similarity}
-                                  {p.unit_id?.startsWith('http') && <> · <a className="linky"
-                                    href={p.unit_id} target="_blank" rel="noreferrer">source</a></>}
-                                </span>{p.text}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
+                      )}
+
+                      {(m.limitation || m.evidence_caveat) && (
+                        <p className="caveat" style={{ marginTop: 9, marginBottom: 0 }}>
+                          {[m.limitation, m.evidence_caveat].filter(Boolean).join(' ')}
+                        </p>
+                      )}
+
+                      {sources.length > 0 && (
+                        <p className="muted" style={{ marginTop: 10, fontSize: 12.5,
+                                                        textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                          Sources: {sources.join(' · ')}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </motion.div>
+            )})}
+            {busy && (
+              <div className="msgrow ai">
+                <div className="avatar"><ShieldLogo size={16} /></div>
+                <div className="msg ai typing"><span /><span /><span /></div>
               </div>
-            </motion.div>
-          )})}
-          {busy && (
-            <div className="msgrow ai">
-              <div className="avatar"><ShieldLogo size={16} /></div>
-              <div className="msg ai typing"><span /><span /><span /></div>
+            )}
+            <div ref={end} />
+          </div>
+        )}
+        <form className="searchbar" style={{ marginTop: 14 }}
+              onSubmit={e => { e.preventDefault(); send() }}>
+          <input value={q} onChange={e => setQ(e.target.value)}
+                 placeholder="Ask about these reviews…" aria-label="Question" />
+          <button className="primary sendbtn" type="submit" disabled={busy} aria-label="Send">
+            <SendIcon />
+          </button>
+        </form>
+      </div>
+
+      <aside className="evidencerecord">
+        <h3>Evidence record</h3>
+        {lastPassages.length === 0 ? (
+          <p className="muted" style={{ fontSize: 13.5 }}>
+            Ask a question to see the real evidence it was answered from, cited here.
+          </p>
+        ) : lastPassages.map((p, i) => (
+          <div className="recordcard" key={i}>
+            <div className="rowbetween">
+              <span className="tag">#{i + 1}</span>
+              <span className="num">{p.similarity} similarity</span>
             </div>
-          )}
-          <div ref={end} />
-        </div>
-      )}
-      <form className="searchbar" style={{ marginTop: 14 }}
-            onSubmit={e => { e.preventDefault(); send() }}>
-        <input value={q} onChange={e => setQ(e.target.value)}
-               placeholder="Ask about these reviews…" aria-label="Question" />
-        <button className="primary sendbtn" type="submit" disabled={busy} aria-label="Send">
-          <SendIcon />
-        </button>
-      </form>
-    </>
+            <div className="muted" style={{ fontSize: 12, marginTop: 6, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+              {p.timestamp ? p.timestamp.slice(0, 10) : 'no date'} · {SOURCE_DISPLAY[p.source] || p.source}
+            </div>
+            <p style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5 }}>{p.text}</p>
+            {p.unit_id?.startsWith('http') && (
+              <a className="linky" href={p.unit_id} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>
+                source →
+              </a>
+            )}
+          </div>
+        ))}
+      </aside>
+    </div>
   )
 }
 
@@ -508,11 +595,14 @@ function ytAt(url, seconds) {
   return `${url}${sep}t=${Math.max(0, Math.floor(seconds))}s`
 }
 
-// One piece of evidence. A creator's spoken review and a viewer's comment
-// both arrive from YouTube and would otherwise render identically, so the
-// KIND is labelled, and a transcript additionally carries its own audit
-// trail: which passages were used, which were dropped and why, and the
-// creator's own sponsorship disclosure with a link to the moment they said it.
+// One piece of evidence, styled as a "stream" card -- a colored left border
+// reads its status at a glance (credible / excluded), mirroring the
+// factor/sticky-card convention already used elsewhere in this app. A
+// creator's spoken review and a viewer's comment both arrive from YouTube
+// and would otherwise render identically, so the KIND is labelled, and a
+// transcript additionally carries its own audit trail: which passages were
+// used, which were dropped and why, and the creator's own sponsorship
+// disclosure with a link to the moment they said it.
 function EvidenceUnit({ u }) {
   const [openTrail, setOpenTrail] = useState(false)
   const disc = u.sponsorship_disclosure
@@ -531,8 +621,11 @@ function EvidenceUnit({ u }) {
   }
 
   return (
-    <div className="unit">
+    <div className={`unit streamcard ${u.in_credible_subset ? 'credible' : 'excluded'}`}>
       <div className="meta">
+        <span className={`tag ${u.in_credible_subset ? 'ok' : 'off'}`}>
+          {u.in_credible_subset ? 'in credible subset' : 'excluded'}
+        </span>
         <span>{u.timestamp ? u.timestamp.slice(0, 10) : 'no date'}</span>
         <span className="tag">{u.evidence_kind || u.source}</span>
         {u.is_primary === false && <span className="tag off">community</span>}
@@ -597,6 +690,18 @@ function EvidenceUnit({ u }) {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Every unit's source_url is real (see src/collect/*.py -- Amazon,
+          Reddit, Flipkart and YouTube all set it to the actual page), so
+          every card can link straight back to where it came from, not just
+          the YouTube ones that already get a timestamped link above. */}
+      {u.source_url && (
+        <div style={{ marginTop: 10 }}>
+          <a className="linky" href={u.source_url} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>
+            Source →
+          </a>
         </div>
       )}
     </div>
@@ -678,44 +783,177 @@ function SourceWeightTable() {
   )
 }
 
-// The central idea made concrete: not "500 reviews collected" but "500 raw
-// items -> 350 retained -> 210 actually useful -> 5 of 8 aspects covered ->
-// 3 independent platforms". None of these numbers feed the Trust Score
-// (evidence_quality is descriptive, computed alongside the score, not part
-// of it).
-function EvidenceQualityCard({ p, onSeeEvidence }) {
-  const eq = p.evidence_quality
+// The Overview tab's evidence-quality card, restyled as a "matrix" -- a
+// segmented bar for aspect coverage (N of 8 lit up, never invented) and a
+// fill bar for useful-evidence share, both built from real
+// evidence_quality fields (src/api/main.py's _evidence_quality_summary).
+// None of these numbers feed the Trust Score.
+function EvidenceQualityMatrix({ eq, onSeeEvidence }) {
   if (!eq) return null
-
+  const usefulPct = eq.n_relevant ? (eq.n_useful_evidence / eq.n_relevant) * 100 : 0
+  const agreementTone = eq.cross_source_agreement === 'Strong' ? 'ok'
+    : eq.cross_source_agreement === 'Weak' ? 'warn' : 'off'
   return (
-    <div className="card">
-      <h3>Evidence quality</h3>
-      <div className="line" style={{ paddingBottom: 4 }}>
-        <span>Useful evidence: <b>{eq.n_useful_evidence} / {eq.n_relevant}</b></span>
+    <div className="card matrixcard" style={{ margin: 0 }}>
+      <h3>Evidence quality matrix</h3>
+
+      <div className="matrixrow">
+        <div className="rowbetween">
+          <span className="fname">Useful evidence</span>
+          <span className="num">{eq.n_useful_evidence}/{eq.n_relevant}</span>
+        </div>
+        <div className="fbar" style={{ marginTop: 8 }}><i style={{ width: `${usefulPct}%` }} /></div>
       </div>
-      <div className="line" style={{ paddingBottom: 4 }}>
-        <span>Aspect coverage: <b>{eq.aspect_coverage} / {eq.aspect_coverage_total}</b></span>
+
+      <div className="matrixrow">
+        <div className="rowbetween">
+          <span className="fname">Aspect coverage</span>
+          <span className="num">{eq.aspect_coverage}/{eq.aspect_coverage_total}</span>
+        </div>
+        <div className="segmentbar">
+          {Array.from({ length: eq.aspect_coverage_total }).map((_, i) => (
+            <i key={i} className={i < eq.aspect_coverage ? 'on' : ''} />
+          ))}
+        </div>
       </div>
-      <div className="line" style={{ paddingBottom: 4 }}>
-        <span>Sources: <b>{eq.n_platforms ?? '—'}</b></span>
+
+      <div className="matrixrow">
+        <div className="rowbetween">
+          <span className="fname">Sources</span>
+          <span className="num">{eq.n_platforms ?? '—'}</span>
+        </div>
       </div>
-      <div className="line" style={{ paddingBottom: 4 }}>
-        <span>Low-information content: <b>{eq.n_low_information}</b> unit{eq.n_low_information === 1 ? '' : 's'}</span>
+
+      <div className="matrixrow">
+        <div className="rowbetween">
+          <span className="fname">Low-information content</span>
+          <span className="num">{eq.n_low_information} unit{eq.n_low_information === 1 ? '' : 's'}</span>
+        </div>
       </div>
-      <div className="line" style={{ paddingBottom: 4 }}>
-        <span>Cross-source agreement: <b>{eq.cross_source_agreement}</b></span>
+
+      <div className="rowbetween" style={{ marginTop: 16 }}>
+        <span className="fname">Cross-source agreement</span>
+        <span className={`tag ${agreementTone}`}>{eq.cross_source_agreement}</span>
       </div>
-      <p className="caveat" style={{ marginTop: 10 }}>
+
+      <p className="caveat" style={{ marginTop: 14 }}>
         Evidence Quality describes the strength of the available evidence,
         not the quality of the product itself. "Useful" means the evidence
         says something checkable ("battery lasts about 8 hours"), not just a
-        bare rating ("Five Stars, excellent") — both are genuine, but only
-        one tells you anything.
+        bare rating ("Five Stars, excellent").
       </p>
       <button className="linky" style={{ marginTop: 4, fontSize: 12.5 }}
               onClick={onSeeEvidence}>
         See the underlying evidence →
       </button>
+    </div>
+  )
+}
+
+// The Evidence tab's per-source raw -> retained -> excluded breakdown, as a
+// funnel: one two-tone bar per platform (retained share filled, the rest is
+// what got excluded), built from per_source_raw/per_source -- see
+// src/api/main.py's _product_payload docstring on why "excluded" is always
+// raw-minus-retained rather than a separately tracked number.
+function SourceFunnel({ p }) {
+  const sources = Object.keys({ ...p.per_source_raw, ...p.per_source })
+  if (!sources.length) return null
+  return (
+    <div className="card" style={{ margin: 0 }}>
+      <div className="rowbetween">
+        <h3>Source funnel</h3>
+        <span className="tag ok">live</span>
+      </div>
+      {sources.map(s => {
+        const raw = p.per_source_raw?.[s] ?? 0
+        const retained = p.per_source?.[s] ?? 0
+        const excluded = Math.max(0, raw - retained)
+        const retainedPct = raw ? (retained / raw) * 100 : 0
+        return (
+          <div className="funnelrow" key={s}>
+            <div className="rowbetween">
+              <span className="fname">{SOURCE_DISPLAY[s] || s}</span>
+              <span className="num">{raw} raw</span>
+            </div>
+            <div className="funnelbar"><i style={{ width: `${retainedPct}%` }} /></div>
+            <div className="rowbetween" style={{ marginTop: 4 }}>
+              <span className="muted" style={{ fontSize: 12.5 }}>{retained} retained</span>
+              <span className="muted" style={{ fontSize: 12.5 }}>{excluded} excluded</span>
+            </div>
+          </div>
+        )
+      })}
+      <p className="muted" style={{ marginTop: 14, fontSize: 12.5 }}>
+        Reddit is collected live through Agent Reach/OpenCLI, not Reddit's
+        official Data API (which returned HTTP 403 to our research
+        user-agent). Every assessment collects fresh — nothing is reused
+        from a prior view of this or any other product.
+      </p>
+    </div>
+  )
+}
+
+// A sub-score row on Analysis, next to the main gauge -- inspired by
+// buyhatke.com's "Expert Analysis / Sentiment / Popularity" mini-numbers
+// under its own AI Score. Unlike theirs, these three slots aren't fixed
+// categories: they're whichever REAL factors contributed most to this
+// product's score (the same `shown` array the Evidence tab sorts by
+// contribution), so a product missing a factor never shows a fabricated
+// number for it -- the row is just shorter instead.
+function QuickFactors({ factors }) {
+  if (!factors.length) return null
+  return (
+    <div className="quickfactors">
+      {factors.slice(0, 3).map(f => (
+        <div className="quickfactor" key={f.key}>
+          <div className="quickfactorval">{Math.round(f.value * 100)}%</div>
+          <div className="quickfactorlabel">{f.name}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Evidence tab's factor display -- a card grid (real names, real 0-100%
+// values, real one-line meanings, real weight*value=contribution math)
+// replacing the old single-column table with something closer to the
+// reference mockups' "Analytical Factors" cards -- still every number is
+// real (src/trust/factors.py output via the API), never a placeholder like
+// "Bias Indication 42%".
+function AnalyticalFactors({ shown, gone, onFactor }) {
+  const maxc = Math.max(...shown.map(f => f.contribution), 1)
+  return (
+    <div className="card" style={{ margin: 0 }}>
+      <div className="rowbetween">
+        <h3>Analytical factors</h3>
+        <span className="muted">weight × value sums to the score</span>
+      </div>
+      <div className="factorcellgrid">
+        {shown.map(f => (
+          <div className="factorcell" key={f.key}>
+            <div className="rowbetween">
+              <span className="fname"><span className="fkey">{f.key}</span> {f.name}</span>
+              <span className="num" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                {Math.round(f.value * 100)}%
+              </span>
+            </div>
+            <div className="fbar" style={{ marginTop: 8 }}>
+              <i style={{ width: `${(f.contribution / maxc) * 100}%` }} />
+            </div>
+            {f.meaning && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>{f.meaning}</div>}
+            <div className="rowbetween" style={{ marginTop: 10 }}>
+              <span className="num">{f.value.toFixed(3)} × {f.weight.toFixed(2)} = {f.contribution.toFixed(2)}</span>
+              <button className="linky" style={{ fontSize: 12 }} onClick={() => onFactor(f.key)}>evidence →</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {gone.length > 0 && (
+        <p className="muted" style={{ marginTop: 14 }}>
+          Not computable for this product, weights renormalised:{' '}
+          {gone.map(f => <span className="tag off" key={f.key} style={{ marginRight: 6 }}>{f.key} {f.name}</span>)}
+        </p>
+      )}
     </div>
   )
 }
@@ -741,7 +979,125 @@ function Units({ productId, title, factor }) {
   )
 }
 
-const TABS = ['Overview', 'Evidence', 'Chat', 'Recommendations', 'Sources', 'Model Validation']
+// A video's id lives only inside `source_url` ("watch?v=<id>") -- there is
+// no separate video_id field on the unit (see src/collect/youtube_transcript.py's
+// own video_ids_by_product, which recovers it the same way to avoid a second
+// place for the same fact to disagree). Matches an 11-character YouTube id.
+function extractVideoId(url) {
+  const m = /[?&]v=([\w-]{11})/.exec(url || '')
+  return m ? m[1] : null
+}
+
+// Collapse the unit list down to one row per distinct video -- a transcript
+// unit and however many comment units share a video are otherwise three
+// separate rows citing the same source_url. `video_sponsored` and
+// `sponsorship_disclosure` are real fields already returned by /units (see
+// src/api/main.py's product_units); nothing here is inferred or fabricated.
+function groupYouTubeUnits(units) {
+  const map = new Map()
+  for (const u of units) {
+    if (u.source !== 'youtube' && u.source !== 'youtube_transcript') continue
+    const vid = extractVideoId(u.source_url)
+    if (!vid) continue
+    if (!map.has(vid)) {
+      map.set(vid, { vid, url: `https://www.youtube.com/watch?v=${vid}`,
+                     hasTranscript: false, nComments: 0, sponsored: false, disclosure: null })
+    }
+    const g = map.get(vid)
+    if (u.source === 'youtube_transcript') {
+      g.hasTranscript = true
+      if (u.sponsorship_disclosure) g.disclosure = u.sponsorship_disclosure
+    } else {
+      g.nComments += 1
+    }
+    if (u.video_sponsored) g.sponsored = true
+  }
+  return Array.from(map.values())
+}
+
+// YouTube's own oEmbed endpoint -- public, no API key, CORS-enabled, meant
+// exactly for showing a video's title next to a link to it. Never used to
+// fetch content, only the title; if it fails (private/deleted video, or the
+// request is blocked) this falls back to a plain "YouTube video" label
+// rather than a broken UI.
+function VideoTitle({ videoId }) {
+  const [title, setTitle] = useState(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let ok = true
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}`
+    fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`)
+      .then(r => { if (!r.ok) throw new Error('oembed failed'); return r.json() })
+      .then(d => ok && setTitle(d.title))
+      .catch(() => ok && setFailed(true))
+    return () => { ok = false }
+  }, [videoId])
+  if (title) return <>{title}</>
+  return <span className="muted">{failed ? `YouTube video (${videoId})` : 'Loading title…'}</span>
+}
+
+// The Evidence tab's video listing -- every YouTube video whose transcript
+// or comments became evidence for this product, each with a direct link so
+// the claim can be checked at the source rather than taken on trust. Fetches
+// the FULL unfiltered unit set (no `factor`) since this is about what was
+// collected, not what one factor consumed.
+function YouTubeSources({ productId, title }) {
+  const [videos, setVideos] = useState(null)
+  useEffect(() => {
+    let ok = true; setVideos(null)
+    fetch(`/api/product/${productId}/units?title=${encodeURIComponent(title)}&limit=300`)
+      .then(r => r.json())
+      .then(d => ok && setVideos(groupYouTubeUnits(d.units)))
+    return () => { ok = false }
+  }, [productId, title])
+
+  if (!videos || videos.length === 0) return null
+
+  return (
+    <div className="card">
+      <div className="rowbetween">
+        <h3>YouTube videos used as evidence</h3>
+        <span className="muted">{videos.length} video{videos.length === 1 ? '' : 's'}</span>
+      </div>
+      <p className="muted" style={{ fontSize: 12.5, marginBottom: 14 }}>
+        Every video whose transcript or comments were collected as evidence
+        for this product — open any of them to check the source yourself.
+      </p>
+      <div className="videogrid">
+        {videos.map(v => (
+          <div className="videocard" key={v.vid}>
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 10, lineHeight: 1.4 }}>
+              <VideoTitle videoId={v.vid} />
+            </div>
+            <div className="stack" style={{ marginBottom: 12 }}>
+              {v.hasTranscript && <span className="tag ok">creator review used</span>}
+              {v.nComments > 0 && (
+                <span className="tag off">{v.nComments} comment{v.nComments === 1 ? '' : 's'} used</span>
+              )}
+              {v.sponsored && v.disclosure && <span className="tag warn">sponsored · disclosed</span>}
+              {v.sponsored && !v.disclosure && <span className="tag warn">sponsored · not disclosed</span>}
+            </div>
+            <a className="linky" href={v.url} target="_blank" rel="noreferrer">
+              ▶ Watch on YouTube →
+            </a>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Four navbar sections (2026-09-01 restructure, per the user's own spec):
+// Analysis (trust score + overall sentiment + AI summary -- what used to be
+// "Overview"), Chat (the RAG chat, split back out under its own name),
+// Evidence (the factor-level breakdown and the raw unit stream), Sources
+// (the source funnel + every YouTube video, each with a direct link -- the
+// "access the evidence" section). "Model Validation" renders as a fifth
+// pill in the same navbar (see Assessment's `[...TABS, 'Model Validation']`)
+// rather than mixed into this list, so its own conditional stays separate
+// below. See DASHBOARD_DESIGN_BRIEF.md for the full real-field inventory
+// behind every card these render.
+const TABS = ['Analysis', 'Chat', 'Evidence', 'Sources']
 
 const LIVE_STAGE_KEYS = ['reddit', 'amazon_in', 'youtube']
 
@@ -832,7 +1188,7 @@ function CompareSection({ productId, onPick }) {
   }, [productId])
 
   return (
-    <div className="card" style={{ marginTop: 20 }}>
+    <div className="card">
       <h3>Compare with products you checked</h3>
       <p className="muted" style={{ fontSize: 12.5 }}>
         Only products you looked up in this session — not a search across the market.
@@ -894,6 +1250,17 @@ const COMPONENT_VALIDATION = [
   },
 ]
 
+// The real 4-stage pipeline this system actually runs (collect_live_units
+// -> credible_subset -> compute_all_factors -> _weighted_sum), shown as a
+// diagram -- inspired by the reference mockups' generic "Collect / Filter /
+// Factor / Combine" rationale card, filled with what THIS system does.
+const PIPELINE_STAGES = [
+  { n: '01', name: 'Collect', body: 'Amazon.in, Reddit and YouTube (comments + creator transcripts), live, every single request — nothing cached or reused across products.' },
+  { n: '02', name: 'Filter', body: 'Drop units flagged as fabricated, promotional, or off-topic. Absence of a signal is kept, never treated as evidence of fakery.' },
+  { n: '03', name: 'Factor', body: 'Compute the 6 independent factors (authenticity, credibility, sponsorship, cross-platform agreement, timing, sufficiency) on the surviving evidence.' },
+  { n: '04', name: 'Combine', body: 'A weighted sum becomes the Trust Score; a 2,000-iteration bootstrap gives its confidence range. Below a floor of credible evidence, the system refuses to score at all.' },
+]
+
 const SYSTEM_DESIGN_CHECKS = [
   {
     name: 'Refusal gates', status: 'Descriptive',
@@ -922,13 +1289,15 @@ const FUTURE_VALIDATION_PLAN = [
   'Error analysis on any large disagreements, published alongside the result either way',
 ]
 
-const STATUS_TONE = { Validated: 'ok', Experimental: 'warn', Descriptive: 'off', 'Pending validation': 'pending' }
+const STATUS_TONE = { Validated: 'ok', Experimental: 'warn', Descriptive: 'off',
+                       'Pending validation': 'pending', Pending: 'pending',
+                       'Validated (partial)': 'warn' }
 
 function StatusTag({ status }) {
   return <span className={`tag ${STATUS_TONE[status] || 'off'}`}>{status}</span>
 }
 
-// The new informativeness tiers, shown with their real dev-set numbers,
+// The informativeness tiers, shown with their real dev-set numbers,
 // explicitly labelled as a development-set evaluation -- not claimed as
 // production-validated, because it hasn't been.
 function InformativenessExplainer() {
@@ -960,13 +1329,12 @@ function Assessment({ productId, title, onBack, onPick }) {
   const [p, setP] = useState(null)
   const [err, setErr] = useState(null)
   const [stages, setStages] = useState({})
-  const [tab, setTab] = useState('Overview')
+  const [tab, setTab] = useState('Analysis')
   const [factor, setFactor] = useState(null)
   const [pendingQuestion, setPendingQuestion] = useState(null)
-  const reducedMotion = useReducedMotion()
 
   useEffect(() => {
-    setP(null); setErr(null); setStages({}); setTab('Overview')
+    setP(null); setErr(null); setStages({}); setTab('Analysis')
     let done = false
     const es = new EventSource(
       `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`)
@@ -984,14 +1352,46 @@ function Assessment({ productId, title, onBack, onPick }) {
     return () => { done = true; es.close() }
   }, [productId, title])
 
-  if (err) return <div className="card fade"><p className="bad">{err}</p>
-    <button className="ghost" onClick={onBack}>← back</button></div>
-  if (!p) return <AnalysisProgress stages={stages} />
+  if (err) return (
+    <>
+      <TopBrand onBack={onBack} />
+      <div className="wrap">
+        <div className="card fade"><p className="bad">{err}</p>
+          <button className="ghost" onClick={onBack}>← back</button></div>
+      </div>
+    </>
+  )
+  if (!p) return (
+    <>
+      <TopBrand onBack={onBack} />
+      <div className="wrap"><AnalysisProgress stages={stages} /></div>
+    </>
+  )
+
+  if (p.refused) return (
+    <>
+      <TopBrand onBack={onBack} />
+      <div className="wrap">
+        <div className="prodhead">
+          <button className="ghost" onClick={onBack}>←</button>
+          <h1 style={{ fontSize: 28 }}>{p.title || p.product_id}</h1>
+        </div>
+        <div className="card fade">
+          <h2 style={{ color: 'var(--text-secondary)' }}>Insufficient evidence</h2>
+          <p>{p.refusal_reason}</p>
+          <p className="muted">
+            The system declines to score rather than guess when there is too
+            little credible evidence to trust a number — a deliberate design
+            choice, not a fallback for a broken pipeline.
+          </p>
+        </div>
+      </div>
+    </>
+  )
 
   const shown = p.factors.filter(f => f.available)
     .sort((a, b) => b.contribution - a.contribution)
   const gone = p.factors.filter(f => !f.available)
-  const maxc = Math.max(...shown.map(f => f.contribution), 1)
   const ciw = p.confidence_interval
     ? p.confidence_interval[1] - p.confidence_interval[0] : null
 
@@ -1001,320 +1401,151 @@ function Assessment({ productId, title, onBack, onPick }) {
   const nSources = p.evidence_quality?.n_platforms ?? Object.keys(p.per_source || {}).length
 
   return (
-    <div className="fade">
-      <div className="prodhead">
-        <button className="ghost" onClick={onBack}>←</button>
-        <div>
-          <div className="stack" style={{ marginBottom: 8 }}>
-            {p.category && <span className="tag">{p.category}</span>}
-            {p.brand && <span className="tag off">{p.brand}</span>}
-            {p.price != null && (
-              <span className="tag">
-                {p.price_currency === 'USD' ? '$' : ''}{p.price.toFixed(2)}
-              </span>
-            )}
-          </div>
-          <h1 style={{ fontSize: 30 }}>{p.title || p.product_id}</h1>
-          <div className="stack" style={{ marginTop: 12, alignItems: 'center' }}>
-            <span className="muted">Evidence collected:</span>
-            <span className="tag">{p.n_total} raw units</span>
-            <span className="tag">{p.n_credible} relevant units</span>
-            <span className="tag">{nSources} sources</span>
-            {p.single_source && <span className="tag warn">single source</span>}
-          </div>
-        </div>
+    <div className="dashshell fade">
+      <div className="tabbar">
+        <button className="brand" onClick={onBack}>
+          <ShieldLogo size={24} /><span>Truthified AI</span>
+        </button>
+
+        {/* Logo + nav sharing one bar -- plain CSS highlights, no animation:
+            the active tab gets a static yellow background (.pillnavitem.on
+            in index.css) and any other item gets a static grey one on
+            :hover. No JS-driven transition, no shared-element pill. */}
+        <nav className="pillnav">
+          {[...TABS, 'Model Validation'].map(t => (
+            <button key={t} className={`pillnavitem ${tab === t ? 'on' : ''}`}
+                    onClick={() => { setTab(t); setFactor(null) }}>
+              <span className="pillnavlabel">{t}</span>
+            </button>
+          ))}
+        </nav>
+
       </div>
 
-      <div className="tabs">
-        {TABS.map(t => (
-          <button key={t} className={`tab ${tab === t ? 'on' : ''}`}
-                  onClick={() => { setTab(t); setFactor(null) }}>
-            {t}
-            {tab === t && (
-              <motion.div className="tabline" layoutId="tabline"
-                          transition={reducedMotion ? { duration: 0 }
-                            : { type: 'spring', damping: 1, stiffness: 220, mass: 0.7 }} />
-            )}
+      {/* A second, quieter row below the actual nav bar -- status/help in
+          the left corner, the New Search action in the right corner --
+          rather than crowding them into the same row as the tabs. */}
+      <div className="tabbarsub">
+        <div className="tabbarstatus">
+          <span className="statusdot" />
+          <span className="statussub">Live</span>
+          <button className="linky tabbarlink" onClick={onBack}>
+            Check how our system works ↗
           </button>
-        ))}
+        </div>
+        <button className="primary" onClick={onBack}>New search</button>
       </div>
 
-      {tab === 'Overview' && (p.refused ? (
-        <div className="card">
-          <h2 style={{ color: 'var(--text-secondary)' }}>Insufficient evidence</h2>
-          <p>{p.refusal_reason}</p>
-          <p className="muted">
-            The system declines to score rather than guess when there is too
-            little credible evidence to trust a number — a deliberate design
-            choice, not a fallback for a broken pipeline.
-          </p>
+      <div className="dashmain">
+        <div className="prodhead">
+          <button className="ghost" onClick={onBack}>←</button>
+          <div className="prodheadmain">
+            <div className="stack" style={{ marginBottom: 8 }}>
+              {p.category && <span className="tag">{p.category}</span>}
+              {p.brand && <span className="tag off">{p.brand}</span>}
+              {p.price != null && (
+                <span className="tag">
+                  {p.price_currency === 'USD' ? '$' : ''}{p.price.toFixed(2)}
+                </span>
+              )}
+            </div>
+            <h1 style={{ fontSize: 30 }}>{p.title || p.product_id}</h1>
+            <div className="stack" style={{ marginTop: 12, alignItems: 'center' }}>
+              <span className="muted">Evidence collected:</span>
+              <span className="tag">{p.n_total} raw units</span>
+              <span className="tag">{p.n_credible} relevant units</span>
+              <span className="tag">{nSources} sources</span>
+              {p.single_source && <span className="tag warn">single source</span>}
+            </div>
+          </div>
+
+          {/* The score, right next to the price/title -- moved up from
+              inside the Analysis tab (per buyhatke.com's placement of its
+              AI Score card beside the price/CTA) so it's visible on every
+              tab, not just when Analysis happens to be open. Clicking it
+              jumps to Analysis, which still has the full breakdown -- this
+              is a peek, not a duplicate of that card's content. */}
+          {tab !== 'Analysis' && (
+            <button className="scorepeek" onClick={() => { setTab('Analysis'); setFactor(null) }}>
+              <ScoreGauge value={p.display_number ? p.trust_score : null} size={64} />
+              <div className="scorepeektext">
+                <div className="scorepeeknum">
+                  <span className={BANDS[p.band] || ''}>{p.display_number ? Math.round(p.trust_score) : '—'}</span>
+                  <span className="muted">/100</span>
+                </div>
+                <div className="scorepeekband">{p.band}</div>
+              </div>
+            </button>
+          )}
         </div>
-      ) : (
-        <>
-          {/* EVIDENCE ASSESSMENT -- the plain-language read: a score, a
-              band, ONE sentence about the evidence (never the product),
-              then up to four reasons in plain English. No factor codes, no
-              raw values, no rho. */}
-          <div className="card">
-            <div className="label">Evidence assessment</div>
-            <div className="scorerow" style={{ marginTop: 10 }}>
-              <span className={`score ${BANDS[p.band] || ''}`}>
-                {p.display_number ? Math.round(p.trust_score) : '—'}
-              </span>
-              <span className="muted">/ 100</span>
-            </div>
-            <div className="bandtag" style={{ marginTop: 10, display: 'inline-block' }}>{p.band}</div>
-            <p style={{ marginTop: 16 }}>
-              The available review evidence is {BAND_ADJECTIVE[p.band] || 'of uncertain strength'}.
-            </p>
 
-            {whyPoints.length > 0 && (
-              <>
-                <h3 style={{ marginTop: 18 }}>Why?</h3>
-                {whyPoints.map((w, i) => (
-                  <div className="line" key={i} style={{ paddingBottom: 4 }}>
-                    <span className={w.tone}>{w.icon}</span>
-                    <span>{w.text}</span>
-                  </div>
-                ))}
-                <button className="linky" style={{ marginTop: 8, fontSize: 12.5 }}
-                        onClick={() => setTab('Evidence')}>
-                  See the full evidence breakdown →
-                </button>
-              </>
-            )}
-          </div>
-
-          <EvidenceQualityCard p={p} onSeeEvidence={() => setTab('Evidence')} />
-
-          {/* TRUST SCORE / EVIDENCE TRUST -- kept as its own card (ring +
-              certainty) since a reader comparing it to the star rating
-              they already saw is legitimate; the jargon (rho, bootstrap)
-              stays on Model Validation. */}
-          <div className="cards3">
-            <div className="card" style={{ margin: 0, textAlign: 'center' }}>
-              <div className="label">Evidence trust</div>
-              <div style={{ display: 'flex', justifyContent: 'center', margin: '14px 0' }}>
-                <ScoreRing value={p.display_number ? p.trust_score : null} band={p.band} />
-              </div>
-              <div style={{ fontWeight: 700, textTransform: 'uppercase', fontSize: 15 }}>
-                {BAND_EVIDENCE_PHRASE[p.band] || p.band}
-              </div>
-              <p className="caveat" style={{ marginTop: 12, textAlign: 'left' }}>
-                This score summarizes the credibility, consistency and
-                sufficiency of the available evidence. It does not predict
-                product quality.
-              </p>
-              <div className="muted" style={{ marginTop: 4, fontSize: 12.5 }}>
-                {p.n_credible}/{p.n_total} credible units
-                {(p.n_excluded_fabrication || p.n_excluded_promotion || p.n_excluded_irrelevant) ? (
-                  <> · {p.n_total - p.n_credible} excluded ({[
-                      p.n_excluded_fabrication ? `${p.n_excluded_fabrication} likely fabricated` : null,
-                      p.n_excluded_promotion ? `${p.n_excluded_promotion} likely promotional` : null,
-                      p.n_excluded_irrelevant ? `${p.n_excluded_irrelevant} not about the product` : null,
-                    ].filter(Boolean).join(', ')})</>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="card" style={{ margin: 0 }}>
-              <div className="label">Platform star rating</div>
-              {p.platform_rating != null ? (
-                <>
-                  <div className="score" style={{ fontSize: 40, marginTop: 10 }}>
-                    {p.platform_rating.toFixed(1)}<span className="muted"
-                      style={{ fontSize: 18 }}> / 5</span>
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    {p.platform_rating_count?.toLocaleString()} ratings
-                  </div>
-                </>
-              ) : (
-                <div className="muted" style={{ marginTop: 14 }}>
-                  Not published for this product.
-                </div>
-              )}
-              <button className="linky" style={{ marginTop: 14, fontSize: 12.5 }}
-                      onClick={() => setTab('Model Validation')}>
-                how this compares to our score →
-              </button>
-            </div>
-
-            <div className="card" style={{ margin: 0 }}>
-              <div className="label">How certain is this?</div>
-              {ciw != null ? (
-                <>
-                  <div className="score" style={{ fontSize: 34, marginTop: 10 }}>
-                    ±{(ciw / 2).toFixed(1)}
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Range: {p.confidence_interval[0].toFixed(1)}–{p.confidence_interval[1].toFixed(1)}
-                  </div>
-                </>
-              ) : <div className="muted" style={{ marginTop: 14 }}>Not computed.</div>}
-              <button className="linky" style={{ marginTop: 14, fontSize: 12.5 }}
-                      onClick={() => setTab('Model Validation')}>
-                what this range means →
-              </button>
-            </div>
-          </div>
-
-          <AiSummary productId={productId} title={title} refused={p.refused} />
-
-          {/* SENTIMENT -- overall percentages, then a one-word-per-aspect
-              read. Full bars and per-source breakdowns moved to Evidence. */}
-          {(p.sentiment.positive + p.sentiment.neutral + p.sentiment.negative) > 0 && (
-            <div className="card">
-              <div className="rowbetween">
-                <h3>Overall sentiment</h3>
-                <span className="muted">not a quality score — see Evidence Trust for that</span>
-              </div>
-              <SentimentBar dist={p.sentiment} />
-              <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>
-                {Math.round(p.sentiment.positive * 100)}% Positive ·{' '}
-                {Math.round(p.sentiment.neutral * 100)}% Neutral ·{' '}
-                {Math.round(p.sentiment.negative * 100)}% Negative
-              </div>
-              {p.aspects?.length > 0 && (
-                <div style={{ marginTop: 18 }}>
-                  <div className="label" style={{ marginBottom: 6 }}>By feature</div>
-                  <AspectChips aspects={p.aspects} />
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="card">
-            <h3>Ask Truthified AI</h3>
-            <p className="muted">
-              Answers are grounded only in cited reviews that passed the authenticity filter.
-            </p>
-            <div className="chips" style={{ marginTop: 10 }}>
-              {SUGGESTIONS.map(s => (
-                <button className="chip" key={s}
-                        onClick={() => { setPendingQuestion(s); setTab('Chat') }}>{s}</button>
-              ))}
-            </div>
-            <form className="searchbar" style={{ marginTop: 14 }}
-                  onSubmit={e => {
-                    e.preventDefault()
-                    const val = e.target.elements.q.value.trim()
-                    if (!val) return
-                    setPendingQuestion(val); setTab('Chat')
-                  }}>
-              <input name="q" placeholder="Ask about these reviews…" aria-label="Question" />
-              <button className="primary sendbtn" type="submit" aria-label="Send"><SendIcon /></button>
-            </form>
-          </div>
-        </>
-      ))}
-
-      {tab === 'Evidence' && (
-        <>
-          {shown.length > 0 && (
-            <div className="card">
-              <div className="label">Why this score</div>
-              <p style={{ marginTop: 8 }}>{scoreSummary(p, shown, strengths, concerns)}</p>
-            </div>
-          )}
-
-          <div className="split">
-            <div className="card" style={{ margin: 0 }}>
-              <h3 style={{ color: 'var(--tertiary)' }}>Strongest factors</h3>
-              {strengths.length === 0 && <p className="muted">No factor scores above 0.65.</p>}
-              {strengths.map(f => (
-                <div key={f.key} style={{ marginBottom: 6 }}>
-                  <div className="line" style={{ paddingBottom: 0 }}>
-                    <span className="ok">✓</span>
-                    <span><b>{f.name}</b> — {f.value.toFixed(2)}</span>
-                  </div>
-                  {f.meaning && <div className="muted" style={{ fontSize: 12.5, marginLeft: 24 }}>{f.meaning}</div>}
-                </div>
-              ))}
-              <h3 style={{ color: 'var(--danger)', marginTop: 20 }}>Areas of concern</h3>
-              {concerns.length === 0 && <p className="muted">No factor scores below 0.45.</p>}
-              {concerns.map(f => (
-                <div key={f.key} style={{ marginBottom: 6 }}>
-                  <div className="line" style={{ paddingBottom: 0 }}>
-                    <span className="no">✕</span>
-                    <span><b>{f.name}</b> — {f.value.toFixed(2)}</span>
-                  </div>
-                  {f.meaning && <div className="muted" style={{ fontSize: 12.5, marginLeft: 24 }}>{f.meaning}</div>}
-                </div>
-              ))}
-              <p className="muted" style={{ marginTop: 16, fontSize: 12.5 }}>
-                These describe the <b>evidence</b>, not the product's features.
-              </p>
-            </div>
-
-            <div className="card" style={{ margin: 0 }}>
-              <div className="rowbetween">
-                <h3>Factor breakdown</h3>
-                <span className="muted">sums to the score</span>
-              </div>
-              {shown.map(f => (
-                <div className="frow" key={f.key}>
+        {tab === 'Analysis' && (
+          <>
+            <div className="cards2">
+              <div className="card" style={{ margin: 0 }}>
+                <div className="label">Evidence assessment</div>
+                <div style={{ display: 'flex', gap: 24, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+                  <ScoreGauge value={p.display_number ? p.trust_score : null} />
                   <div>
-                    <div className="fname"><span className="fkey">{f.key}</span> {f.name}</div>
-                    {f.meaning && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{f.meaning}</div>}
-                    <div className="fbar" style={{ marginTop: 8 }}>
-                      <i style={{ width: `${(f.contribution / maxc) * 100}%` }} />
+                    <div className="scorerow">
+                      <span className={`score ${BANDS[p.band] || ''}`}>
+                        {p.display_number ? Math.round(p.trust_score) : '—'}
+                      </span>
+                      <span className="muted">/ 100</span>
                     </div>
-                  </div>
-                  <div className="num">{f.value.toFixed(3)} × {f.weight.toFixed(2)}</div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div className="num" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                      {f.contribution.toFixed(2)}
-                    </div>
-                    <button className="linky" style={{ fontSize: 12.5 }}
-                            onClick={() => setFactor(f.key)}>
-                      evidence →
-                    </button>
+                    <div className="bandtag" style={{ marginTop: 10, display: 'inline-block' }}>{p.band}</div>
                   </div>
                 </div>
-              ))}
-              {gone.length > 0 && (
-                <p className="muted" style={{ marginTop: 12 }}>
-                  Dropped here, weights renormalised:{' '}
-                  {gone.map(f => <span className="tag off" key={f.key}
-                    style={{ marginRight: 6 }}>{f.key}</span>)}
+
+                <QuickFactors factors={shown} />
+
+                <p style={{ marginTop: 16 }}>
+                  The available review evidence is {BAND_ADJECTIVE[p.band] || 'of uncertain strength'}.
                 </p>
-              )}
+                <p className="caveat" style={{ marginTop: 10 }}>
+                  This score summarizes the credibility, consistency and
+                  sufficiency of the available evidence. It does not predict
+                  product quality.
+                </p>
+
+                {whyPoints.length > 0 && (
+                  <>
+                    <h3 style={{ marginTop: 18 }}>Why?</h3>
+                    {whyPoints.map((w, i) => (
+                      <div className="line" key={i} style={{ paddingBottom: 4 }}>
+                        <span className={w.tone}>{w.icon}</span>
+                        <span>{w.text}</span>
+                      </div>
+                    ))}
+                    <button className="linky" style={{ marginTop: 8, fontSize: 12.5 }}
+                            onClick={() => setTab('Evidence')}>
+                      See the full evidence breakdown →
+                    </button>
+                  </>
+                )}
+
+                <div className="rowbetween" style={{ marginTop: 18, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
+                  <span className="muted" style={{ fontSize: 12.5 }}>
+                    Platform rating: {p.platform_rating != null ? `${p.platform_rating.toFixed(1)} / 5` : 'Not published'}
+                  </span>
+                  <span className="muted" style={{ fontSize: 12.5 }}>
+                    {ciw != null
+                      ? <>Range: {p.confidence_interval[0].toFixed(1)}–{p.confidence_interval[1].toFixed(1)} (±{(ciw / 2).toFixed(1)})</>
+                      : 'Range: not computed'}
+                  </span>
+                </div>
+                <button className="linky" style={{ marginTop: 8, fontSize: 12.5 }}
+                        onClick={() => setTab('Model Validation')}>
+                  what these mean →
+                </button>
+              </div>
+
+              <EvidenceQualityMatrix eq={p.evidence_quality} onSeeEvidence={() => setTab('Evidence')} />
             </div>
-          </div>
 
-          <FeatureSentiment aspects={p.aspects} caveat={p.aspects_caveat_short} />
-
-          <div className="card">
-            <div className="rowbetween">
-              <h3>Evidence{factor && <> behind <span className="fkey">{factor}</span></>}</h3>
-              {factor && <button className="ghost" onClick={() => setFactor(null)}>show all</button>}
-            </div>
-            <Units productId={productId} title={title} factor={factor} />
-          </div>
-        </>
-      )}
-
-      {tab === 'Chat' && (
-        <div className="card">
-          <h3>Ask about this evidence</h3>
-          {p.refused
-            ? <p className="muted">No credible evidence base to answer from.</p>
-            : <Chat productId={productId} title={title}
-                     onFactor={k => { setFactor(k); setTab('Evidence') }}
-                     initialQuestion={pendingQuestion}
-                     onConsumedInitial={() => setPendingQuestion(null)} />}
-        </div>
-      )}
-
-      {tab === 'Recommendations' && (
-        <div className="card">
-          <h3>Recommendation</h3>
-          <p className="muted" style={{ marginTop: -8, marginBottom: 14 }}>Based on the available evidence</p>
-          {p.refused ? (
-            <p className="muted">No verdict without enough credible evidence to score in the first place.</p>
-          ) : (
-            <>
+            <div className="card">
+              <h3>Recommendation</h3>
+              <p className="muted" style={{ marginTop: -8, marginBottom: 14 }}>Based on the available evidence</p>
               <div className="line">
                 <span className={VERDICT_STYLE[p.verdict]?.tone || 'no'}>
                   {VERDICT_STYLE[p.verdict]?.icon || '✕'}
@@ -1322,144 +1553,227 @@ function Assessment({ productId, title, onBack, onPick }) {
                 <span><b>{p.verdict}</b></span>
               </div>
               <p className="muted" style={{ marginTop: 10, fontSize: 12.5 }}>{p.verdict_note}</p>
+            </div>
 
-              {whyPoints.length > 0 && (
-                <>
-                  <h3 style={{ marginTop: 22, fontSize: 15.5 }}>Main reasons</h3>
-                  {whyPoints.map((w, i) => (
-                    <div className="line" key={i} style={{ paddingBottom: 4 }}>
-                      <span className={w.tone}>{w.icon}</span>
-                      <span>{w.text}</span>
-                    </div>
-                  ))}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
+            <AiSummary productId={productId} title={title} refused={p.refused} />
 
-      {tab === 'Recommendations' && (
-        <CompareSection productId={productId} onPick={onPick} />
-      )}
-
-      {tab === 'Sources' && (
-        <div className="card">
-          <h3>Where the evidence came from</h3>
-          {Object.keys({ ...p.per_source_raw, ...p.per_source }).map(s => {
-            const raw = p.per_source_raw?.[s] ?? 0
-            const retained = p.per_source?.[s] ?? 0
-            const excluded = Math.max(0, raw - retained)
-            return (
-              <div className="frow" key={s}>
-                <div className="fname">{s}</div>
-                <div className="num">{raw} raw</div>
-                <div style={{ textAlign: 'right' }}>
-                  <div className="num">{retained} retained</div>
-                  <div className="muted" style={{ fontSize: 12 }}>{excluded} excluded</div>
+            {(p.sentiment.positive + p.sentiment.neutral + p.sentiment.negative) > 0 && (
+              <div className="card">
+                <div className="rowbetween">
+                  <h3>Overall sentiment</h3>
+                  <span className="muted">not a quality score — see Evidence Assessment for that</span>
                 </div>
+                <SentimentBar dist={p.sentiment} />
+                <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>
+                  {Math.round(p.sentiment.positive * 100)}% Positive ·{' '}
+                  {Math.round(p.sentiment.neutral * 100)}% Neutral ·{' '}
+                  {Math.round(p.sentiment.negative * 100)}% Negative
+                </div>
+                {p.aspects?.length > 0 && (
+                  <div style={{ marginTop: 18 }}>
+                    <div className="label" style={{ marginBottom: 6 }}>By feature</div>
+                    <AspectChips aspects={p.aspects} />
+                  </div>
+                )}
               </div>
-            )
-          })}
-          <p className="muted" style={{ marginTop: 14 }}>
-            Reddit is collected live, through Agent Reach/OpenCLI rather than the
-            sanctioned Data API — that API returned HTTP 403 to our research
-            user-agent, and we did not work around an access control the
-            platform chose to apply. Every assessment searches Reddit, Amazon.in
-            and YouTube fresh, live, right now — nothing from a previous view of
-            this or any other product is reused, so a source missing above means
-            it had no discussion of this product this time, not that it was
-            skipped.
-          </p>
-        </div>
-      )}
+            )}
 
-      {tab === 'Model Validation' && (
-        <div className="card">
-          <h3>How this Trust Score has been validated</h3>
-          <p className="muted" style={{ fontSize: 12.5 }}>
-            The research-grade detail behind the plain-language assessment on
-            Overview — moved here so understanding the methodology is
-            optional, never required, to use the dashboard.
-          </p>
-
-          <h3 style={{ marginTop: 26 }}>1. Component validation</h3>
-          {COMPONENT_VALIDATION.map(c => (
-            <div className="valrow" key={c.name}>
-              <div className="valhead">
-                <b>{c.name}</b>
-                <StatusTag status={c.status} />
+            <div className="card">
+              <h3>Ask Truthified AI</h3>
+              <p className="muted">
+                Answers are grounded only in cited reviews that passed the authenticity filter.
+              </p>
+              <div className="chips" style={{ marginTop: 10 }}>
+                {SUGGESTIONS.map(s => (
+                  <button className="chip" key={s}
+                          onClick={() => { setPendingQuestion(s); setTab('Chat') }}>{s}</button>
+                ))}
               </div>
-              {c.name === 'Informativeness classifier'
-                ? <InformativenessExplainer />
-                : <p className="muted" style={{ marginTop: 8, fontSize: 13.5 }}>{c.body}</p>}
+              <form className="searchbar" style={{ marginTop: 14 }}
+                    onSubmit={e => {
+                      e.preventDefault()
+                      const val = e.target.elements.q.value.trim()
+                      if (!val) return
+                      setPendingQuestion(val); setTab('Chat')
+                    }}>
+                <input name="q" placeholder="Ask about these reviews…" aria-label="Question" />
+                <button className="primary sendbtn" type="submit" aria-label="Send"><SendIcon /></button>
+              </form>
             </div>
-          ))}
 
-          <h3 style={{ marginTop: 26 }}>2. System design checks</h3>
-          {SYSTEM_DESIGN_CHECKS.map(c => (
-            <div className="valrow" key={c.name}>
-              <div className="valhead">
-                <b>{c.name}</b>
-                <StatusTag status={c.status} />
+            <CompareSection productId={productId} onPick={onPick} />
+          </>
+        )}
+
+        {tab === 'Evidence' && (
+          <>
+            {shown.length > 0 && (
+              <div className="card">
+                <div className="label">Why this score</div>
+                <p style={{ marginTop: 8 }}>{scoreSummary(p, shown, strengths, concerns)}</p>
               </div>
-              <p className="muted" style={{ marginTop: 8, fontSize: 13.5 }}>{c.body}</p>
+            )}
+
+            <div className="card">
+              <h3 style={{ color: 'var(--tertiary)' }}>Strongest factors</h3>
+              {strengths.length === 0 && <p className="muted">No factor scores above 0.65.</p>}
+              {strengths.map(f => (
+                <div className="line" key={f.key} style={{ paddingBottom: 4 }}>
+                  <span className="ok">✓</span>
+                  <span><b>{f.name}</b> — {f.value.toFixed(2)}</span>
+                </div>
+              ))}
+              <h3 style={{ color: 'var(--danger)', marginTop: 20 }}>Areas of concern</h3>
+              {concerns.length === 0 && <p className="muted">No factor scores below 0.45.</p>}
+              {concerns.map(f => (
+                <div className="line" key={f.key} style={{ paddingBottom: 4 }}>
+                  <span className="no">✕</span>
+                  <span><b>{f.name}</b> — {f.value.toFixed(2)}</span>
+                </div>
+              ))}
             </div>
-          ))}
 
-          <SourceWeightTable />
+            <AnalyticalFactors shown={shown} gone={gone} onFactor={setFactor} />
 
-          <h3 style={{ marginTop: 26 }}>3. Human validation</h3>
-          {p.validation && (
-            <div className="pendingblock">
-              <div className="valhead">
-                <StatusTag status="Pending validation" />
+            <FeatureSentiment aspects={p.aspects} caveat={p.aspects_caveat_short} />
+
+            <div className="card">
+              <div className="rowbetween">
+                <h3>Live evidence stream{factor && <> · <span className="fkey">{factor}</span></>}</h3>
+                {factor && <button className="ghost" onClick={() => setFactor(null)}>show all</button>}
               </div>
-              <p style={{ marginTop: 10 }}>{p.validation.note}</p>
+              <Units productId={productId} title={title} factor={factor} />
             </div>
-          )}
+          </>
+        )}
 
-          <h3 style={{ marginTop: 26 }}>4. Future validation plan</h3>
-          <div className="futurelist">
-            {FUTURE_VALIDATION_PLAN.map((item, i) => (
-              <div className="line" key={i}>
-                <span className="muted">{i + 1}.</span>
-                <span>{item}</span>
+        {tab === 'Chat' && (
+          <div className="card">
+            <h3>Ask about this evidence</h3>
+            {p.refused
+              ? <p className="muted">No credible evidence base to answer from.</p>
+              : <Chat productId={productId} title={title}
+                       onFactor={k => { setFactor(k); setTab('Evidence') }}
+                       initialQuestion={pendingQuestion}
+                       onConsumedInitial={() => setPendingQuestion(null)} />}
+          </div>
+        )}
+
+        {tab === 'Sources' && (
+          <>
+            <div className="card">
+              <h3>Access the evidence</h3>
+              <p className="muted" style={{ fontSize: 12.5 }}>
+                Every platform and video this assessment collected evidence
+                from, with direct links so you can check any of it yourself
+                — nothing here is a summary you have to take on trust.
+              </p>
+            </div>
+
+            <SourceFunnel p={p} />
+
+            <YouTubeSources productId={productId} title={title} />
+          </>
+        )}
+
+        {tab === 'Model Validation' && (
+          <div className="card">
+            <h3>How this Trust Score has been validated</h3>
+            <p className="muted" style={{ fontSize: 12.5 }}>
+              The research-grade detail behind the plain-language assessment on
+              Analysis — moved here so understanding the methodology is
+              optional, never required, to use the dashboard.
+            </p>
+
+            <h3 style={{ marginTop: 26 }}>Pipeline</h3>
+            <div className="pipelinegrid">
+              {PIPELINE_STAGES.map(s => (
+                <div className="pipelinecell" key={s.n}>
+                  <div className="fkey lg">{s.n}</div>
+                  <h3 style={{ marginTop: 8 }}>{s.name}</h3>
+                  <p className="muted" style={{ fontSize: 13 }}>{s.body}</p>
+                </div>
+              ))}
+            </div>
+
+            <h3 style={{ marginTop: 26 }}>1. Component validation</h3>
+            {COMPONENT_VALIDATION.map(c => (
+              <div className="valrow" key={c.name}>
+                <div className="valhead">
+                  <b>{c.name}</b>
+                  <StatusTag status={c.status} />
+                </div>
+                {c.name === 'Informativeness classifier'
+                  ? <InformativenessExplainer />
+                  : <p className="muted" style={{ marginTop: 8, fontSize: 13.5 }}>{c.body}</p>}
               </div>
             ))}
-          </div>
 
-          <p className="caveat" style={{ marginTop: 26 }}>
-            <b>Platform star rating.</b> The retailer's own rating, shown for
-            comparison only — it is not measured against this score.
-            Comparing the two is left to the reader; no correlation figure is
-            claimed here pending the fresh, independent validation study
-            described above.
-          </p>
+            <h3 style={{ marginTop: 26 }}>2. System design checks</h3>
+            {SYSTEM_DESIGN_CHECKS.map(c => (
+              <div className="valrow" key={c.name}>
+                <div className="valhead">
+                  <b>{c.name}</b>
+                  <StatusTag status={c.status} />
+                </div>
+                <p className="muted" style={{ marginTop: 8, fontSize: 13.5 }}>{c.body}</p>
+              </div>
+            ))}
 
-          <p className="caveat" style={{ marginTop: 14 }}>
-            <b>The ± range.</b> A statistical bootstrap interval, not a
-            confidence percentage. Wider means less certain — and width
-            mostly reflects whether a second source exists, not how well
-            anything was measured.
-          </p>
+            <SourceWeightTable />
 
-          <p className="caveat" style={{ marginTop: 14 }}>
-            <b>Sentiment by feature.</b> {p.aspects_caveat}
-          </p>
+            <h3 style={{ marginTop: 26 }}>3. Human validation</h3>
+            {p.validation && (
+              <div className="pendingblock">
+                <div className="valhead">
+                  <StatusTag status={p.validation.status} />
+                </div>
+                <p style={{ marginTop: 10 }}>{p.validation.note}</p>
+              </div>
+            )}
 
-          <h3 style={{ marginTop: 22 }}>What each factor means — and its limits</h3>
-          {p.factors.map(f => (
-            <p className="caveat" key={f.key}>
-              <b>{f.key} {f.name}</b>
-              {f.status === 'closed' && <span className="tag warn" style={{ marginLeft: 8 }}>closed</span>}
-              {!f.available && f.status !== 'closed' &&
-                <span className="tag off" style={{ marginLeft: 8 }}>not available here</span>}
-              <br />{f.caveat}
+            <h3 style={{ marginTop: 26 }}>4. Future validation plan</h3>
+            <div className="futurelist">
+              {FUTURE_VALIDATION_PLAN.map((item, i) => (
+                <div className="line" key={i}>
+                  <span className="muted">{i + 1}.</span>
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+
+            <p className="caveat" style={{ marginTop: 26 }}>
+              <b>Platform star rating.</b> The retailer's own rating, shown for
+              comparison only — it is not measured against this score.
+              Comparing the two is left to the reader; no correlation figure is
+              claimed here pending the fresh, independent validation study
+              described above.
             </p>
-          ))}
-        </div>
-      )}
+
+            <p className="caveat" style={{ marginTop: 14 }}>
+              <b>The ± range.</b> A statistical bootstrap interval, not a
+              confidence percentage. Wider means less certain — and width
+              mostly reflects whether a second source exists, not how well
+              anything was measured.
+            </p>
+
+            <p className="caveat" style={{ marginTop: 14 }}>
+              <b>Sentiment by feature.</b> {p.aspects_caveat}
+            </p>
+
+            <h3 style={{ marginTop: 22 }}>What each factor means — and its limits</h3>
+            {p.factors.map(f => (
+              <p className="caveat" key={f.key}>
+                <b>{f.key} {f.name}</b>
+                {f.status === 'closed' && <span className="tag warn" style={{ marginLeft: 8 }}>closed</span>}
+                {!f.available && f.status !== 'closed' &&
+                  <span className="tag off" style={{ marginLeft: 8 }}>not available here</span>}
+                <br />{f.caveat}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -1469,12 +1783,9 @@ export default function App() {
   return (
     <>
       {product ? (
-        <div className="wrap dashboard">
-          <Nav onHome={() => setProduct(null)} />
-          <Assessment productId={product.id} title={product.title}
-                      onBack={() => setProduct(null)}
-                      onPick={(id, t) => setProduct({ id, title: t })} />
-        </div>
+        <Assessment productId={product.id} title={product.title}
+                    onBack={() => setProduct(null)}
+                    onPick={(id, t) => setProduct({ id, title: t })} />
       ) : (
         <>
           <div className="wrap"><Nav onHome={() => setProduct(null)} /></div>

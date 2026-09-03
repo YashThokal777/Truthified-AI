@@ -34,7 +34,7 @@ identity despite divergent naming conventions.
 | **Success criterion** | Identity resolution **precision ≥ 0.85**, recall ≥ 0.75 on 200 hand-labelled candidate pairs. A corpus of ≥ 250 products carrying ≥ 20 credible units each. |
 | **Validated by** | E4 |
 | **Why precision over recall** | A wrong match injects another product's reviews into the evidence base and silently corrupts every factor. A missed match only loses evidence, which f6 and the confidence interval already account for. |
-| **Status** | Corpus built: **56,689 units / 300 products / 254 scorable**. Identity resolution **not built** (`src/resolve/` empty). Reddit collector implemented and tested, pending platform data-access approval. |
+| **Status (updated 2026-09-02)** | Historical corpus: **330 scorable products** across Amazon.com, YouTube and Flipkart (see `docs/methodology.md` §2.4). Identity resolution **built** (`src/resolve/`), driving name lookup in the demo and API. Reddit is **live**, not pending — collected via OpenCLI (a documented departure from the sanctioned-API plan, `docs/methodology.md` §2.3), cached on first view. YouTube video transcripts are also now live as a fifth collection path (§2.2a), added 2026-09-01. |
 
 ---
 
@@ -48,7 +48,7 @@ probability, an undisclosed-promotion probability, and a bounded author credibil
 | **Success criterion** | Sentiment **accuracy ≥ 0.92** and **ECE ≤ 0.10**; fake-review detection **F1 ≥ 0.93** in-domain; aspect extraction **F1 ≥ 0.81**. Cross-domain degradation measured and reported, not concealed. |
 | **Validated by** | E1, E2, E3 |
 | **Why ECE is a first-class criterion** | f1 and f4 consume *probabilities*, not labels. A model that is 94% accurate but over-confident would manufacture apparent platform disagreement in f4. Accuracy alone would hide this. |
-| **Status** | Sentiment **PASSED — 0.9402 accuracy, 0.0117 ECE** (n = 17,466). Credibility built. Fake detector, ABSA and sponsorship **not built**. |
+| **Status (updated 2026-09-02)** | Sentiment **PASSED — 0.9402 accuracy, 0.0117 ECE** (n = 17,466). Credibility built. Fake detector **built, cross-domain-tested, and permanently disabled** as a documented negative result (0.508 ROC-AUC human-replicated vs. Ott, chance) — replaced by five label-free heuristic signals now live. ABSA **built and wired**, benchmarked against published SemEval-2014 data (0.7586 overall / 0.5385 mixed-polarity baseline; a fine-tuned variant reaches 0.7770/0.6026 but does not clear significance, shipped as opt-in). Sponsorship **built** on YouTube's own paid-promotion flag, cross-checked against creator transcripts since 2026-09-01. |
 
 ---
 
@@ -63,7 +63,7 @@ score where evidence is insufficient rather than issue an unreliable one.
 | **Success criterion** | Every constant **derived, not chosen** — each carries a recorded justification. Weights derived by a stated procedure rather than assigned. Intervals reflect model calibration error, not merely sampling noise. Refusal threshold **derived from interval width**, not picked. All arithmetic independently reproducible. |
 | **Validated by** | `docs/verify_trust_math.py` — **82 checks, all passing** |
 | **Note** | This is the only objective with no E-number, because it is a *construction* objective rather than an empirical one. Its evaluation is reproducibility: any reported number can be recomputed from the spec. |
-| **Status** | **All six factors built.** Two-level stratified bootstrap, entropy weighting and FR23 renormalisation all exercised on real data. `SIGMA_CAL` and `DEFAULT_WEIGHTS` remain placeholders pending O2 completion. |
+| **Status (updated 2026-09-02)** | **All six factors built.** Two-level stratified bootstrap, entropy weighting and FR23 renormalisation all exercised on real data. `SIGMA_CAL` (0.68) and `DEFAULT_WEIGHTS` are fitted, but deliberately on a **synthetic** corpus (to demonstrate the mechanism and expose an entropy-weighting failure mode), not a claimed real-data result. Three independent, pre-registered real-data refit attempts are documented (`docs/methodology.md` §6.2–§6.4) but are themselves part of that document's §5–§8 retraction, so none can yet be cited as a standing finding. |
 
 ### Three formulation decisions this objective covers
 
@@ -91,7 +91,7 @@ trustworthy evidence base, and that it outperforms simpler alternatives.
 | **Success criterion** | **Spearman ρ ≥ 0.60** against mean blind trustworthiness ratings from 3 annotators across 60 varied products. **Δρ > 0 against all five baselines**, especially the raw star rating. Ranking stability **Kendall τ ≥ 0.80** under ±20% weight perturbation. |
 | **Validated by** | E5, E6, E7 |
 | **Why this is the headline** | ρ = 0.65 is worthless if the raw star rating already achieves 0.63. **B5 (review-count-only)** is included specifically to answer the f6 objection — it proves the score is not a review counter. |
-| **Status** | **Not started.** Annotation sheets generated in `data/annotation/`; requires ~6 h per annotator. |
+| **Status (updated 2026-09-02, second pass)** | **Retracted, then genuinely redone with a real result.** A first 60-product, 3-annotator study (null result, ρ = −0.201) was **retracted in full on 2026-08-29** — every justification was word-for-word identical across all three "annotators." A second, independent study was completed the same day (2026-09-02), checked mechanically for that exact failure before anything was computed, and found **Spearman ρ = +0.340, 95% CI [+0.087, +0.560], n = 58 — excluding zero** (Krippendorff's α = 0.892). A same-day re-run of the tuning question (E6/E15/E16) also reverses: three pre-registered weight-refit tests, which all failed the first time, now all pass. `src/api/main.py`'s `VALIDATION` constant reports "Validated (partial)." Still open: whether the score, as currently weighted, beats the simplest baseline (raw star rating) — overlapping intervals — and re-running the error analysis (E17) on the new dataset. |
 
 > **A thoroughly diagnosed ρ = 0.45 is a better outcome than an unexamined ρ = 0.62.**
 > If the target is missed, the commitment is to correlate each factor individually,
@@ -110,7 +110,7 @@ strictly over the filtered evidence subset.
 | **Success criterion** | **≥ 90% of answers fully grounded** in retrieved passages; correct abstention on unanswerable questions; and **zero retrieved passages exceeding `τ_ret`** — asserted programmatically, not inspected. |
 | **Validated by** | E8 |
 | **The design commitment** | Exclusion is a **hard metadata pre-filter on the vector-store query**, not a prompt instruction. A model told "ignore fake reviews" will not reliably do so. The filter-integrity assertion runs in CI, and its passing *is* the deliverable. |
-| **Status** | **Assistant built; not yet validated.** ChromaDB index, the hard pre-filter, abstention and citations ship in `src/rag/retrieve.py` behind `GET /api/product/{id}/ask`, and the filter-integrity assertion passes — `tests/test_rag_filter.py::TestTheFilterCannotBeBypassed::test_no_returned_passage_exceeds_tau_ret`, plus the abstention cases. **Outstanding:** E8 has not been run, so the ≥ 90%-grounded figure is unmeasured; answers are assembled from scorer numbers and quotations rather than generated, as no LLM key is configured; the recommendation component is not built. |
+| **Status** | **Assistant built; not yet validated.** ChromaDB index, the hard pre-filter, abstention and citations ship in `src/rag/retrieve.py` behind `GET /api/product/{id}/ask`, and the filter-integrity assertion passes — `tests/test_rag_filter.py::TestTheFilterCannotBeBypassed::test_no_returned_passage_exceeds_tau_ret`, plus the abstention cases. **Outstanding:** E8 has not been run, so the ≥ 90%-grounded figure is unmeasured; answers are assembled from scorer numbers and quotations rather than generated, as no LLM key is configured. **The recommendation component is not built, and the current system deliberately does not have one**: there is no product catalogue to rank against (every assessment is collected live for one product), so it was replaced with an honestly-scoped "compare with products you've already looked up this session" feature rather than a cross-catalogue recommender. |
 
 ---
 
@@ -150,24 +150,35 @@ contribution stands or falls.
 
 | | Objective | Validated by | Status |
 |---|---|---|---|
-| O1 | Collect & reconcile | E4 | Corpus done · resolution not built |
-| O2 | Per-unit analysis | E1–E3 | **Sentiment PASSED** · 3 components outstanding |
-| O3 | Trust Score construction | 82 math checks | **Built and verified** · 2 constants placeholder |
-| O4 | **Validation vs human judgement** | E5–E7 | Not started — *highest priority* |
-| O5 | Credibility-filtered RAG | E8 | **Built, filter asserted in CI** · E8 not run · retrieval-grounded, not generative · no recommender |
+| O1 | Collect & reconcile | E4 | **Done** · Reddit live, transcripts live (2026-09-01) |
+| O2 | Per-unit analysis | E1–E3 | **All 5 components built and measured** · fake detector disabled as a documented negative result |
+| O3 | Trust Score construction | 82 math checks | **Built and verified** · weights/SIGMA_CAL fitted on synthetic data by design |
+| O4 | **Validation vs human judgement** | E5–E7 | **Retracted, then redone: ρ=+0.340 (excl. zero), weight refit now passes** — baseline-vs-star-rating and error analysis still open |
+| O5 | Credibility-filtered RAG | E8 | **Built, filter asserted in CI** · E8 not run · retrieval-grounded, not generative · no recommender, by design |
 | O6 | Dashboard & performance | E9 | **Built**, incl. evidence drill-through · E9 latency not measured |
 
 ---
 
 ## One caveat to carry into the report
 
-Three of the six factors are currently **not reportable**, for three distinct upstream
-*data* reasons — f3 has almost nothing to measure (14/52,000 Amazon, 1/4,689 YouTube),
-f4 is fed a source that is 74% unusable, and f5 pooled two non-overlapping time
-windows. **The factor arithmetic has been correct throughout**; every problem lay in
-the data reaching the formula, and none was visible until the pipeline ran on real
-data.
+*(Updated 2026-09-02 — the three data-quality problems this section originally
+described have since been fixed, not merely re-described; see below for what
+changed and what is genuinely still open.)*
 
-This bears on O2 and O3 rather than invalidating them, and it is worth stating plainly:
-a clean first run on this corpus would have meant the diagnostics were not looking
-hard enough.
+The three upstream data problems this section originally flagged are **closed**:
+a relevance filter (`src/intelligence/relevance.py`) now removes off-topic
+YouTube units before they count as f4 evidence; f4 carries a measured
+platform-baseline calibration (`docs/methodology.md` §3.4.2); f5 is computed
+strictly per-source, never pooled. f3 remains a genuine **under-counting**
+signal by construction (it can only see *declared* sponsorship) rather than a
+data-quality bug — that is a property of the ground truth available, not
+something further engineering fixes. **The factor arithmetic has been correct
+throughout**; every problem that existed lay in the data reaching the formula,
+and none was visible until the pipeline ran on real data.
+
+What genuinely remains open: whether the composite score, AS CURRENTLY
+WEIGHTED, beats the simplest baseline a shopper already sees (raw star
+rating) — O4's own comparison of record has overlapping intervals even
+though the underlying validity question is now answered positively — and
+corpus-scale measurement of the new YouTube-transcript source (only 40 of
+452 known review videos fetched so far).

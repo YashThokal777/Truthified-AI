@@ -133,6 +133,36 @@ class OpinionUnitRecord(Base):
     # Nullable with a FALSE default so every pre-existing row (which never had
     # an inherited timestamp) is unaffected.
     timestamp_inherited = Column(Boolean, nullable=True, default=False)
+    # Added 2026-09-02, when YouTube video transcripts became a source
+    # (src/collect/youtube_transcript.py / src/intelligence/transcript_evidence.py).
+    # Mirrors the matching OpinionUnit fields (schema.py) exactly. These were
+    # already round-tripping through the JSONL caches (every collector's
+    # to/from-cache-dict pair) but had no Postgres columns at all, so loading
+    # a transcript unit into the database silently dropped its sponsorship
+    # disclosure trail and its extraction audit trail -- the very things
+    # DASHBOARD_DESIGN_BRIEF.md's explainability surfaces depend on.
+    #
+    # video_sponsored already existed on OpinionUnit for YouTube comment units
+    # (the platform's own paid-promotion flag) and is reused as-is here, not
+    # duplicated, for transcript units too.
+    video_sponsored = Column(Boolean, nullable=True)
+    # [{"start": float, "text": str}, ...] -- the passages `extract()` kept as
+    # product-relevant evidence. JSONB (queryable), not TEXT, matching this
+    # file's own established convention for structured optional fields (see
+    # UnitAnalysisRecord.sentiment_scores below).
+    transcript_passages = Column(JSONB, nullable=True)
+    # [{"start": float, "text": str, "reason": str}, ...] -- passages DROPPED
+    # during extraction (channel plug / no product content / sponsor read),
+    # kept for the same reason src/intelligence/transcript_evidence.py keeps
+    # them: "why these passages and not the other forty" is the question a
+    # ten-minute video collapsing to one score has to answer.
+    transcript_dropped = Column(JSONB, nullable=True)
+    # {"kind": "paid"|"gifted"|"affiliate", "quote": str, "start": float,
+    #  "phrase": str} or NULL -- the actual spoken sentence a creator's
+    # disclosure was detected from, plus a timestamp so it can be checked by
+    # ear, not just trusted. NULL is a real, distinct value here (no spoken
+    # disclosure found), never conflated with False.
+    sponsorship_disclosure = Column(JSONB, nullable=True)
     collected_at = Column(DateTime(timezone=True), server_default=func.now())
 
     analysis = relationship(
@@ -336,6 +366,19 @@ _MIGRATIONS = (
     # itself.
     'ALTER TABLE trust_scores ADD COLUMN IF NOT EXISTS '
     "n_excluded_irrelevant INTEGER",
+    # 2026-09-02, when YouTube transcripts became a source: see the column
+    # comments on OpinionUnitRecord above. All four are additive and
+    # NULL-default, so every pre-existing row (none of which could have had
+    # transcript evidence) is correctly read back as "not a transcript unit"
+    # rather than backfilled with an invented value.
+    'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
+    "video_sponsored BOOLEAN",
+    'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
+    "transcript_passages JSONB",
+    'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
+    "transcript_dropped JSONB",
+    'ALTER TABLE opinion_units ADD COLUMN IF NOT EXISTS '
+    "sponsorship_disclosure JSONB",
 )
 
 

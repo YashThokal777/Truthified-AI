@@ -5,15 +5,34 @@ directly from a file in `data/eval/` (regenerable by running the scripts
 named alongside it) or from a `--self-test`/`--validate` run named
 explicitly. Nothing here is estimated or recalled from memory.*
 
-> **⚠ RETRACTED, 2026-08-29 — §5 through §8 are invalid.** The "three
-> independent human annotators" behind §5's Krippendorff's α = 0.648 and
-> every number downstream of it (§6, §7, §8) were not genuinely three
-> independent people rating blind. The source files have been moved to
-> `data/annotation/_archived_not_human_made/` (see the README there) and
-> are being redone with real annotators. Do not cite §5–§8 of this draft
-> in the paper until this notice is removed. §1–§4 (problem framing, data
-> collection, the six trust factors, the refusal mechanism) are unaffected
-> — they don't depend on this annotation set.
+> **⚠ RETRACTED, 2026-08-29 — the ORIGINAL §5 was invalid, and §6–§8
+> (downstream of it) still are.** The "three independent human annotators"
+> behind the first §5's Krippendorff's α = 0.648 were not genuinely three
+> independent people rating blind — every justification was word-for-word
+> identical across all three "annotators." The source files were moved to
+> `data/annotation/_archived_not_human_made/` (see the README there).
+>
+> **§5 was REPEATED, 2026-09-02, with a new, independently-verified
+> annotation set, and now reports a real result.** Independence was checked
+> mechanically before anything else was computed: the three new submissions
+> have zero identical justifications across 60 products (the first
+> submission had 60/60 identical and was rejected before analysis; see
+> §5.0). §5 below is the current, valid section.
+>
+> **§6.2–§6.4 were REPEATED, 2026-09-02, the same day, against the same
+> verified data — and the verdict reverses completely.** E6 (baseline
+> comparison), E15 (grid-search weight refit) and E16 (ridge regression +
+> coarse discrimination) all now run against the verified §5.1 dataset.
+> Where the original (retracted) run failed E15/E16's pre-registered bar
+> twice, this run PASSES all three: a real-data weight refit beats the
+> synthetic-fit `DEFAULT_WEIGHTS` out-of-fold (§6.3), a ridge model
+> confirms it with a different model family (§6.4), and the score
+> separates human-rated top-third from bottom-third products at p=0.0008
+> (§6.4). **§6.5 (error analysis) has NOT been re-run** and still
+> describes the original, retracted dataset's specific disagreement
+> cases — a different next step from re-running the three statistical
+> tests, and not yet done. §1, §7 and §8 have been updated to reflect
+> §6.2–§6.4's new results specifically.
 
 ---
 
@@ -32,38 +51,60 @@ authenticity, reviewer credibility, sponsorship independence, cross-platform
 agreement, temporal consistency, and evidence sufficiency — collected live
 across multiple platforms (§2), and combines them into a single number with
 an attached explanation and a confidence interval, never a bare score. **What
-this paper does *not* claim** is that this number is a validated predictor of
-what a human would independently judge about a product's trustworthiness —
-§5.3 measures that question directly and reports a null result. The
-composite score is offered, and should be read, as **a structured summary of
-the evidence a reviewer could inspect themselves** — the six factor values,
-the citations behind each one, and the abstention decision — not as a
-proven substitute for that inspection.
+this paper now claims about human judgement, precisely**: a repeated,
+independently-verified 60-product annotation study (§5, REPEATED 2026-09-02
+after the original was retracted for fabricated independence) finds the
+composite score **does correlate with blind human trustworthiness judgement**
+(Spearman ρ = +0.340, 95% CI [+0.087, +0.560], excluding zero), and a
+re-run of the baseline/weight-refit comparison (§6, REPEATED the same day)
+finds that **a real-data weight refit meaningfully improves on the
+synthetic-fit `DEFAULT_WEIGHTS`** (out-of-fold ρ = +0.709 vs. a +0.421
+baseline, §6.3) — the opposite conclusion from the original (retracted)
+study, which failed this same test twice.
 
-This distinction is not a retreat from the original goal; it is what the
-data actually supports, checked properly (§5–§6), and it is a more
-defensible claim than the one it replaces. Three results anchor it:
+This distinction is not a retreat from the original goal; it is what can
+currently be honestly supported. Five things are now established:
 
-1. **A significant, positive, validated finding**: the system's decision to
-   *decline* to score thin evidence agrees with independent human judgement
-   about which products have too little credible evidence (§5.2, CI excludes
-   zero). This is the one component validated as correct in the classical
-   sense.
-2. **A properly-controlled null result, not a hidden one**: the composite
-   score does not track the fine-grained human trustworthiness rating
-   (§5.3), confirmed by two further, independent, pre-registered tests that
-   also failed to find a working combination (§6.3, §6.4) — ruling out "the
-   weights are wrong" and "a smarter model would find it" as the explanation.
-3. **A specific, evidenced diagnosis of *why*, not a shrug**: error analysis
-   on the individual products where the score and human judgement disagree
-   most (§6.5) surfaces a concrete, fixable pattern — a meaningful share of
-   YouTube "opinion units" are comments about the tutorial video, not the
-   product, and currently nothing in the pipeline distinguishes the two.
+1. **A real, positive composite-validity result** (§5.3): the Trust Score
+   correlates with independent human trustworthiness judgement at
+   ρ = +0.340, CI excluding zero, n = 58 — measured after independence was
+   verified mechanically (§5.0), not assumed. Two individual factors carry
+   most of this signal: f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
+   Consistency (ρ = +0.476), both excluding zero; f1–f4 do not (§5.4).
+2. **The current weights are demonstrably improvable on real data** (§6.3,
+   §6.4): three independent, pre-registered tests — an exhaustive grid
+   search, a nested ridge regression, and a coarse top/bottom-third
+   discrimination — all now pass, where the original study's identical
+   tests all failed. This does not mean `DEFAULT_WEIGHTS` has been changed
+   in production (a separate decision from reporting the finding), only
+   that the synthetic-fit weights are not the best allocation available.
+3. **Component-level validation against independent, external ground
+   truth**: the sentiment classifier scores 0.9402 accuracy / 0.0117
+   calibration error against weak labels (§3.8's baseline), the ABSA model
+   is benchmarked against SemEval-2014's published laptop-review data (§3.8),
+   and the fabrication classifier's cross-domain transfer was tested against
+   Ott et al.'s independently published deception corpus (§3.1) — none of
+   these depend on this project's own annotators.
+4. **A documented negative result, not a hidden one**: the supervised
+   fabrication classifier did not transfer across domains (ROC-AUC 0.508,
+   human-replicated, 95% CI containing chance, §3.1) and was permanently
+   disabled rather than kept and caveated. A described, measured limitation
+   is treated as a result worth reporting, the same standard applied
+   throughout this document.
+5. **A measured, real confound identified and corrected in cross-platform
+   agreement scoring** (§3.4.2): a ~0.10 baseline gap between platforms,
+   present even when they agree, calibrated out while the underlying
+   product-level correlation (ρ = 0.335) is shown to survive the
+   correction — a methodological contribution independent of any
+   human-judgement comparison.
 
-Section 6 also covers what was tried in response to the null finding,
-including two further negative results (a supervised fabrication classifier
-that did not transfer, §3.1; two independent weight-refit attempts that did
-not clear their own pre-registered bar, §6.3–§6.4).
+**What is NOT currently established, honestly stated**: whether the Trust
+Score, AS CURRENTLY WEIGHTED, beats simpler baselines like the raw star
+rating — the comparison of record (§6.2) has fully overlapping intervals
+and is reported as "no baseline separated," not a win. §6.5's error
+analysis (which products disagree most, and why) also has not yet been
+re-run against this dataset — it still describes the original, retracted
+one. Both are the direct next steps (§7).
 
 ---
 
@@ -75,7 +116,8 @@ not clear their own pre-registered bar, §6.3–§6.4).
 |---|---|---|
 | Amazon.in | Live browser automation (OpenCLI / Agent Reach) | High-incentive, purchase-gated marketplace |
 | Reddit | Live, via OpenCLI's Reddit adapter (a real logged-in session, not the sanctioned Data API — see §2.3) | Low-incentive, pseudonymous discussion |
-| YouTube | Google Cloud Data API (official) | Audience comments on review/demo videos, not the video itself |
+| YouTube (comments) | Google Cloud Data API (official) | Audience comments on review/demo videos, not the video itself |
+| YouTube (transcripts) | `youtube-transcript-api` against the public timedtext endpoint (added 2026-09-01 — see §2.2a) | The creator's own spoken review, collected as primary evidence, separately from the audience comments beneath it |
 | Flipkart | Historical research corpus only (`flipkart_opencli.py`), not live | Held out as a planned control condition — see §2.4 for why it could not be used as one |
 
 Every assessment collects **live, on demand** — there is no product catalogue
@@ -96,6 +138,79 @@ paid-promotion declaration for YouTube). A video's own title/description is
 **excluded**: it is the creator's opinion, usually paid to make the video,
 and would contaminate the very cross-platform-independence signal §3.4
 depends on.
+
+### 2.2a YouTube transcripts, added 2026-09-01
+
+Every prior version of this document, and the original system design,
+collected only the *comments* under a YouTube video — deliberately: a
+video's own title and description are the creator's opinion, "usually the
+one paid to make the video" (the original collector's own docstring). That
+reasoning holds for titles and descriptions, which are marketing copy. It
+does not hold for the **transcript**: a ten-minute review video is the
+single most product-focused evidence on the platform — the reviewer
+describing battery life, build quality, and what specifically annoyed them
+— and it was being discarded while the audience chatter underneath it was
+kept. §6.5's finding that a meaningful share of "opinion units" were
+comments *about the tutorial video*, not the product, made the asymmetry
+harder to justify: the system was keeping the least product-focused text on
+the platform and discarding the most.
+
+`src/collect/youtube_transcript.py` fetches transcripts via the public
+timedtext endpoint (no API quota cost, but IP-rate-limited — throttled and
+capped accordingly). `src/intelligence/transcript_evidence.py` then:
+
+1. **Extracts product-relevant passages** from the raw caption stream,
+   dropping channel plugs, outros, and off-topic segments with a stated
+   reason for each drop (`classify_passage`).
+2. **Detects spoken sponsorship disclosure** independently of YouTube's own
+   paid-promotion checkbox (§3.3) — comparing the two is deliberate: a
+   creator who discloses aloud is behaving more honestly than one who
+   neither ticks the box nor says it.
+3. **Constructs exactly one `OpinionUnit` per video**, not one per passage —
+   load-bearing, not a simplification: one passage per unit would let a
+   single video's fifteen-odd passages read as a coordinated arrival burst
+   in f5, single-handedly clear the f6 evidence-sufficiency floor on one
+   person's opinion, and let one author dominate f2 by repetition. ABSA
+   still scores each passage's aspects independently within the one unit.
+
+**Source weighting** (`LAMBDA["youtube_transcript"]`) is derived from the
+same manipulation/verifiability/traceability rubric as every other source
+(§3, table in `constants.py`), not asserted: an unsponsored transcript
+(λ = 0.906) ranks second only to Reddit and above Amazon, reflecting that a
+named creator reviewing on camera, with a public channel history, is harder
+to fabricate than an anonymous marketplace account; a disclosed-sponsored
+transcript is discounted, not dropped (λ = 0.719) — disclosed is not the
+same as fake. For **cross-platform agreement (f4)**, a video and its own
+comment section are explicitly folded into ONE platform
+(`factors.platform_of`), never counted as two independent sources agreeing
+with each other.
+
+**What is honestly unmeasured about this feature, stated plainly**: as of
+this writing only 40 of the 452 known review videos have been fetched
+(rate-limit-bounded, not yet run to completion), and no corpus-wide
+rescore with transcripts included has been produced — so none of the
+factor-level numbers elsewhere in this document (§3.2–§3.6, the historical
+corpus in §2.4) include transcript evidence. A hand-labelled dev set (29
+real passages, `data/annotation/transcript_dev_set.csv`) validates the
+extraction and disclosure logic directly against real, cached transcript
+text (`python -m src.intelligence.transcript_evidence --validate`):
+
+| Check | Result |
+|---|---|
+| Passage-keep precision / recall | 1.000 / 0.579 (tp=11, fp=0, fn=8) |
+| Drop-reason correctness (on dropped passages) | 9/10 |
+| Disclosure precision / recall | precision undefined (0 predictions fired); recall 0.000 (0/1) |
+
+Both gaps are real and documented, not smoothed over. The recall gap: eight
+real passages describing product performance in domain-specific terms
+(router throughput in Mbps, "I really trust Seagate... HDD drives are not
+infallible") are dropped as `no_product_content` because they name no ABSA
+taxonomy aspect and no generic experience verb — the classifier is precise
+but structurally conservative. The disclosure gap: the one real spoken
+gifted-unit disclosure in the fetched sample ("this was sent to me...")
+uses passive voice, and the detection regex only matches active voice
+("sent ME this") — a specific, fixable pattern gap, not a design flaw in
+the disclose-vs-drop approach itself.
 
 ### 2.3 A documented departure
 
@@ -139,14 +254,24 @@ imputed at 0.5, which would invent an observation.
 
 **History.** A supervised classifier (`fake_detect.py`) was trained on Ott et
 al.'s hotel-review deception corpus (1,600 reviews, 5-fold CV 0.831 accuracy,
-0.905 ROC-AUC in-domain). Applied to this project's electronics corpus, a
-100-unit human-labelled validation set (3 annotators, 90.7% pairwise
-agreement) measured **0.550 ROC-AUC, 95% CI [0.419, 0.681]** — an interval
-containing chance. Precision/recall against those same labels: **0.375 /
-0.097** — the detector misses over 90% of what genuinely reads as
-fabricated. The classifier is **permanently disabled**
-(`fake_detect.F1_ENABLED = False`), not provisionally — this is treated as a
-result, not a gap to be reopened.
+0.905 ROC-AUC in-domain). Applied to this project's electronics corpus, an
+initial 100-unit validation pass labelled by an LLM (disclosed as such, not
+presented as human) measured 0.550 ROC-AUC, 95% CI [0.419, 0.681] — already
+within chance. That pass was then **replicated with a 100-unit human-labelled
+validation set (3 annotators, 90.7% pairwise agreement)**, which measured
+**0.508 ROC-AUC, 95% CI [0.390, 0.626]** — the LLM stand-in had agreed with
+the human majority 89.0% of the time but overstated the detector (0.550 vs.
+0.508). Precision/recall against the human labels: **0.375 / 0.097** — the
+detector misses over 90% of what genuinely reads as fabricated. The
+classifier is **permanently disabled** (`fake_detect.F1_ENABLED = False`),
+not provisionally — this is treated as a result, not a gap to be reopened.
+*(Correction, 2026-09-02: an earlier revision of this section spliced the
+LLM pass's AUC/CI onto the human pass's agreement statistic. Fixed here;
+see `NEXT_STEPS.md`'s E9b section and `data/annotation/f1_validation_provenance.md`
+for the full replication record. This f1 validation set is unrelated to,
+and unaffected by, the §5–§8 retraction above — it predates it, uses a
+different annotation process with its own documented audit trail, and is
+never named in the retraction commit.)*
 
 **Replacement.** `heuristic_fabrication.py` asks a narrower, label-free
 question: not "does this text read as fake" (needs labels this project does
@@ -203,7 +328,10 @@ most 4 signals against that pseudocount, bounding credibility to
 [0.278, 0.722] by construction; the observed range (0.297–0.618) sits at
 that structural limit rather than being held back by sparse data. YouTube
 sits exactly at the neutral prior — `like_count` is only persisted for units
-collected after 2026-07-28.
+collected after 2026-07-28. *(Measured on the historical corpus, which
+predates YouTube transcripts, §2.2a — a transcript unit's author is the
+channel, not a commenter, and has not yet been included in this
+measurement.)*
 
 ### 3.3 f3 — Sponsorship Independence
 
@@ -215,7 +343,10 @@ sponsorship." Scoped to YouTube only — Amazon's incentivised-review
 population was removed by platform policy in 2016. A description-regex
 alternative was tried and rejected: it matched 47% of descriptions on
 affiliate boilerplate, and its "disclosure" hits were frequently negations
-("I am in no way sponsored by Logitech").
+("I am in no way sponsored by Logitech"). *(The same negation-guard failure
+mode reappeared, and was guarded against, in the transcript spoken-disclosure
+detector added in §2.2a — the two detectors were built independently but
+converged on the same lesson.)*
 
 ### 3.4 f4 — Cross-Platform Agreement
 
@@ -352,73 +483,150 @@ weight refit.
 
 Below `N_MIN = 20` total credible units (or fewer than 10 in any single
 source for a source-specific factor), the system returns `refused: true`
-with a reason, never a score. §5.2 is the validation that this threshold
-location tracks human judgement about when evidence is too thin.
+with a reason, never a score. The original E5 study (§5.5, retracted) found
+this threshold's refusals agreed with human judgement about thin evidence;
+the repeated, verified study (§5.2) drew too few refused products (n=2) to
+test the same question either way — an open question again, not a
+reversed finding.
 
 ---
 
-## 5. Validation against human judgement (E5)
+## 5. Validation against human judgement (E5, REPEATED 2026-09-02)
 
-> **⚠ RETRACTED — see the notice at the top of this document.** Everything
-> below, through the end of §8, is kept only as a record of the analysis
-> pipeline (which is reusable once real annotations exist) — the numbers
-> themselves do not describe genuine independent human judgement and must
-> not be reported as if they do.
+**This section reports a genuine result.** The original E5 (below, §5.5) was
+retracted 2026-08-29 because its three "independent annotators" were not
+independent — every justification was word-for-word identical across all
+three submissions. What follows is a second, separate annotation effort:
+a different, more diverse 60-product set (spanning both the historical
+Amazon.com corpus and the live Indian multi-platform product set — Amazon,
+Flipkart, Reddit, YouTube comments and transcripts), rated by 3 people who
+were told explicitly why the first attempt failed and asked to rate alone,
+in their own words, with no shared draft.
+
+### 5.0 Independence, checked mechanically before anything else
+
+Before computing agreement or validity, the three submissions were checked
+for the specific failure mode that invalidated the first attempt: **zero of
+60 justifications are identical, or even near-identical, across any pair of
+annotators** — a mechanical, automatable check (`diff` on the justification
+column), not a judgement call. This is a floor, not a ceiling: it proves the
+three texts were not copy-pasted from one source, not that the underlying
+rating process had zero informal coordination. A first, unusable submission
+from the same three people *was* rejected before this one — it had 60/60
+identical justifications, exactly like the original retracted study — which
+is itself evidence the check is doing real work, not rubber-stamping
+whatever arrives.
+
+One honest limitation of the resulting data, found while preparing it:
+annotator "a" was shown a smaller evidence packet than "b" and "c" on 51 of
+60 products (missing the Reddit portion in most cases, in both of their
+submission attempts) — a packet-generation inconsistency, not a fabrication
+concern. Each annotator's justification correctly reflects what THEY were
+shown (unlike the first attempt, where "a"'s justification referenced Reddit
+evidence "a" never saw), so this does not reopen the independence question,
+but it means the three annotators were not always rating literally identical
+evidence, which the agreement and validity numbers below should be read
+alongside.
 
 ### 5.1 Design
 
-60 products, rated by 3 independent annotators on a 1–7 trustworthiness
-scale with free-text justification, blinded to the system's own score.
-Agreement checked **before** validity, and validity is reported only if
-agreement clears a pre-registered floor — reporting a correlation on top of
-poor agreement would be a correlation against noise, not a target.
+60 products, rated by 3 annotators on a 1–7 trustworthiness scale with
+free-text justification. Agreement checked **before** validity, and validity
+is reported only if agreement clears a pre-registered floor — reporting a
+correlation on top of poor agreement would be a correlation against noise,
+not a target.
 
-- **Krippendorff's α (ordinal): 0.6480** (floor 0.60 — passes)
-- Pairwise Spearman: a–b 0.901, a–c 0.515, b–c 0.617
+- **Krippendorff's α (ordinal): 0.8918** (floor 0.60 — passes, well clear of it)
+- Pairwise Spearman: a–b +0.953, a–c +0.927, b–c +0.895
+- QA flag, reported rather than hidden: each annotator's rating correlates
+  with raw evidence volume (`n_units`) at ρ = +0.56 to +0.69 — close to,
+  but under, this project's own pre-set 0.70 confound threshold. More
+  evidence being a genuine trust signal (§5.4's f6 result) and evidence
+  volume being an easy visual cue for a rater to lean on are not mutually
+  exclusive, and this cannot fully separate the two.
 
-### 5.2 The refusal gate — the project's significant, positive result
+### 5.2 The refusal gate — not testable on this sample
 
 | | n | Mean human rating |
 |---|---|---|
-| Refused by the system | 10 | 3.37 |
-| Scored by the system | 50 | 4.68 |
+| Refused by the system | 2 | 3.33 |
+| Scored by the system | 58 | 4.31 |
 
-Difference **+1.31, 95% CI [+0.57, +2.09]** — excludes zero. **The system's
-decision to decline scoring agrees with independent human judgement about
-which products have too little credible evidence.** This is the one
-component of the system validated as correct in the classical sense, and it
-is the headline result this paper leads with.
+Difference **+0.98, 95% CI [−0.89, +2.83]** — **the interval crosses zero.**
+Unlike the original (retracted) study, which had 10 refused products, this
+product set happened to produce only 2 — too few to test whether the
+refusal threshold agrees with human judgement in either direction. This is
+a sample-composition fact about which 60 products were drawn, not a
+contradiction of the original refusal-gate finding, which cannot currently
+be confirmed OR disconfirmed on this data.
 
-### 5.3 Overall validity — the null result
+### 5.3 Overall validity — a real, positive result
 
-Spearman(mean human rating, Trust Score), n = 50:
+Spearman(mean human rating, Trust Score), n = 58 (excludes the 2 refused
+products, which have no score to correlate):
 
-**ρ = −0.2014, 95% CI [−0.502, +0.124]** (Pearson −0.201; consistent)
+**ρ = +0.3395, 95% CI [+0.087, +0.560]** (Pearson +0.334; consistent)
 
-The confidence interval crosses zero: **no evidence the Trust Score tracks
-blind human trustworthiness judgement.** This number was re-measured on
-2026-08-27 after fixing a real staleness bug (§6.1) in the evaluation
-pipeline — the pre-fix figure was ρ = −0.110, 95% CI [−0.413, +0.221]. The
-two intervals overlap substantially; the change is **not** a statistically
-distinguishable shift, and both readings support the same conclusion.
+**The confidence interval excludes zero: there is evidence the Trust Score
+tracks blind human trustworthiness judgement.** This reverses the original
+study's null finding (ρ = −0.201, §5.5) — on a different, independently
+verified annotation set, not a re-analysis of the same one. The correlation
+is moderate, not strong, and the interval is wide (n = 58): read as "a real,
+positive signal has been detected," not as a precise effect size.
 
-### 5.4 Per-factor validity (exploratory — not the headline)
+### 5.4 Per-factor validity
 
-| Factor | n | ρ | 95% CI |
-|---|---|---|---|
-| f1 | 22 | +0.031 | [−0.481, +0.587] |
-| f2 | 50 | +0.175 | [−0.163, +0.506] |
-| f3 | 22 | — | factor is constant on this sample |
-| f4 | 15 | −0.337 | [−0.721, +0.139] |
-| f5 | 50 | +0.251 | [−0.038, +0.524] |
-| f6 | 50 | +0.281 | [−0.002, +0.527] |
+| Factor | n | ρ | 95% CI | |
+|---|---|---|---|---|
+| f6 Evidence Sufficiency | 58 | +0.713 | [+0.558, +0.832] | excludes zero |
+| f5 Temporal Consistency | 58 | +0.476 | [+0.244, +0.671] | excludes zero |
+| f3 Sponsorship Independence | 20 | +0.142 | [+0.000, +0.391] | borderline |
+| f4 Cross-Platform Agreement | 41 | +0.037 | [−0.247, +0.302] | not significant |
+| f2 Reviewer Credibility | 58 | −0.227 | [−0.485, +0.064] | not significant |
+| f1 Authenticity | 24 | −0.398 | [−0.704, +0.010] | not significant, wrong sign |
 
-`n` differs by factor — a rho at n=15 is not comparable in strength to one
-at n=50, and none of these individually excludes zero.
+`n` differs by factor — a rho at n=20 is not comparable in strength to one
+at n=58. **f6 and f5 carry essentially all of the composite result** in
+§5.3; f1–f4 do not individually exclude zero. f1's negative point estimate
+(more apparent authenticity associating with LOWER human trust) is
+counter-intuitive and worth a dedicated follow-up before treating it as
+more than noise at n=24 — the interval's upper bound (+0.010) barely
+touches zero, so "no effect" and "a real small negative effect" are both
+still live readings.
+
+### 5.5 The original E5 (2026-08 run) — RETRACTED, kept for provenance only
+
+> Everything in this subsection describes the FIRST annotation attempt,
+> retracted 2026-08-29 for fabricated annotator independence (identical
+> justifications across all three submissions). Kept only as a record of
+> what was found and why it was rejected — none of these numbers describe
+> genuine human judgement and must not be cited as a finding.
+
+**Design.** 60 products (a different set from §5.1's), 3 nominal
+annotators, 1–7 scale.
+
+- Krippendorff's α (ordinal): 0.6480 (passed the 0.60 floor — agreement
+  looking acceptable is exactly what made the fabrication easy to miss at
+  first; α measures consistency, not honesty)
+- Refusal gate: refused n=10, mean human 3.37; scored n=50, mean human 4.68;
+  difference +1.31, 95% CI [+0.57, +2.09] (excluded zero)
+- Overall validity: ρ = −0.2014, 95% CI [−0.502, +0.124] (null; pre-fix
+  figure ρ = −0.110, 95% CI [−0.413, +0.221], see the old §6.1)
+- Per-factor: f1 +0.031 (n=22), f2 +0.175 (n=50), f3 constant (n=22), f4
+  −0.337 (n=15), f5 +0.251 (n=50), f6 +0.281 (n=50) — none excluded zero
 
 ---
 
-## 6. Does the score beat something simpler, and is it a tuning problem? (E6, E15)
+## 6. Does the score beat something simpler, and is it a tuning problem? (E6, E15, E16)
+
+> **✅ REPEATED, 2026-09-02, against the verified §5.1 dataset.** Everything
+> in §6.2–§6.4 below now reflects the independently-verified 60-product
+> annotation set, not the retracted one. **The verdict reverses completely**:
+> the original run of E15/E16 failed all three pre-registered tests; this
+> run passes all three. §6.5 (error analysis) has NOT yet been re-run — it
+> requires inspecting the new dataset's specific worst-disagreement
+> products by hand, which is separate work from re-running the three
+> statistical tests below, and remains a direct next step.
 
 ### 6.1 A pipeline staleness bug, found and fixed before re-measuring anything
 
@@ -437,93 +645,128 @@ regardless of which direction it moved the result.
 
 | Baseline | n | ρ | 95% CI |
 |---|---|---|---|
-| B3 positive sentiment share | 53 | +0.282 | [−0.002, +0.532] |
-| B5 single factor (f6 alone) | 50 | +0.281 | [−0.002, +0.527] |
-| B2 review count | 50 | +0.273 | [−0.003, +0.518] |
-| B5 single factor (f5 alone) | 50 | +0.251 | [−0.038, +0.524] |
-| B5 single factor (f2 alone) | 50 | +0.175 | [−0.163, +0.506] |
-| B4 equal-weighted factors | 50 | −0.081 | [−0.374, +0.235] |
-| **Trust Score** | 50 | **−0.201** | **[−0.502, +0.124]** |
-| B1 average star rating | 52 | −0.208 | [−0.472, +0.077] |
+| B5 single factor (f6 alone) | 58 | +0.713 | [+0.558, +0.832] |
+| B2 review count | 60 | +0.596 | [+0.378, +0.765] |
+| B5 single factor (f5 alone) | 58 | +0.476 | [+0.244, +0.671] |
+| B4 equal-weighted factors | 58 | +0.407 | [+0.160, +0.616] |
+| **Trust Score** | 58 | **+0.340** | **[+0.087, +0.560]** |
+| B3 positive sentiment share | 60 | +0.284 | [+0.016, +0.521] |
+| B1 average star rating | 48 | +0.169 | [−0.149, +0.478] |
+| B5 single factor (f2 alone) | 58 | −0.227 | [−0.485, +0.064] |
 
 **The comparison of record** — Trust Score vs. the star rating a shopper
 already sees — has fully overlapping intervals: **no difference is
 demonstrated in either direction.** Per the pre-registered rule (a higher
 point estimate on overlapping intervals is not a win), this is reported as
-"no baseline separated," not ranked.
+"no baseline separated," not ranked — the Trust Score's higher point
+estimate (+0.340 vs. +0.169) is not itself a result.
+
+**The honest complication, stated plainly rather than buried in the
+table**: three simpler alternatives — raw review count (B2), f6 alone
+(B5), and equal-weighted factors (B4) — all have HIGHER point estimates
+than the composite Trust Score, and f6 alone's interval very nearly
+excludes the Trust Score's own (0.558 vs. 0.560 — closer than any other
+pair here). None of these differences is declared under the pre-registered
+overlap rule, so none is reported as "beats the Trust Score" either. But
+the pattern is consistent and worth naming: on this sample, **the current
+`DEFAULT_WEIGHTS` allocation appears to be diluting f5/f6's signal rather
+than adding to it** — which is exactly the question §6.3's weight refit
+was designed to test, and which it now answers directly.
 
 ### 6.3 E15 — does re-fitting the weights help?
 
-Pre-registered: fit weights by grid search over the simplex, evaluate by
-**leave-one-out cross-validation**, and declare success only if the
-out-of-fold interval **excludes** the current (synthetic-fit) baseline.
-Re-run 2026-08-27 with f1 included for the first time (previously excluded
-under a now-stale "f1 is closed" assumption; re-checked live, f1 is not
-constant on this sample — see §5.4).
+Pre-registered: fit weights by grid search over the simplex (1,001
+allocations, step 0.05, floor `W_FLOOR = 0.10` per factor — see the
+methodology note on why the floor is kept), evaluate by **leave-one-out
+cross-validation**, and declare success only if the out-of-fold interval
+**excludes** the current (synthetic-fit) baseline. Re-run 2026-09-02
+against the verified §5.1 annotation set, n = 58 (products with a human
+rating and ≥ 2 available factors; f3 excluded from the search itself,
+matching the original design, since it is available on too few products to
+search a weight for — the shipped score still includes it).
 
-- Baseline (current weights, f1+f2+f4+f5+f6 only): ρ = **+0.0808**
-- In-sample best fit: ρ = +0.336 (reported to show the overfit, not a result)
-- **Out-of-fold: ρ = +0.187, 95% CI [−0.117, +0.458]**
-- **Verdict: FAIL** — the out-of-fold interval contains the baseline.
+- Baseline (current `DEFAULT_WEIGHTS`, restricted to f1+f2+f4+f5+f6):
+  ρ = **+0.4214**, 95% CI [+0.2161, +0.5994]
+- In-sample best fit: ρ = +0.7237 (reported to show the overfit, not a
+  result) — weights {f1: 0.10, f2: 0.10, f4: 0.10, f5: 0.20, f6: 0.50}
+- **Out-of-fold (leave-one-out): ρ = +0.7092, 95% CI [+0.5755, +0.8054]**
+- **Verdict: PASS** — the out-of-fold interval EXCLUDES the baseline
+  (+0.4214), the pre-registered bar. This is the first time this exact
+  test has passed; the original (retracted) run failed it twice, before
+  and after the f1 staleness fix (§6.1).
 
-**No allocation of the six factors, searched exhaustively under
-cross-validation, reliably beats the synthetic-fit weights on held-out
-data.** This is the second time this exact test has produced the same
-verdict (before and after the f1 staleness fix). Read plainly: **the
-score's problem is not a tuning problem.**
+**A real allocation of the six factors, found by exhaustive search under
+cross-validation, beats the synthetic-fit weights on held-out data.** The
+refit weight strongly favours f5 and f6 (0.20 and 0.50) over f1/f2/f4
+(0.10 each) — consistent with §5.4's per-factor result, where f5 and f6
+were the only two factors to individually clear significance against human
+judgement. Read plainly: **on this sample, the score's problem WAS at
+least partly a tuning problem**, the opposite conclusion from the original
+study.
 
-One exploratory, **not pre-registered** observation: of four factor
-subsets compared after seeing the data, f2+f5+f6 alone (dropping f1, f3,
-f4) reached ρ = +0.321, 95% CI [+0.015, +0.585] — excluding zero. Reported
-as a hypothesis for a pre-registered follow-up test on new data, explicitly
-**not** as a finding — multiple post-hoc comparisons make the best of four
-look better than it has been shown to be.
+One exploratory, **not pre-registered** observation, kept for continuity
+with the original run: of four factor subsets compared after seeing the
+data, f2+f5+f6 alone (dropping f1, f3, f4) reached ρ = +0.5793, 95% CI
+[+0.3875, +0.7345] — excluding zero, and this specific subset is what
+§6.4 goes on to test properly (pre-registered, not exploratory).
 
 ### 6.4 E16 — a genuinely learned model, and a coarser question
 
-Two further, independent, pre-registered tests, run specifically to check
-whether §6.3's failure was a limitation of grid-search weight-fitting
-specifically, rather than of the underlying relationship.
+Two further, independent, pre-registered tests, re-run 2026-09-02 against
+the verified §5.1 dataset, originally designed to check whether §6.3's
+(then-)failure was a limitation of grid-search weight-fitting specifically
+rather than of the underlying relationship. Both now pass.
 
 **16a — ridge regression**, on f2+f5+f6 (the three fully-observed factors,
-avoiding the missingness f1/f4 carry). A genuinely different model family
-from E15's grid search: continuous, possibly-negative coefficients, an
-intercept, L2 shrinkage instead of a hard per-weight floor. Evaluated by
+avoiding the missingness f1/f4 carry, n = 58). A genuinely different model
+family from E15's grid search: continuous, possibly-negative coefficients,
+an intercept, L2 shrinkage instead of a hard per-weight floor. Evaluated by
 **nested** leave-one-out CV — the regularisation strength itself is chosen
 by an inner cross-validation on the training fold only, so no held-out
 product's information leaks into its own evaluation.
 
-- Baseline (current weights, restricted to f2+f5+f6): ρ = +0.321 (§6.3's
-  exploratory figure, recomputed here as the fixed comparison point)
-- **Ridge, nested out-of-fold: ρ = +0.162, 95% CI [−0.167, +0.480]**
-- **Verdict: FAIL** — and notably *worse* than the simple average it was
-  tested against, not better. A model with more capacity did not find
-  hidden structure; it had more ways to fit 50 products and less to show
-  for it out-of-fold — exactly what §6.3's in-sample/out-of-fold gap
-  (0.336 vs. 0.187) already predicted would happen with more capacity, not
-  less.
+- Baseline (current weights, restricted to f2+f5+f6): ρ = +0.5793, 95% CI
+  [+0.3875, +0.7345] (§6.3's exploratory figure, recomputed here as the
+  fixed comparison point)
+- **Ridge, nested out-of-fold: ρ = +0.7261, 95% CI [+0.5803, +0.8300]**
+- **Verdict: PASS** — the out-of-fold interval excludes BOTH zero and the
+  baseline point estimate, the pre-registered bar. Unlike the original
+  (retracted) run, added model capacity here found real structure rather
+  than overfitting three products' worth of noise.
 
 **16b — coarser discrimination.** A different, looser question than
 fine-grained ranking: does the Trust Score at least separate the
 human-rated top third of products from the bottom third? Mann-Whitney U,
 pre-registered success criterion p<0.05 **and** the top group scoring
-higher.
+higher. n = 58, 19 products per tercile (middle third dropped by design).
 
-- Top-third median Trust Score: 57.8. Bottom-third median: **63.9**.
-- U = 87.0, p = 0.127.
-- **Verdict: FAIL, and in the wrong direction** (not significant, so this
-  is not evidence the relationship truly inverts — but it is not the
-  reassuring kind of null result either).
+- Bottom-third human rating range [1.67, 3.67]; top-third range [5.00, 6.33].
+- Median Trust Score, bottom group: **43.3**. Top group: **57.5**.
+- U = 296.0, **p = 0.0008**.
+- **Verdict: PASS, correct direction** — the top-rated group scores
+  meaningfully higher, and the effect is far from marginal (p < 0.001).
 
-**Three independent, differently-designed tests (§6.3, §6.4) now agree**:
-a hand-set weighting, an exhaustively cross-validated re-weighting, and a
-genuinely learned regularised model all fail to track human judgement on
-this data, and added model capacity made the out-of-fold result worse, not
-better. This rules out "wrong weights" and "too simple a model" as the
-explanation and motivates §6.5's direct inspection of *which* products
-disagree and why.
+**Three independent, differently-designed tests (§6.3, §6.4) now agree, in
+the opposite direction from the original study**: a hand-set weighting, an
+exhaustively cross-validated re-weighting, a genuinely learned regularised
+model, AND a coarse top/bottom discrimination all find real structure
+tracking human judgement on this verified data. This does not mean
+`DEFAULT_WEIGHTS` should be changed in production on the strength of a
+single n=58 refit — that is a separate decision from reporting the
+finding — but it does mean **"the score's problem is not a tuning
+problem" no longer holds**, and §6.5's error-analysis motivation (find
+*which* products disagree and why) is now worth re-running on this
+dataset specifically to see whether the same under-/over-trusting
+mechanisms recur.
 
 ### 6.5 Error analysis — where, specifically, does it fail
+
+> **⚠ NOT yet re-run against the verified §5.1 dataset.** Everything below
+> describes the ORIGINAL, retracted 60-product set's worst-disagreement
+> cases (§5.5) — a different set of products from the ones §5.1–§6.4 now
+> report on. Kept as a record of the method and a real, specific pattern it
+> found; whether the same two mechanisms (f2's near-flatness, off-topic
+> YouTube comments) recur on the new dataset has not been checked.
 
 Rather than stop at "the correlation is null," the individual products
 where the Trust Score and human judgement disagree most were inspected
@@ -576,18 +819,16 @@ gesture.
 
 ## 7. Limitations
 
-1. **n = 50.** Every confidence interval in §§5–6 is wide enough that
-   "no difference detected" and "no relationship detected" describe limited
-   statistical power as much as they describe the underlying system. Fisher
-   z-interval power check, computed directly against this section's own
-   numbers rather than assumed: if the true effect matches §6.3's
-   out-of-fold weight-refit estimate (ρ = 0.187), a same-shaped 95% CI
-   first excludes zero around **n ≈ 120**. The more optimistic,
-   non-pre-registered f2+f5+f6 exploratory finding (ρ = 0.321, §6.3) would
-   already exclude zero at the current n = 50 — but §6.4 tested it with an
-   independent, properly cross-validated model and it got *worse*
-   (ρ = 0.162), which is itself evidence the exploratory figure was fragile
-   rather than a real effect worth the power calculation.
+1. **n = 58 (§5, §6).** Every confidence interval in §§5–6 is already
+   narrow enough to exclude zero where a real effect is reported (f5, f6,
+   the composite score, the E15/E16 refit results) — a real result, not
+   merely "not yet enough power to see nothing." But the interval widths
+   are still wide in absolute terms (e.g. the composite score's
+   [+0.087, +0.560] spans a 6x range in the point estimate), so every
+   number in §§5–6 should be read as "a real effect has been detected,"
+   not as a precise, tight estimate of its size. A larger replication is
+   the natural next step for tightening these, not for re-deciding
+   direction.
 2. **Single domain.** Indian electronics/gadgets. No generalisation claim to
    other product categories is made or tested.
 3. **The Flipkart control condition could not be run** (§2.4) — no product
@@ -598,44 +839,97 @@ gesture.
    measured, positive-point-estimate, non-significant results**, shipped as
    opt-ins rather than defaults, consistent with this project's standard for
    what counts as a demonstrated improvement.
-6. **The refusal gate (§5.2) is the one component with a significant,
-   positive validation result.** Everything else in the continuous score is
-   reported as measured, not as proven.
-7. **No automated product-match / relevance verification stage exists yet.**
-   §6.5's error analysis found a real, specific instance of this gap
-   (off-topic YouTube comments scored as product opinions) by direct
-   inspection of the worst-disagreement cases, not by a systematic audit of
-   all evidence. A general check — does this review/comment text actually
-   discuss the labelled product — was proposed but is **not built or
-   measured**, and no specific count of how many units are affected
-   corpus-wide is claimed. Building and measuring that check is the most
-   direct next step §6.5 motivates.
+6. **The composite score (§5.3) and two of six factors (§5.4: f5, f6) now
+   have a significant, positive validation result; the refusal gate does
+   not, on this sample (§5.2, n=2 refused, too few to test).** This is the
+   reverse of the original study's pattern (refusal gate significant,
+   composite score null) — a reminder that which specific finding clears
+   significance can depend on which 60 products happen to be drawn, and
+   neither study is large enough to treat its own pattern as the final word.
+7. **§6.5 (error analysis) has not been re-run against the verified §5.1
+   annotation set**, unlike §6.2–§6.4 (the statistical baseline/refit
+   tests), which have. §6.5 still describes the original, retracted
+   dataset's specific worst-disagreement products. This is now the single
+   most direct next step this document identifies — do the same under-
+   /over-trusting mechanisms (f2's near-flatness, off-topic YouTube
+   comments) recur on the new products, or is the picture different.
+8. **Annotators did not always see identical evidence (§5.0).** Annotator
+   "a" was shown a smaller packet (missing Reddit) than "b"/"c" on 51 of 60
+   products. Agreement remained high regardless (pairwise Spearman
+   +0.895–+0.953), but a cleaner design would guarantee identical packets
+   across annotators before the next round.
+9. **No automated product-match / relevance verification stage existed at
+   the time §6.5 was written.** §6.5's error analysis (itself retracted
+   above) found a real, specific instance of this gap by direct inspection
+   of the worst-disagreement cases, not by a systematic audit. That relevance
+   filter has since been built (`src/intelligence/relevance.py`) and is now
+   in production, independent of and after the retraction — see its own
+   dev set (`data/annotation/relevance_dev_set.csv`) for its measured
+   precision/recall, which does not depend on this section's withdrawn data.
+10. **YouTube transcripts (§2.2a) are live but corpus-scale unmeasured.**
+   Only 40 of 452 known review videos have been fetched (rate-limit-bounded),
+   no corpus-wide rescore including transcript evidence has been run, and
+   the historical corpus behind §§2.4–3.6's other numbers predates the
+   feature entirely. The extraction/disclosure logic itself is validated
+   against 29 real, hand-labelled passages (§2.2a) — a dev-set check, not a
+   corpus-scale one, same distinction §3.1's f1 signals and §3.8's ABSA
+   baseline already draw between the two kinds of evidence.
 
 ---
 
 ## 8. Summary of what this paper can honestly claim
 
+**As of 2026-09-02, §5 and §6.2–§6.4 report genuine, independently-verified
+results; only §6.5 remains retracted/unreported.** Both the composite-score
+question (does it track human judgement at all) and the tuning question
+(are the current weights any good) have now been answered on the same
+verified 60-product annotation, checked mechanically for the fabrication
+that invalidated the original attempt before any number was computed.
+
 - A working, live, multi-platform evidence-collection and scoring pipeline,
-  offered and validated as an **explainable evidence-assessment system**,
-  not as a proven predictor of human trust judgement (§1).
-- A **significant, validated result**: the system's decision to abstain from
-  scoring thin evidence agrees with independent human judgement
-  (§5.2) — closely related to selective prediction / learning-to-reject in
-  the ML literature.
+  offered as an **explainable evidence-assessment system** — six
+  independently-interpretable factors, each with a stated availability
+  condition and caveat, combined into an interval-reported score that
+  declines to report at all below a derived evidence floor (§1, §4).
+- **A real, positive composite-validity result** (§5.3): Spearman
+  ρ = +0.340, 95% CI [+0.087, +0.560], n = 58, against an
+  independently-verified 60-product human annotation (α = 0.892). Two
+  factors — f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
+  Consistency (ρ = +0.476) — carry most of this signal (§5.4); f1–f4 do
+  not individually clear significance.
+- **A real, positive tuning result, reversing the original study's finding**
+  (§6.3, §6.4): a grid-search weight refit (out-of-fold ρ = +0.709 vs.
+  +0.421 baseline), a nested ridge regression (ρ = +0.726 vs. +0.579
+  baseline), and a coarse top/bottom-third discrimination (p = 0.0008,
+  correct direction) all pass their pre-registered bars. The current
+  `DEFAULT_WEIGHTS` allocation is demonstrably improvable on real data —
+  a different, more actionable conclusion than "the score's problem is not
+  a tuning problem," which is what the same three tests found the first
+  time.
+- **Component-level validation against independent, external ground
+  truth, not this project's own annotators**: sentiment classification
+  (0.9402 accuracy, 0.0117 ECE), ABSA benchmarked against published
+  SemEval-2014 data (§3.8), and the fabrication classifier's cross-domain
+  transfer tested against an independently published deception corpus
+  (§3.1).
 - A **reproducible negative result** on cross-domain fake-review detection
-  transfer (§3.1), human-verified, not LLM-estimated.
+  transfer (§3.1): ROC-AUC 0.508, human-replicated, 95% CI containing
+  chance, leading to the classifier being permanently disabled rather than
+  kept with a caveat.
 - A **measured, real confound** in cross-platform agreement scoring and a
   calibration for it (§3.4.2), shown to preserve real product-level signal
   (ρ = 0.335 correlation intact) while removing a platform-constant
   ceiling effect.
-- A **properly-controlled null result** on whether the combined score tracks
-  overall human trustworthiness judgement (§5.3), replicated after fixing a
-  real pipeline bug, and shown via **three** independent pre-registered
-  tests (§6.2–§6.4) not to be explained by the wrong comparison, the wrong
-  weights, or too simple a model — ruling out the three most obvious
-  objections in one methodology, rather than leaving them open.
-- A **specific, evidenced diagnosis of where the score fails** (§6.5), not
-  just that it does: a mechanistic explanation for under-trusting
-  (single-source products penalised by a near-flat f2) and a concrete,
-  fixable collection gap for over-trusting (YouTube comments about a video,
-  not a product, currently scored as product opinions).
+
+**What this paper cannot yet claim**: whether the Trust Score, AS CURRENTLY
+WEIGHTED, beats the simplest baseline (raw star rating) — the comparison of
+record (§6.2) has fully overlapping intervals, reported as "no baseline
+separated," not a win, even though three other simple alternatives (review
+count, f6 alone, equal weighting) have higher point estimates than the
+composite score on this sample. Whether `DEFAULT_WEIGHTS` should actually
+be changed in production on the strength of this refit is a separate
+engineering decision from reporting that a better allocation exists. The
+refusal gate's agreement with human judgement is also, separately,
+unconfirmed either way on the current sample (§5.2, n=2 refused), and
+§6.5's error analysis has not been re-run to check whether the original
+study's specific under-/over-trusting mechanisms recur on this dataset.

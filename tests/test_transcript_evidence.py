@@ -176,3 +176,95 @@ class TestPlatformIndependence:
 
 def test_self_test_script_passes():
     TE._self_test()
+
+
+class TestDevSetValidation:
+    """
+    data/annotation/transcript_dev_set.csv -- 29 real passages from actually
+    fetched transcripts, hand-labelled against the rules documented above
+    (see src/eval/build_transcript_dev_set.py for how and why each row was
+    chosen). --validate reports precision/recall against it; these tests pin
+    the dev set's shape and a few of its most load-bearing individual rows
+    directly, so a change to classify_passage/detect_disclosure that quietly
+    breaks one of the documented real findings fails in CI, not just in a
+    manually-run report.
+    """
+
+    @staticmethod
+    def _rows():
+        import csv
+        from pathlib import Path
+
+        path = (Path(__file__).resolve().parents[1] / "data" / "annotation"
+                / "transcript_dev_set.csv")
+        return list(csv.DictReader(path.open(encoding="utf-8")))
+
+    def test_dev_set_exists_with_expected_columns(self):
+        rows = self._rows()
+        assert len(rows) >= 25
+        expected_cols = {"video_id", "product_id", "start", "text",
+                          "expected_keep", "expected_reason",
+                          "expected_disclosure", "note"}
+        assert expected_cols <= set(rows[0].keys())
+
+    def test_every_row_is_real_fetched_text_not_a_placeholder(self):
+        """Every row must trace back to an actually-fetched transcript --
+        this dev set's whole point is real text, not invented examples."""
+        from src.collect.youtube_transcript import load_raw_cache
+
+        raw = load_raw_cache()
+        fetched_video_ids = {r["video_id"] for r in raw.values()
+                             if r.get("status") == "ok"}
+        for row in self._rows():
+            assert row["video_id"] in fetched_video_ids, (
+                f"{row['video_id']} is not an actually-fetched transcript")
+
+    def test_the_provided_by_passage_is_kept_and_not_a_disclosure(self):
+        """Real passage (-3uvPJ27nQM): 'provided by' names no sponsorship
+        pattern at all -- correctly kept as ordinary product content, and
+        correctly not flagged as a disclosure."""
+        rows = self._rows()
+        row = next(r for r in rows if r["video_id"] == "-3uvPJ27nQM"
+                   and "provided by TP link" in r["text"])
+        assert TE.classify_passage(row["text"])[0] is True
+        assert TE.detect_disclosure([{"start": 0.0, "text": row["text"]}]) is None
+
+    def test_documented_recall_gap_passages_are_still_dropped(self):
+        """
+        REGRESSION GUARD, inverted: these real passages (router throughput
+        numbers, a reliability opinion using the word 'trust') are genuine
+        product content that classify_passage currently misses because they
+        name no ABSA aspect and no _EXPERIENCE_RE verb -- a documented, real
+        recall gap, not a bug to silently fix here. This test pins that the
+        gap is what --validate's recall=0.579 figure is actually measuring,
+        so if a future change to the aspect/experience patterns starts
+        catching these, --validate's own recall number should improve
+        alongside it rather than this test failing in surprise.
+        """
+        rows = self._rows()
+        gap_rows = [r for r in rows if r["note"].startswith("GAP:")]
+        assert len(gap_rows) >= 5
+        still_missed = sum(
+            1 for r in gap_rows if TE.classify_passage(r["text"])[0] is False)
+        assert still_missed == len(gap_rows), (
+            "a recall-gap row now passes -- update its `note` and "
+            "expected_keep no longer needs the GAP label"
+        )
+
+    def test_the_passive_voice_gifted_disclosure_is_still_missed(self):
+        """
+        REGRESSION GUARD, inverted, on the single real positive disclosure
+        example in the corpus: 'this was sent to me' (passive voice) is
+        genuine gifted-unit language that _GIFTED_RE misses because it only
+        matches active voice ('sent ME this'). Real, documented gap -- see
+        src/eval/build_transcript_dev_set.py's _MERGED_NOTE.
+        """
+        rows = self._rows()
+        row = next(r for r in rows if r["expected_disclosure"] == "gifted")
+        assert TE.detect_disclosure([{"start": 0.0, "text": row["text"]}]) is None
+
+    def test_validate_runs_without_raising(self, capsys):
+        TE._validate()
+        out = capsys.readouterr().out
+        assert "classify_passage KEEP" in out
+        assert "detect_disclosure FIRED" in out

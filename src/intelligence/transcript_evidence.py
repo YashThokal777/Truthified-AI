@@ -628,6 +628,91 @@ def _self_test() -> None:
         raise SystemExit(1)
 
 
+# --------------------------------------------------------------- validation
+
+def _validate() -> None:
+    """
+    Precision/recall against data/annotation/transcript_dev_set.csv --
+    29 real, hand-labelled passages from actually-fetched transcripts (see
+    src/eval/build_transcript_dev_set.py for how each row was chosen and
+    labelled, and why). Same honest framing as relevance.py's dev set: a
+    developer-labelled sanity check, not human-validation data.
+
+    Unlike relevance.py's _validate(), this needs no corpus lookup: every
+    row carries the exact text classify_passage()/detect_disclosure() run
+    against, since both are pure functions of text (plus optional product
+    terms) rather than something computed once and cached on a unit.
+
+    HONEST GAP, stated plainly rather than hidden in the numbers: every
+    transcript fetched so far contains ZERO genuine paid/gifted/affiliate
+    disclosure spoken cleanly within one passage -- this module's own
+    docstring already reports that finding over the 23-transcript sample.
+    The dev set's one positive disclosure example is real speech
+    (2Me1Acf93zk) but had to be reassembled across a passage-window boundary
+    to test the REGEX itself in isolation from that windowing gap -- see
+    src/eval/build_transcript_dev_set.py's own note on that row. If the dev
+    set ever ends up with zero positive examples (e.g. after a future
+    relabelling), recall prints "n/a" rather than a fabricated number.
+    """
+    import csv
+    from pathlib import Path
+
+    dev_path = (Path(__file__).resolve().parents[2] / "data" / "annotation"
+                / "transcript_dev_set.csv")
+    if not dev_path.exists():
+        print(f"  No dev set at {dev_path}. Run "
+              "`python -m src.eval.build_transcript_dev_set` to regenerate it -- "
+              "it hand-labels real cached transcript passages, so it only "
+              "covers whatever has actually been fetched, not a fixed target.")
+        return
+
+    rows = list(csv.DictReader(dev_path.open(encoding="utf-8")))
+
+    keep_true, keep_pred = [], []
+    reason_matches = reason_total = 0
+    disc_true, disc_pred = [], []
+
+    for row in rows:
+        text = row["text"]
+        expected_keep = int(row["expected_keep"])
+        keep, reason = classify_passage(text)
+        keep_true.append(expected_keep)
+        keep_pred.append(1 if keep else 0)
+
+        if expected_keep == 0:
+            reason_total += 1
+            if reason == row["expected_reason"]:
+                reason_matches += 1
+
+        disc = detect_disclosure([{"start": 0.0, "text": text}])
+        disc_true.append(0 if row["expected_disclosure"] == "none" else 1)
+        disc_pred.append(0 if disc is None else 1)
+
+    def prf(y_true, y_pred):
+        tp = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 1)
+        fp = sum(1 for t, p in zip(y_true, y_pred) if t == 0 and p == 1)
+        fn = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 0)
+        precision = tp / (tp + fp) if (tp + fp) else float("nan")
+        recall = tp / (tp + fn) if (tp + fn) else float("nan")
+        return precision, recall, tp, fp, fn
+
+    print(f"  {len(rows)} hand-labelled real passages "
+          "(data/annotation/transcript_dev_set.csv)")
+
+    p, r, tp, fp, fn = prf(keep_true, keep_pred)
+    print(f"  classify_passage KEEP    precision={p:.3f}  recall={r:.3f}  "
+          f"(tp={tp} fp={fp} fn={fn})")
+    if reason_total:
+        print(f"  drop reason matches expected on the {reason_total} rows "
+              f"labelled as dropped: {reason_matches}/{reason_total}")
+
+    n_pos_disc = sum(disc_true)
+    p, r, tp, fp, fn = prf(disc_true, disc_pred)
+    recall_str = "n/a (0 real positive examples in the fetched corpus)" if n_pos_disc == 0 else f"{r:.3f}"
+    print(f"  detect_disclosure FIRED  precision={p:.3f}  recall={recall_str}  "
+          f"(tp={tp} fp={fp} fn={fn})")
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     import io
     import sys
@@ -636,6 +721,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                                   errors="replace")
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--validate", action="store_true",
+                    help="precision/recall against the hand-labelled dev set")
     ap.add_argument("--build", action="store_true",
                     help="build transcript OpinionUnit rows into the cache")
     ap.add_argument("--limit", type=int, default=None)
@@ -643,6 +730,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.self_test:
         _self_test()
+        return 0
+    if args.validate:
+        _validate()
         return 0
     if args.build:
         rows = build_units(limit=args.limit)
@@ -656,7 +746,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"  spoken disclosure: {dict(disc)}")
         print(f"  platform flag:     {dict(flag)}")
         return 0
-    print("Pass --self-test or --build.")
+    print("Pass --self-test, --validate, or --build.")
     return 1
 
 

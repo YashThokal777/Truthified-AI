@@ -220,6 +220,15 @@ button:disabled:hover { background: transparent; color: var(--text-primary); bor
            background: transparent;
            border: 2px solid var(--border); color: var(--text-primary); }
 
+/* Sub-score quick-glance row on Analysis, beside the main gauge. */
+.quickfactors { display: flex; gap: 2px; background: var(--border);
+                 margin-top: 18px; border: 2px solid var(--border); }
+.quickfactor { flex: 1; background: var(--surface-card); padding: 12px 14px; text-align: center; }
+.quickfactorval { font-family: 'Space Grotesk', sans-serif; font-size: 22px;
+                   font-weight: 700; line-height: 1; color: var(--text-primary); }
+.quickfactorlabel { margin-top: 6px; font-size: 11px; color: var(--text-secondary);
+                     text-transform: uppercase; letter-spacing: 0.03em; font-weight: 700; }
+
 .heroverdict { display: flex; align-items: center; gap: 18px; }
 .heroicon { font-size: 42px; line-height: 1; flex-shrink: 0; font-weight: 700; }
 .heroicon.ok { color: var(--tertiary); }
@@ -340,9 +349,135 @@ button:disabled:hover { background: transparent; color: var(--text-primary); bor
     transition: none !important; transform: none !important; }
 }
 
+/* ---------------------------------------------------------- nav (dashboard) */
+.navbar { max-width: var(--container-max); margin: 0 auto; padding: 0 var(--gutter);
+          border-bottom: 2px solid var(--border); }
+
+/* ------------------------------------------------------------ dashboard shell */
+/* 2026-09-02: sidebar retired in favor of a sticky top navbar with a
+   smoothly sliding active-tab pill, per the user's own explicit request
+   ("change sideBar to smooth NavBar") -- inspired in part by reviewing
+   buyhatke.com's product page, which keeps navigation in a slim top bar
+   rather than a persistent side rail. The sliding pill itself is a Framer
+   Motion shared layoutId (see PILL_SPRING / .pillbg in App.jsx) so the
+   highlight animates smoothly between tabs instead of jumping -- the
+   "smooth" the request asked for. Sharp corners stay (0 radius, no blur)
+   to keep the brutalist system intact; only the transition is soft.
+
+   Logo + nav folded into ONE row (2026-09-02, second pass): per the user's
+   own reference, aceternity.com's "Simple Navbar With Hover Effects" --
+   logo left, nav items next to it, all one bar. Its hover mechanic (a
+   second pill that tracks the mouse, independent of selection) is
+   reproduced too -- see .hoverbg / hoveredTab in App.jsx.
+
+   Status/help/New-Search dropped to a quieter SECOND row underneath
+   (2026-09-02, third pass), left corner and right corner, so the actual
+   nav bar only carries navigation -- per the user's own explicit request. */
+.dashshell { display: flex; flex-direction: column; gap: 0;
+             max-width: var(--container-max); margin: 0 auto; }
+.tabbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center;
+          gap: 20px; padding: 12px var(--gutter);
+          background: var(--surface); border-bottom: 2px solid var(--border); }
+.tabbarsub { display: flex; align-items: center; justify-content: space-between;
+             gap: 16px; flex-wrap: wrap; padding: 10px var(--gutter);
+             background: var(--surface); border-bottom: 2px solid var(--border); }
+.tabbarstatus { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.statusdot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+             background: var(--tertiary);
+             box-shadow: 0 0 0 3px rgba(74, 222, 128, .18); }
+.statussub { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.pillnav { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+.pillnavitem { flex-shrink: 0;
+               padding: 10px 18px; background: transparent; border: 2px solid transparent;
+               color: var(--text-secondary); font-size: 13.5px; white-space: nowrap;
+               text-transform: uppercase; font-weight: 700; letter-spacing: 0.02em; }
+.pillnavitem:hover { color: var(--text-primary); background: var(--surface-high);
+                      border-color: transparent; transform: none; }
+.pillnavitem.on { color: var(--accent-foreground); background: var(--primary); }
+.pillnavitem.on:hover { color: var(--accent-foreground); background: var(--primary); }
+.tabbarlink { flex-shrink: 0; font-size: 12px; white-space: nowrap; }
+.dashmain { min-width: 0; padding: 0 var(--gutter) 80px; }
+@media (max-width: 900px) {
+  .tabbar { gap: 12px; }
+}
+
+.cards2 { display: grid; gap: 2px; background: var(--border); margin-bottom: var(--stack-sm);
+          grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: stretch; }
+.cards2 > .card { background: var(--surface-card); }
+
+/* ------------------------------------------------------- evidence quality matrix */
+.matrixrow { padding: 14px 0; border-bottom: 2px solid var(--border); }
+.matrixrow:last-of-type { border-bottom: 0; }
+.segmentbar { display: flex; gap: 3px; margin-top: 8px; }
+.segmentbar i { flex: 1; height: 10px; background: var(--surface-high); }
+.segmentbar i.on { background: var(--primary); }
+
+/* ----------------------------------------------------------------- source funnel */
+.funnelrow { padding: 12px 0; border-bottom: 2px solid var(--border); }
+.funnelrow:last-child { border-bottom: 0; }
+.funnelbar { height: 10px; margin-top: 6px; background: var(--danger);
+             opacity: .35; overflow: hidden; }
+.funnelbar i { display: block; height: 100%; background: var(--tertiary);
+               opacity: 1; transition: width .6s cubic-bezier(.2,.7,.3,1); }
+
+/* --------------------------------------------------------------- youtube sources */
+.videogrid { display: grid; gap: 2px; background: var(--border); margin-top: 4px;
+             grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.videocard { background: var(--surface-card); padding: 18px; display: flex;
+             flex-direction: column; }
+
+/* -------------------------------------------------------------- analytical factors */
+.factorcellgrid { display: grid; gap: 2px; background: var(--border); margin-top: 4px;
+                   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.factorcell { background: var(--surface-card); padding: 18px; }
+
+/* ------------------------------------------------------- live evidence stream */
+.streamcard { border-left: 4px solid var(--border); padding-left: 16px; }
+.streamcard.credible { border-left-color: var(--tertiary); }
+.streamcard.excluded { border-left-color: var(--danger); opacity: .8; }
+
+/* ------------------------------------------------------------------ analysis split */
+.analysissplit { display: grid; gap: 2px; background: var(--border);
+                  grid-template-columns: minmax(280px, 1.5fr) minmax(240px, 1fr); }
+.analysissplit > * { background: var(--surface-card); padding: 0; }
+.analysismain { padding: 4px; }
+.evidencerecord { padding: 18px; max-height: 620px; overflow-y: auto; }
+.recordcard { border: 2px solid var(--border); padding: 14px; margin-bottom: 10px; }
+.recordcard:last-child { margin-bottom: 0; }
+@media (max-width: 900px) { .analysissplit { grid-template-columns: 1fr; } }
+
+/* --------------------------------------------------------------- pipeline diagram */
+.pipelinegrid { display: grid; gap: 2px; background: var(--border); margin: 14px 0 4px;
+                grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.pipelinecell { background: var(--surface-card); padding: 20px; }
+
 /* ------------------------------------------------------------------- pages */
 .prodhead { display: flex; gap: var(--stack-sm); align-items: flex-start;
             padding: var(--stack-md) 0 var(--stack-sm); }
+.prodheadmain { flex: 1; min-width: 0; }
+
+/* The trust score "peek" in the product header -- visible on every tab
+   except Analysis (which already shows the full card), so the number that
+   matters most is never more than a glance away, mirroring where
+   buyhatke.com places its own AI Score: right beside the price/title,
+   not buried behind a click. */
+.scorepeek { display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+             padding: 10px 18px 10px 10px; background: var(--surface-card);
+             border: 2px solid var(--border); text-align: left; }
+.scorepeek:hover { background: var(--surface-high); border-color: var(--text-primary);
+                    color: var(--text-primary); transform: none; }
+.scorepeektext { display: flex; flex-direction: column; gap: 2px; }
+.scorepeeknum { font-family: 'Space Grotesk', sans-serif; font-size: 26px;
+                font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+.scorepeeknum .good { color: var(--tertiary); }
+.scorepeeknum .mid { color: var(--warning); }
+.scorepeeknum .bad { color: var(--danger); }
+.scorepeekband { font-size: 11px; color: var(--text-secondary); text-transform: uppercase;
+                  letter-spacing: 0.04em; font-weight: 700; white-space: nowrap; }
+@media (max-width: 700px) {
+  .prodhead { flex-wrap: wrap; }
+  .scorepeek { width: 100%; justify-content: flex-start; }
+}
 .tabs { display: flex; gap: 0; border-bottom: 2px solid var(--border);
         margin-bottom: var(--stack-sm); overflow-x: auto; }
 .tab { position: relative; background: none; border: 0; border-radius: 0;
@@ -363,9 +498,17 @@ button:disabled:hover { background: transparent; color: var(--text-primary); bor
 .split > .card { background: var(--surface-card); }
 @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
 
-.ring { position: relative; display: inline-grid; place-items: center; }
-.ring svg { position: absolute; inset: 0; }
-.ringtext { position: relative; text-align: center; }
+/* Speedometer-style trust score gauge (2026-09-02, replacing a filling
+   ring per the user's own reference image) -- a 5-band coloured arc with a
+   needle, drawn entirely in App.jsx's ScoreGauge; this just lays out the
+   0/100 end labels underneath it. */
+.gauge { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+.gauge svg { display: block; }
+.gaugelabels { display: flex; justify-content: space-between; width: 100%;
+               margin-top: -6px; font-family: 'Space Grotesk', sans-serif;
+               font-weight: 700; font-size: 12px; padding: 0 2px; }
+.gaugelabels .lo { color: var(--danger); }
+.gaugelabels .hi { color: var(--tertiary); }
 
 .line { display: flex; gap: 10px; align-items: flex-start;
         padding: 8px 0; font-size: 15.5px; }
