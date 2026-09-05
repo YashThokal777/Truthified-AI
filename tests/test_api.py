@@ -19,6 +19,8 @@ Postgres, so every test here still exercises collection+scoring exactly as
 before -- see that fixture's own docstring.
 """
 
+from unittest.mock import patch
+
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
@@ -237,6 +239,63 @@ class TestAssessStreamUsesTheCollectionCache:
         assert r1.status_code == 200
         assert r2.status_code == 200
         assert call_counts == {"reddit": 1, "amazon": 1, "youtube": 1}
+
+
+class TestAskSpecFallback:
+    """
+    GET /api/product/{id}/ask -- src.intelligence.product_specs' labeled,
+    AI-generated fallback (added 2026-09-05), which must appear ONLY when
+    the evidence-grounded rag_answer itself abstains, and never otherwise.
+    Mocks src.rag.answer directly (the name the route imports fresh from
+    src.rag each call) so both branches are exercised without depending on
+    real retrieval internals -- tests/test_rag_filter.py already covers
+    those.
+    """
+
+    PID = "LIVE-test-wireless-earbuds"
+    TITLE = "Test Wireless Earbuds"
+
+    def test_no_spec_answer_when_rag_answer_does_not_abstain(self, client):
+        grounded = {"question": "q", "abstained": False, "passages": ["a real quote"]}
+        with patch("src.rag.answer", return_value=grounded), \
+             patch("src.intelligence.product_specs.generate_spec_answer") as mock_spec:
+            r = client.get(f"/api/product/{self.PID}/ask",
+                           params={"title": self.TITLE, "q": "is this compatible with a MacBook?"})
+        assert r.status_code == 200
+        mock_spec.assert_not_called()
+        assert "spec_answer" not in r.json()
+
+    def test_spec_answer_appears_only_on_abstention_and_is_labeled(self, client):
+        abstained = {"question": "q", "abstained": True, "passages": []}
+        spec_result = {"available": True, "reason": None,
+                       "answer": "It uses Bluetooth, which macOS supports natively -- "
+                                 "confirm the exact version against the box.",
+                       "confidence": "medium", "model": "gemini-3.5-flash-lite"}
+        with patch("src.rag.answer", return_value=abstained), \
+             patch("src.intelligence.product_specs.generate_spec_answer",
+                   return_value=spec_result) as mock_spec:
+            r = client.get(f"/api/product/{self.PID}/ask",
+                           params={"title": self.TITLE, "q": "is this compatible with a MacBook?"})
+        assert r.status_code == 200
+        body = r.json()
+        mock_spec.assert_called_once()
+        assert body["spec_answer"]["available"] is True
+        assert body["spec_answer"]["answer"] == spec_result["answer"]
+        assert body["spec_answer"]["source"] == "ai_generated_unverified"
+
+    def test_spec_answer_failure_does_not_break_the_endpoint(self, client):
+        """The one contract that matters most: a broken Gemini call must
+        cost one missing fallback field, never a 500 on /ask."""
+        abstained = {"question": "q", "abstained": True, "passages": []}
+        unavailable = {"available": False, "reason": "RuntimeError: boom",
+                       "answer": None, "confidence": None, "model": None}
+        with patch("src.rag.answer", return_value=abstained), \
+             patch("src.intelligence.product_specs.generate_spec_answer",
+                   return_value=unavailable):
+            r = client.get(f"/api/product/{self.PID}/ask",
+                           params={"title": self.TITLE, "q": "is this compatible with a MacBook?"})
+        assert r.status_code == 200
+        assert r.json()["spec_answer"]["available"] is False
 
 
 class TestProduct:

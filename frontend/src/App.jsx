@@ -535,6 +535,24 @@ function Chat({ productId, title, onFactor, initialQuestion, onConsumedInitial }
                           Sources: {sources.join(' · ')}
                         </p>
                       )}
+
+                      {/* Only present when rag_answer itself abstained (src/api/main.py's
+                          /ask route) -- never shown alongside a real evidence-grounded
+                          answer above. Deliberately styled to look nothing like the
+                          evidence card: no confidence badge reuse, no "Sources" line,
+                          a visible, non-dismissable caption on every render. */}
+                      {m.spec_answer?.available && (
+                        <div className="specfallback">
+                          <div className="specfallbacklabel">
+                            <span className="dot" /> AI general knowledge — not from reviews
+                          </div>
+                          <div>{m.spec_answer.answer}</div>
+                          <p className="specfallbackcaveat">
+                            Not verified against reviews or the manufacturer — confirm
+                            before relying on this.
+                          </p>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1127,9 +1145,11 @@ function AnalysisProgress({ stages }) {
     <div className="card fade">
       <h3>Assessing the evidence</h3>
       <p className="muted" style={{ marginBottom: 4 }}>
-        Real progress, not a fixed wait. Every assessment searches Reddit,
-        Amazon.in and YouTube live -- nothing is cached, so this typically
-        takes 30-90 seconds even for a product you just looked at.
+        Real progress, not a fixed wait. A source collected within the last
+        24 hours is served from the database instead of searched again, so
+        this is usually fast on a repeat view -- a source seen for the
+        first time (or due for a refresh) still searches Reddit, Amazon.in
+        or YouTube live, which can take 30-90 seconds.
       </p>
       {STAGE_LIST.map(({ key, label }) => {
         const s = stages[key]

@@ -52,9 +52,9 @@ const EXAMPLE_FACTORS = [
 ]
 
 const FAST_MARQUEE = ['LIVE EVIDENCE', 'NO CATALOGUE', 'THREE PLATFORMS',
-  'REFUSES TO GUESS', 'CROSS-PLATFORM AGREEMENT', 'NEVER CACHED']
+  'REFUSES TO GUESS', 'CROSS-PLATFORM AGREEMENT', '24-HOUR CACHE']
 const SLOW_MARQUEE = ['Amazon.in', 'Reddit', 'YouTube comments',
-  'YouTube transcripts', 'Collected fresh, every single time']
+  'YouTube transcripts', 'Collected live, cached for 24 hours']
 
 // Pure-CSS infinite marquee, content duplicated once so the loop is
 // seamless -- no external library. Disabled under reduced motion by the

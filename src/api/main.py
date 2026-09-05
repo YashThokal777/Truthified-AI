@@ -857,11 +857,34 @@ def build_app():
         tests/test_rag_filter.py, which the SRS's definition of done names.
 
         Abstention is a valid response and returns 200 with `abstained: true`.
+
+        ADDED 2026-09-05: on an abstention specifically, also offers
+        `spec_answer` -- a clearly-labelled, NOT-evidence-grounded fallback
+        from src.intelligence.product_specs, for exactly the case rag_answer
+        just abstained on (no review mentions a spec/compatibility question
+        at all). Never populated when rag_answer actually found something to
+        cite -- real evidence always wins, this only fills a genuine gap.
+        See product_specs.py's own docstring for the safety design; the
+        `"source": "ai_generated_unverified"` tag on the object is what the
+        frontend keys its distinct, non-dismissable styling on.
         """
         from src.rag import answer as rag_answer
 
         units, result = _assess(product_id, title)
-        return rag_answer(units, q, result)
+        payload = rag_answer(units, q, result)
+
+        if payload.get("abstained"):
+            from src.intelligence.product_specs import generate_spec_answer
+
+            # Same permissive brand guess demo.collect_live_units/_assess_events
+            # already make -- not a real brand lookup, and it does not need to
+            # be one here either.
+            parts = title.strip().split()
+            brand = parts[0] if parts else None
+            spec = generate_spec_answer(title, brand, q)
+            payload["spec_answer"] = {**spec, "source": "ai_generated_unverified"}
+
+        return payload
 
     @app.get("/api/session/recent")
     def recent_session_products(exclude: Optional[str] = None):
