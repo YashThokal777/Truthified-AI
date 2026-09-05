@@ -496,11 +496,24 @@ def search_videos(client, query: str,
     same 100 units as `part="id"` -- search.list is priced per call, not per
     part -- so the title is free, and it is what `video_is_relevant()` needs to
     avoid spending comment quota on a video about something else entirely.
+
+    videoDuration="medium" (4-20 minutes) excludes Shorts at the search
+    stage rather than only after the fact. The API's videoDuration filter is
+    a one-of-three enum (short/medium/long), not a range, so there is no way
+    to ask for "medium or long" in a single call without doubling search
+    quota (100 units each) for every product; medium is kept as the single
+    filter because it is where product review content actually concentrates
+    -- the transcript pipeline's own coverage sample (youtube_transcript.py)
+    found real reviews starting at 359 words (a few minutes spoken) while
+    Shorts registered 18-33 words, and a >20-minute deep-dive is the rarer
+    case this trades away. Unset entirely, the query returned Shorts
+    indistinguishable from reviews at the API level, caught only later by
+    MIN_TRANSCRIPT_WORDS after spending a fetch on them.
     """
     try:
         resp = client.search().list(
             q=query, part="id,snippet", type="video", maxResults=max_results,
-            relevanceLanguage="en", order="relevance",
+            relevanceLanguage="en", order="relevance", videoDuration="medium",
         ).execute()
     except Exception as e:  # noqa: BLE001 - one bad product must not kill the run
         _raise_if_quota(e)  # ...but an exhausted quota must

@@ -17,8 +17,8 @@ sanctioned API — see below) and is written into the same database as the
 other three, so every view after that is an ordinary fast read. Since
 2026-09-01, YouTube **video transcripts** are also collected as primary
 evidence, separately from and weighted differently to the comments beneath
-them — see `docs/methodology.md` §2.2a; only 40 of 452 known review videos
-have been fetched so far (rate-limit-bounded), so this is not yet reflected
+them — see `docs/methodology.md` §2.2a; 71 of 452 known review videos have
+been fetched so far (rate-limit-bounded), so this is not yet reflected
 in the historical corpus's own numbers. All six factors, the FastAPI
 backend, the React dashboard, and a retrieval-augmented evidence assistant.
 **1135 tests pass.**

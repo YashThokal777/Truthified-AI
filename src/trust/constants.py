@@ -373,3 +373,13 @@ mapped through exponential decay, f4 = exp(-d_bar / D0). Verified:
 Linear clipping saturates at zero, so "disagrees strongly" and "says literally
 the opposite" become indistinguishable. The exponential never saturates.
 """
+
+# --------------------------------------------------------- live collection cache
+# HOW: explicit product requirement ("cache repeated searches for 24 hours;
+# new discussion merges in on the next refresh"), not fitted or measured like
+# every constant above. Per-(product_id, source), read from
+# src.db.models.CollectionStatusRecord by src/db/collection_cache.py, which
+# both demo.collect_live_units and src/api/main.py's _assess_events consult
+# before deciding whether to re-run a live Amazon.in/Reddit/YouTube/
+# YouTube-transcript collection for a source or serve it from Postgres.
+LIVE_CACHE_TTL_S = 24 * 60 * 60

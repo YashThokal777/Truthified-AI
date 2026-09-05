@@ -5,9 +5,10 @@ rules documented in src/intelligence/transcript_evidence.py (classify_passage,
 detect_disclosure). Not part of any pipeline -- kept for provenance, so a
 future maintainer can see exactly how each row was chosen rather than finding
 an unexplained CSV. Re-running it does nothing new: data/youtube_transcript_
-raw.jsonl only has 40 of 452 known videos fetched, so extending this dev set
-after a fuller fetch means extending LABELS below by hand the same way, not
-regenerating this file blindly.
+raw.jsonl has only 71 of 452 known videos fetched (as of 2026-09-04, up
+from an earlier 40), so extending this dev set after a fuller fetch means
+extending LABELS below by hand the same way, not regenerating this file
+blindly.
 
 Run: python -m src.eval.build_transcript_dev_set
 """

@@ -4,15 +4,23 @@ End-to-end CLI demo for Truthified AI.
 Usage:
     python demo.py "noise buds vs202"   # live query, no database needed
 
-Every assessment is live: Amazon.in, Reddit and YouTube are searched fresh
-for whatever string is typed, scored once in memory, and nothing is
-persisted anywhere -- there is no catalogue and no database in this
-pipeline. Flipkart has no live query path at all (a static HuggingFace
-snapshot over a fixed, hand-mapped product list, see flipkart_loader.py's
-header) and so is not part of a live assessment.
+Every assessment searches Amazon.in, Reddit and YouTube for whatever string
+is typed and scores it in memory; there is still no product catalogue.
+Flipkart has no live query path at all (a static HuggingFace snapshot over a
+fixed, hand-mapped product list, see flipkart_loader.py's header) and so is
+not part of a live assessment.
 
-Takes 30-90s; a product with too little live discussion correctly reports
-INSUFFICIENT EVIDENCE rather than guessing.
+CORRECTION, 2026-09-05: this used to say "nothing is persisted anywhere."
+That stopped being true the moment src/db/collection_cache.py shipped --
+each source's raw evidence is now persisted to Postgres and reused for up to
+LIVE_CACHE_TTL_S (24h) before a source is re-collected, so a repeat view of
+the same product within a day is a fast database read, not a fresh 15-90s
+OpenCLI/API round trip, and a refresh after that window MERGES newly-found
+units into what's already known rather than replacing it. See
+collect_live_units' own docstring below for exactly what changed.
+
+Takes 30-90s on a cache miss; a product with too little live discussion
+correctly reports INSUFFICIENT EVIDENCE rather than guessing.
 """
 
 import argparse
@@ -48,12 +56,26 @@ def mint_ephemeral_product(query: str) -> tuple[str, str]:
 def collect_live_units(product_id: str, title: str, brand: str | None = None
                         ) -> tuple[list[OpinionUnit], dict]:
     """
-    The one no-DB collection path -- Amazon.in + Reddit + YouTube,
-    concatenated and deduplicated -- used by both this module's own
-    assess_live() and src/api/main.py's _assess/_assess_events. See
+    The one collection path -- Amazon.in + Reddit + YouTube (+ its
+    transcripts), concatenated and deduplicated -- used by both this
+    module's own assess_live() and src/api/main.py's _assess_events. See
     src/api/main.py's module docstring on why there is exactly one scoring
     path: this is now also exactly one COLLECTION path, so "which sources
     does a product have" cannot drift between the CLI and the API either.
+
+    CORRECTION, 2026-09-05: each source now goes through
+    src.db.collection_cache.get_or_refresh, which serves already-persisted
+    Postgres evidence for a source collected within the last
+    LIVE_CACHE_TTL_S instead of re-running its live search, and merges any
+    newly-found units into what's already known on a refresh -- see that
+    module's own docstring for the full contract, including its fail-soft
+    behaviour if Postgres itself is unreachable (this function's own
+    behaviour is then identical to before this change: always live,
+    nothing persisted). src/api/main.py's _assess_events calls
+    get_or_refresh directly rather than through this function, since it
+    needs per-source SSE progress events this function doesn't expose --
+    both call sites use the SAME get_or_refresh so caching behaviour cannot
+    drift between them either.
 
     `brand` is guessed from the first token of `title` if not given -- not a
     real brand lookup, and it does not need to be (see reddit_live.py's
@@ -61,8 +83,11 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     guess costs less than no guess at all).
 
     Returns (units, video_meta) -- video_meta is YouTube's sponsorship-
-    declaration lookup for these units' videos, empty {} if there are none;
-    pass it straight to sponsorship.apply_sponsorship(units, cache=video_meta).
+    declaration lookup for these units' videos, empty {} if there are none
+    OR if YouTube was served from cache this call (see below);
+    sponsorship.apply_sponsorship(units, cache=video_meta) is unaffected
+    either way, since it never overwrites a unit's already-resolved
+    video_sponsored value, and a cache-hit unit already carries one.
 
     YOUTUBE RUNS CONCURRENTLY WITH REDDIT+AMAZON.IN, NOT ALL THREE AT ONCE.
     Requested directly, after checking: all three collecting one after
@@ -86,6 +111,8 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     Every `ensure_*_collected` function is documented never to raise (a dead
     session or API error degrades to an empty list), so `.result()` here is
     not expected to propagate an exception from a worker thread.
+    get_or_refresh carries the same never-raise contract for the same
+    reason (see its own docstring's fail-soft section).
 
     RESULTS ARE STILL GATHERED IN A FIXED ORDER (reddit, then amazon.in,
     then youtube) regardless of which thread actually finishes first.
@@ -94,42 +121,74 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     output; if the gather order tracked real completion order instead, a
     network-timing fluke could decide which of two cross-platform
     duplicates survives, silently, run to run.
+
+    `_youtube_video_meta` is written only inside the YouTube worker thread,
+    and only read here after `youtube_future.result()` has returned -- that
+    call already blocks until the thread is done, so the read below has a
+    guaranteed happens-after relationship with the write and needs no
+    separate lock.
     """
     from concurrent.futures import ThreadPoolExecutor
 
     from src.collect.amazon_in_live import ensure_amazon_in_collected
     from src.collect.reddit_live import ensure_reddit_collected
     from src.collect.youtube_live import ensure_youtube_collected
+    from src.collect.youtube_video_meta import video_id_from_url
+    from src.db.collection_cache import get_or_refresh
 
     if brand is None:
         parts = title.strip().split()
         brand = parts[0] if parts else None
 
+    _youtube_video_meta: dict = {}
+
+    def _collect_youtube() -> list[OpinionUnit]:
+        yt_units, yt_meta = ensure_youtube_collected(product_id, title, brand)
+        _youtube_video_meta["value"] = yt_meta
+        return yt_units
+
     with ThreadPoolExecutor(max_workers=1) as youtube_pool:
         youtube_future = youtube_pool.submit(
-            ensure_youtube_collected, product_id, title, brand)
+            get_or_refresh, product_id, "youtube", _collect_youtube)
 
         # Sequential on purpose -- see the docstring above on why these two
         # specifically cannot share this generator's thread with each
         # other, only with YouTube.
-        reddit_units = ensure_reddit_collected(product_id, title, brand)
-        amazon_units = ensure_amazon_in_collected(product_id, title, brand)
-        youtube_units, video_meta = youtube_future.result()
+        reddit_units = get_or_refresh(product_id, "reddit",
+            lambda: ensure_reddit_collected(product_id, title, brand))
+        amazon_units = get_or_refresh(product_id, "amazon",
+            lambda: ensure_amazon_in_collected(product_id, title, brand))
+        youtube_units = youtube_future.result()
+
+    # {} unless YouTube was actually refreshed this call -- see this
+    # function's own docstring on why a cache-hit's empty video_meta is
+    # harmless for sponsorship scoring.
+    video_meta = _youtube_video_meta.get("value", {})
 
     units: list[OpinionUnit] = []
     units.extend(reddit_units)
     units.extend(amazon_units)
     units.extend(youtube_units)
 
-    # The creator's own spoken review, for the videos YouTube just gave us.
-    # Capped and fail-soft (see live_transcript_units): this is the primary
-    # YouTube evidence, but a rate-limited third-party endpoint must never be
-    # able to break an assessment, so zero transcripts is a normal outcome.
-    if video_meta:
+    # The creator's own spoken review, for whatever YouTube videos are known
+    # for this product -- from a fresh video_meta when YouTube was just
+    # refreshed, or recovered from the (possibly cached) youtube_units'
+    # own source_url when it wasn't, so transcript caching works whether or
+    # not YouTube itself needed a live refresh this call. Capped and
+    # fail-soft (see live_transcript_units): this is the primary YouTube
+    # evidence, but a rate-limited third-party endpoint must never be able
+    # to break an assessment, so zero transcripts is a normal outcome.
+    video_ids = list(video_meta.keys())
+    if not video_ids and youtube_units:
+        video_ids = sorted({
+            vid for u in youtube_units if (vid := video_id_from_url(u.source_url))
+        })
+    if video_ids:
         from src.intelligence.transcript_evidence import live_transcript_units
 
-        transcript_units = live_transcript_units(
-            list(video_meta.keys()), product_id, video_meta)
+        transcript_units = get_or_refresh(
+            product_id, "youtube_transcript",
+            lambda: live_transcript_units(video_ids, product_id, video_meta))
         if transcript_units:
             print(f"  transcripts: {len(transcript_units)} creator review(s)")
         units.extend(transcript_units)

@@ -81,6 +81,38 @@ def _no_live_collection_in_tests():
      youtube_live.ensure_youtube_collected) = originals
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_collection_cache_in_tests():
+    """
+    Nothing in this suite may open a real Postgres connection via
+    src/db/collection_cache.py::get_or_refresh, ever.
+
+    get_or_refresh added a persistent 24h cache in front of the three
+    ensure_*_collected patches above (2026-09-05) -- collect_live_units and
+    _assess_events both import it fresh, per call, from
+    src.db.collection_cache, so patching the module attribute here is
+    observed exactly the same way _no_live_collection_in_tests' patches
+    already are. Forced to always-miss (`collect_fn()` called directly, its
+    result returned uncached) rather than skipped/no-op, so every existing
+    test still exercises the real collection+scoring pipeline through the
+    canned units above -- only the persistence layer is bypassed. Without
+    this, every test that reaches the assess path would need a real,
+    reachable Postgres just to run, which tests/test_api.py's own module
+    docstring explicitly promises is never required.
+
+    A test that specifically wants to exercise the cache itself (hits,
+    misses, staleness, merging) lives in tests/test_collection_cache.py and
+    tests/test_demo.py, which patch src.db.collection_cache.get_or_refresh
+    directly rather than relying on this fixture's always-miss behaviour.
+    """
+    from src.db import collection_cache
+
+    original = collection_cache.get_or_refresh
+    collection_cache.get_or_refresh = lambda product_id, source, collect_fn: collect_fn()
+    yield
+    collection_cache.get_or_refresh = original
+
+
 @pytest.fixture(autouse=True)
 def _clear_assess_cache():
     """

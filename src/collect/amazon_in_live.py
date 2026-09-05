@@ -1,8 +1,10 @@
 """
-Live, in-memory Amazon.in collection for one assessment -- no database, no
-progress cache: every call searches fresh. Same shape as
-src/collect/reddit_live.py; read that module's docstring for the reasoning
-this one only summarises.
+Live, in-memory Amazon.in collection for one assessment -- this function
+itself has no cache or database of its own: every CALL searches fresh. Same
+shape as src/collect/reddit_live.py; read that module's docstring for the
+reasoning this one only summarises, including the 2026-09-05 correction
+about caching now living one layer up, in src/db/collection_cache.py, not
+inside this function.
 """
 
 from __future__ import annotations

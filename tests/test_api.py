@@ -9,6 +9,14 @@ Nothing in this file needs a database or the network any more: every
 assessment collects live, and tests/conftest.py's autouse fixture supplies
 canned units for all three sources so the real pipeline runs end to end
 without ever leaving this machine.
+
+CORRECTION, 2026-09-05: live collection now goes through a persistent
+Postgres cache (src/db/collection_cache.py::get_or_refresh) that
+_assess_events/_assess/collect_live_units all call. This file still needs
+no real database: tests/conftest.py's `_no_live_collection_cache_in_tests`
+autouse fixture forces get_or_refresh to always miss and never touch
+Postgres, so every test here still exercises collection+scoring exactly as
+before -- see that fixture's own docstring.
 """
 
 import pytest
@@ -185,6 +193,50 @@ class TestResolve:
         assert body["title"] == "Noise Buds VS202"
         assert body["image_url"] == "https://example.com/img.jpg"
         assert body["available"] is True
+
+
+class TestAssessStreamUsesTheCollectionCache:
+    """
+    Regression test for the 2026-09-05 fix (Critical Finding while planning
+    the persistent collection cache): _assess_events used to call each
+    ensure_*_collected function DIRECTLY, bypassing demo.collect_live_units
+    entirely (it needs per-source SSE events that function doesn't expose).
+    That meant a caching layer wired only into collect_live_units would
+    have benefited the CLI while leaving GET /api/product/{id}/assess-stream
+    -- the actual dashboard hot path -- permanently uncached. Both now call
+    src.db.collection_cache.get_or_refresh directly, so this overrides the
+    suite's own always-miss autouse fixture with a stateful fake that
+    behaves like a real cache (miss once per source, hit from then on) to
+    prove the wiring reaches this endpoint specifically, not just the CLI.
+    """
+
+    def test_second_assess_stream_call_does_not_recollect_any_source(self, client, monkeypatch):
+        pid, title = "LIVE-cache-wiring-check", "Cache Wiring Check Product"
+        cached_by_source: dict = {}
+        call_counts = {"reddit": 0, "amazon": 0, "youtube": 0}
+
+        def fake_get_or_refresh(product_id, source, collect_fn):
+            if source in cached_by_source:
+                return cached_by_source[source]
+            call_counts[source] += 1
+            units = collect_fn()
+            cached_by_source[source] = units
+            return units
+
+        monkeypatch.setattr("src.db.collection_cache.get_or_refresh", fake_get_or_refresh)
+        monkeypatch.setattr("src.collect.reddit_live.ensure_reddit_collected",
+                            lambda *a, **k: fake_units("reddit"))
+        monkeypatch.setattr("src.collect.amazon_in_live.ensure_amazon_in_collected",
+                            lambda *a, **k: fake_units("amazon"))
+        monkeypatch.setattr("src.collect.youtube_live.ensure_youtube_collected",
+                            lambda *a, **k: (fake_units("youtube"), {}))
+
+        r1 = client.get(f"/api/product/{pid}/assess-stream", params={"title": title})
+        r2 = client.get(f"/api/product/{pid}/assess-stream", params={"title": title})
+
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert call_counts == {"reddit": 1, "amazon": 1, "youtube": 1}
 
 
 class TestProduct:

@@ -1,9 +1,13 @@
 """
-Live, in-memory YouTube collection for one assessment -- no database, no
-progress cache, no disk video-meta cache: every call searches and checks
-sponsorship declarations fresh. Same shape as src/collect/reddit_live.py and
+Live, in-memory YouTube collection for one assessment -- this function
+itself has no cache or database of its own, and still has no disk
+video-meta cache: every CALL searches and checks sponsorship declarations
+fresh. Same shape as src/collect/reddit_live.py and
 src/collect/amazon_in_live.py; read reddit_live.py's docstring for the
-reasoning this one only summarises.
+reasoning this one only summarises, including the 2026-09-05 correction
+about caching now living one layer up, in src/db/collection_cache.py, not
+inside this function -- callers now skip calling this function at all on a
+cache hit, rather than this function itself doing anything differently.
 
 VIDEO SPONSORSHIP META IS RETURNED IN-MEMORY, NOT MERGED TO DISK
     f3 (Sponsorship Independence) is computed by
@@ -26,7 +30,11 @@ from __future__ import annotations
 
 import logging
 
-from src.collect.youtube_loader import collect_for_product, get_youtube_client
+from src.collect.youtube_loader import (
+    build_search_query,
+    collect_for_product,
+    get_youtube_client,
+)
 from src.collect.youtube_video_meta import fetch_video_meta, video_id_from_url
 
 logger = logging.getLogger(__name__)
@@ -47,7 +55,15 @@ def ensure_youtube_collected(product_id: str, title: str, brand: str | None) -> 
     author_channel_ids: dict[str, str] = {}
     try:
         client = get_youtube_client()
-        units = collect_for_product(client, product_id, title,
+        # Search on a review-biased query (brand + model + "review"), not the
+        # raw catalogue title -- the batch loader (youtube_loader.main) has
+        # done this since build_search_query was written; this live path was
+        # searching "OnePlus 12R" verbatim instead of "OnePlus 12R review" and
+        # returning whatever ranked best for the bare product name (unboxings,
+        # ads, unrelated uploads mentioning the model in passing), not
+        # specifically review content.
+        query = build_search_query(title, brand)
+        units = collect_for_product(client, product_id, query,
                                     product_title=title, brand=brand,
                                     author_channel_ids=author_channel_ids)
     except Exception as e:  # noqa: BLE001 - a page view must not 500 on this

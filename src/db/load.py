@@ -70,36 +70,53 @@ def unit_to_row(unit: OpinionUnit, th: str) -> dict:
     }
 
 
+def insert_units(units: list[OpinionUnit], session) -> tuple[int, int]:
+    """
+    Upserts units into opinion_units using an EXISTING session -- no init_db(),
+    no commit, no summary query. Split out of load_opinion_units() (2026-09-05)
+    so a per-request caller (src/db/collection_cache.py's live-collection
+    cache) can reuse this exact insert/conflict logic without also paying for
+    load_opinion_units' own full-table COUNT/GROUP BY summary below, which is
+    fine once per bulk-import run but would be a real, needless full-table
+    scan on every single live product view.
+
+    Returns (inserted, exact_dupes). Caller owns commit()/rollback() and the
+    session's lifecycle.
+    """
+    inserted = 0
+    seen_text: set[str] = set()
+    exact_dupes = 0
+
+    for unit in units:
+        th = text_hash(unit)
+        if th in seen_text:
+            exact_dupes += 1
+            continue
+        seen_text.add(th)
+
+        row = unit_to_row(unit, th)
+        stmt = pg_insert(OpinionUnitRecord).values(**row)
+        # ARBITRATE ON THE PRIMARY KEY, not on uq_opinion_unit_identity.
+        # ON CONFLICT ignores only the index it is told to arbitrate on; a
+        # violation of any OTHER unique index still raises. The identity
+        # constraint covers (product_id, author_hash, timestamp) and Postgres
+        # treats NULL as distinct there, so for a timestamp-less source
+        # (Flipkart) it never fires -- the repeat row was instead caught by
+        # the primary key and raised UniqueViolation. commit() is outside
+        # this loop, so that aborted the whole batch and re-running the
+        # loader could not succeed. `id` is derived from the same fields
+        # with a literal standing in for the missing timestamp, so it is the
+        # one target that is guaranteed to fire for every source.
+        stmt = stmt.on_conflict_do_nothing(index_elements=["id"])
+        inserted += session.execute(stmt).rowcount
+    return inserted, exact_dupes
+
+
 def load_opinion_units(units: list[OpinionUnit]) -> None:
     init_db()
     session = SessionLocal()
     try:
-        inserted = 0
-        seen_text: set[str] = set()
-        exact_dupes = 0
-
-        for unit in units:
-            th = text_hash(unit)
-            if th in seen_text:
-                exact_dupes += 1
-                continue
-            seen_text.add(th)
-
-            row = unit_to_row(unit, th)
-            stmt = pg_insert(OpinionUnitRecord).values(**row)
-            # ARBITRATE ON THE PRIMARY KEY, not on uq_opinion_unit_identity.
-            # ON CONFLICT ignores only the index it is told to arbitrate on; a
-            # violation of any OTHER unique index still raises. The identity
-            # constraint covers (product_id, author_hash, timestamp) and Postgres
-            # treats NULL as distinct there, so for a timestamp-less source
-            # (Flipkart) it never fires -- the repeat row was instead caught by
-            # the primary key and raised UniqueViolation. commit() is outside
-            # this loop, so that aborted the whole batch and re-running the
-            # loader could not succeed. `id` is derived from the same fields
-            # with a literal standing in for the missing timestamp, so it is the
-            # one target that is guaranteed to fire for every source.
-            stmt = stmt.on_conflict_do_nothing(index_elements=["id"])
-            inserted += session.execute(stmt).rowcount
+        inserted, exact_dupes = insert_units(units, session)
         session.commit()
 
         total = session.query(OpinionUnitRecord).count()

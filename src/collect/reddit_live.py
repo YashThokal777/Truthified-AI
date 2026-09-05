@@ -1,7 +1,7 @@
 """
-Live, in-memory Reddit collection for one assessment -- no database, no
-progress cache: every call searches fresh, exactly like Amazon.in and
-YouTube's live paths.
+Live, in-memory Reddit collection for one assessment -- this function itself
+has no cache or database of its own: every CALL searches fresh, exactly like
+Amazon.in and YouTube's live paths.
 
 WHAT THIS IS FOR
     Reddit as a fourth source, live, through Agent Reach/OpenCLI -- the same
@@ -12,12 +12,17 @@ WHAT THIS IS FOR
     what keeps that guarantee covering WHICH sources a product has, not just
     how the units it already has get scored.
 
-WHY NOTHING IS CACHED
+WHY NOTHING IS CACHED IN THIS FUNCTION SPECIFICALLY
     An OpenCLI collection is throttled browser-session scraping, not an API
-    call -- real wall-clock time, not milliseconds (budget 15-90s). That
-    cost is unavoidable now that every assessment is a fresh live one: there
-    is no "second view of the same product" for a cache to pay off on, since
-    nothing about a product persists between requests.
+    call -- real wall-clock time, not milliseconds (budget 15-90s). This
+    function still pays that cost every time it is actually called; what
+    changed 2026-09-05 is that its CALLERS (collect_live_units,
+    _assess_events) no longer call it unconditionally -- see
+    src/db/collection_cache.py's get_or_refresh, which now wraps this
+    function and skips calling it at all when a fresher-than-24h result is
+    already in Postgres. The caching decision lives one layer up rather
+    than here, so this function's own contract (always search live when
+    invoked) stays simple and unchanged.
 """
 
 from __future__ import annotations

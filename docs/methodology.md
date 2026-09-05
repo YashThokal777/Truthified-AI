@@ -186,11 +186,14 @@ comment section are explicitly folded into ONE platform
 with each other.
 
 **What is honestly unmeasured about this feature, stated plainly**: as of
-this writing only 40 of the 452 known review videos have been fetched
-(rate-limit-bounded, not yet run to completion), and no corpus-wide
-rescore with transcripts included has been produced — so none of the
-factor-level numbers elsewhere in this document (§3.2–§3.6, the historical
-corpus in §2.4) include transcript evidence. A hand-labelled dev set (29
+2026-09-04, 71 of the 452 known review videos have been fetched (37 usable
+after the too-short/disabled/no-transcript/non-English filters — up from
+an earlier 40-fetched/23-usable snapshot; a further fetch attempt was
+stopped by an IP block after 31 more videos, exactly the failure mode this
+module's own docstring names, and simply resumed later rather than forced
+through), and no corpus-wide rescore with transcripts included has been
+produced — so none of the factor-level numbers elsewhere in this document
+(§3.2–§3.6, the historical corpus in §2.4) include transcript evidence. A hand-labelled dev set (29
 real passages, `data/annotation/transcript_dev_set.csv`) validates the
 extraction and disclosure logic directly against real, cached transcript
 text (`python -m src.intelligence.transcript_evidence --validate`):
@@ -867,8 +870,10 @@ gesture.
    dev set (`data/annotation/relevance_dev_set.csv`) for its measured
    precision/recall, which does not depend on this section's withdrawn data.
 10. **YouTube transcripts (§2.2a) are live but corpus-scale unmeasured.**
-   Only 40 of 452 known review videos have been fetched (rate-limit-bounded),
-   no corpus-wide rescore including transcript evidence has been run, and
+   71 of 452 known review videos have been fetched as of 2026-09-04 (37
+   usable; rate-limit-bounded — a fetch attempt was stopped by an IP block
+   and resumed rather than forced through), no corpus-wide rescore including
+   transcript evidence has been run, and
    the historical corpus behind §§2.4–3.6's other numbers predates the
    feature entirely. The extraction/disclosure logic itself is validated
    against 29 real, hand-labelled passages (§2.2a) — a dev-set check, not a

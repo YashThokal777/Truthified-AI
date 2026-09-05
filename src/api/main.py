@@ -1026,8 +1026,20 @@ def _assess_events(product_id: str, title: str):
     Stitch mockup.
 
     Every source reports "collecting" then "done"/"unavailable" -- this
-    generator IS the cold path and always collects for real, on the
-    assumption that a client opening the stream wants to see it happen.
+    generator IS the cold path (relative to _ASSESS_CACHE's 10-minute
+    in-process cache) and always ATTEMPTS collection, on the assumption
+    that a client opening the stream wants to see it happen. Per source,
+    that attempt now goes through src.db.collection_cache.get_or_refresh
+    (added 2026-09-05), which serves already-persisted Postgres evidence
+    instead of a live re-collection when a source was collected within the
+    last LIVE_CACHE_TTL_S (24h) -- so "collecting" can resolve to "done"
+    almost immediately on a cache hit, not just after a real 15-90s
+    OpenCLI/API round trip. This generator previously called each
+    ensure_*_collected function directly, bypassing demo.collect_live_units
+    entirely (it needs per-source SSE events that function doesn't expose)
+    -- which meant the CLI's cache and this, the actual dashboard hot path,
+    could not share a caching layer. Both now call get_or_refresh directly,
+    so they cannot drift on caching behaviour either.
     (It also POPULATES _ASSESS_CACHE at the end, so the /summary, /units and
     /ask calls the same page view makes right after don't collect again.)
 
@@ -1053,6 +1065,7 @@ def _assess_events(product_id: str, title: str):
     from concurrent.futures import ThreadPoolExecutor
 
     from src.collect import amazon_in_live, reddit_live, youtube_live
+    from src.db.collection_cache import get_or_refresh
     from src.intelligence import (absa, credibility, heuristic_fabrication,
                                    informativeness, relevance, sponsorship)
     from src.intelligence import sentiment as sentiment_mod
@@ -1066,26 +1079,41 @@ def _assess_events(product_id: str, title: str):
     parts = title.strip().split()
     brand = parts[0] if parts else None
 
+    # Written only inside the YouTube worker thread's thunk, read only after
+    # youtube_future.result() below has returned -- see collect_live_units'
+    # own docstring for why that ordering needs no separate lock.
+    _youtube_video_meta: dict = {}
+
+    def _collect_youtube():
+        yt_units, yt_meta = youtube_live.ensure_youtube_collected(product_id, title, brand)
+        _youtube_video_meta["value"] = yt_meta
+        return yt_units
+
     units: list = []
     with ThreadPoolExecutor(max_workers=1) as youtube_pool:
         youtube_future = youtube_pool.submit(
-            youtube_live.ensure_youtube_collected, product_id, title, brand)
+            get_or_refresh, product_id, "youtube", _collect_youtube)
         yield _sse({"stage": "youtube", "status": "collecting"})
 
         # Sequential on purpose, same as before this generator gained
-        # YouTube running alongside it -- see the docstring above.
-        for stage, ensure_fn in (
-            ("reddit", reddit_live.ensure_reddit_collected),
-            ("amazon_in", amazon_in_live.ensure_amazon_in_collected),
+        # YouTube running alongside it -- see the docstring above. Each
+        # source's live search is now wrapped by get_or_refresh, which may
+        # resolve from Postgres without a live search at all -- see this
+        # generator's own docstring.
+        for stage, source_key, ensure_fn in (
+            ("reddit", "reddit", reddit_live.ensure_reddit_collected),
+            ("amazon_in", "amazon", amazon_in_live.ensure_amazon_in_collected),
         ):
             yield _sse({"stage": stage, "status": "collecting"})
-            new_units = ensure_fn(product_id, title, brand)
+            new_units = get_or_refresh(product_id, source_key,
+                lambda ensure_fn=ensure_fn: ensure_fn(product_id, title, brand))
             units.extend(new_units)
             yield (_sse({"stage": stage, "status": "done", "n": len(new_units)}) if new_units
                    else _sse({"stage": stage, "status": "unavailable"}))
 
-        youtube_units, video_meta = youtube_future.result()
+        youtube_units = youtube_future.result()
 
+    video_meta = _youtube_video_meta.get("value", {})
     units.extend(youtube_units)
     yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units)}) if youtube_units
            else _sse({"stage": "youtube", "status": "unavailable"}))

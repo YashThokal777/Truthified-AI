@@ -301,9 +301,11 @@ precision 1.000 / recall 0.579, disclosure recall 0/1 on the one real
 positive example in the fetched sample (a passive-voice "this was sent to
 me" that the detection regex, tuned for active voice, misses). Both gaps are
 documented, not hidden. No corpus-wide rescore including transcript evidence
-has been produced (only 40 of 452 known review videos fetched so far,
-rate-limit-bounded), so none of the historical-corpus numbers elsewhere in
-this document or in methodology.md include it.
+has been produced (71 of 452 known review videos fetched as of 2026-09-04,
+37 usable, rate-limit-bounded — a fetch attempt stopped on an IP block
+after 31 more videos and was not forced through), so none of the
+historical-corpus numbers elsewhere in this document or in methodology.md
+include it.
 
 **6. What is achieved vs. still open, precisely.** Sentiment accuracy/ECE,
 the ABSA benchmark, the fabrication-classifier cross-domain failure, the f4

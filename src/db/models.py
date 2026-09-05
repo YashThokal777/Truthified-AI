@@ -338,6 +338,35 @@ class AnnotationRecord(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class CollectionStatusRecord(Base):
+    """
+    Per-(product_id, source) last-successful-live-collection timestamp --
+    added 2026-09-05 as the persistent 24h staleness marker behind the live
+    collection path (src/db/collection_cache.py). Deliberately NOT one row
+    per product overall: reddit/amazon/youtube/youtube_transcript have
+    independent collection costs and failure modes (see each ensure_*_
+    collected module's own docstring), and one source being fresh must never
+    force a refresh of another.
+
+    Written even when a live attempt found ZERO units for that source --
+    "checked recently, confirmed nothing there" must be a cache hit too, or a
+    product with one genuinely quiet source pays that source's full
+    collection cost on every single view, forever.
+
+    product_id is a plain String, NOT a ForeignKey to products.product_id --
+    matching OpinionUnitRecord.product_id above, for the same reason: every
+    live/ephemeral product id (demo.mint_ephemeral_product) is never
+    inserted into `products`, which is the offline research corpus's table
+    only. An FK here would reject every row this table exists to hold.
+    """
+
+    __tablename__ = "collection_status"
+
+    product_id = Column(String, primary_key=True)
+    source = Column(String, primary_key=True)  # reddit | amazon | youtube | youtube_transcript
+    collected_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 # In-place column changes that create_all() CANNOT make. create_all() issues
 # CREATE TABLE IF NOT EXISTS and nothing else: on a database that already has
 # the table it is a silent no-op, so a column whose nullability changed in the
