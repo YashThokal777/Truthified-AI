@@ -274,9 +274,8 @@ uniformly to both pools: Reddit scores highest at $\lambda=1.00$ and the
 marketplaces lowest at $0.50$. These are documented judgement calls, not
 measurements, and are reported as such.
 
-
 \begin{figure*}[htbp]
-\centerline{\includegraphics[width=0.94\textwidth]{figures/fig_workflow.png}}
+\centerline{\includegraphics[width=0.86\textwidth]{figures/fig_workflow.png}}
 \caption{End-to-end scoring pipeline, from live collection to a
 scored or refused response.}
 \label{fig:pipeline}
@@ -479,8 +478,6 @@ directly comparable with one measured on another, Table~\ref{tab:e6} reports
 both each baseline's own support and the common subsample, and treats the
 latter as the comparison of record.
 
-
-
 \section{Proposed System}
 
 \subsection{Output specification}
@@ -528,7 +525,7 @@ One limit should be stated: interpretability holds at the level of fusion, not
 inside the sentiment and aspect models whose probabilities the score consumes.
 
 \begin{figure*}[htbp]
-\centerline{\includegraphics[width=0.9\textwidth]{figures/fig_scoreflow.png}}
+\centerline{\includegraphics[width=0.78\textwidth]{figures/fig_scoreflow.png}}
 \caption{Generation of a single Trust Score. Weights are shown
 numerically and as arrow thickness; Sponsorship Independence is drawn faded as
 a factor that could not be computed for this product. Values are a real scored
@@ -545,7 +542,6 @@ stated range. Second, $f_4$ is monotone in disagreement: because
 $\exp(-\bar d/D_0)$ is strictly decreasing in $\bar d$, manufacturing extra
 cross-platform disagreement can only lower the score, never raise it, so the
 factor cannot be gamed by seeding a dissenting source.
-
 
 \section{Results and Discussion}
 
@@ -574,9 +570,6 @@ against 100 human-labelled electronics reviews — a result treated as a
 disclosed negative finding, not a gap to reopen, and the classifier is
 permanently disabled in favour of five label-free heuristic signals.
 
-
-
-
 \subsection{Cross-platform baseline calibration}
 The measured per-source direction distributions give pairwise baseline
 distances of 0.094 for Amazon--YouTube and 0.101 for Flipkart--YouTube, which
@@ -588,7 +581,6 @@ between calibrated and uncalibrated values) — a ceiling-effect correction,
 not a re-ranking, and real product-level signal survives it (Pearson
 $0.365$, Spearman $\rho=0.335$, $p=0.0035$, on the 74 matched Amazon/YouTube
 products).
-
 
 \subsection{Human-judgement validation (E5)}
 \label{sec:e5}
@@ -621,15 +613,6 @@ currently defined is partly a proxy for inverse evidence volume, and that
 decoupling it from volume — by normalising per-unit rather than per-product,
 is the
 specific follow-up this result calls for.
-
-
-\begin{figure}[htbp]
-\centerline{\includegraphics[width=0.48\textwidth]{figures/fig3_per_factor_validity.png}}
-\caption{Per-factor correlation with human judgement, with 95\% confidence
-intervals. Two factors sit wholly below zero or span it: Authenticity is
-significantly negative, and Cross-Platform Agreement is centred on zero.}
-\label{fig:perfactor}
-\end{figure}
 
 \begin{table}[htbp]
 \caption{Per-factor validity against human judgement (E5)}
@@ -688,7 +671,6 @@ count of reviews tracks human trust judgement about as well as a
 six-factor composite is the least flattering number in this research work,
 and it
 is reported at the same prominence as the favourable ones.
-
 
 \begin{table*}[htbp]
 \caption{E6: Trust Score vs. naive baselines, on each baseline's own support
@@ -801,9 +783,6 @@ current allocation measurably dilutes the two factors ($f_5$, $f_6$) that
 carry the human-validated signal. Adopting the refit weights in production
 is a separate engineering decision from reporting that a better allocation
 exists, and has not been made.
-
-
-
 
 \section{Limitations and Threats to Validity}
 \label{sec:limits}
