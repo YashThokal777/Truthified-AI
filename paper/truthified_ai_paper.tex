@@ -96,7 +96,7 @@ AI} (TRF AI), a review intelligence system spanning several platforms that
 reports credibility as an \textbf{Explainable Trust Score (ETS)} from 0 to 100,
 with a bootstrapped confidence interval (CI) and a breakdown across six factors,
 or a stated refusal when evidence is too thin. TRF AI collects opinion units
-live, on demand, from Amazon.in, Reddit, and YouTube, using viewer comments and
+live, on demand, from Amazon, Reddit, and YouTube, using viewer comments and
 the creator's spoken transcript; offline validation uses a separate fixed
 evaluation set, so every reported result is reproducible. Six interpretable
 factors are fused into the ETS: Authenticity, Reviewer Credibility, Sponsorship
@@ -165,11 +165,12 @@ the following contributions:
 \begin{itemize}
 \item A multi-platform opinion-collection pipeline spanning four
   structurally and commercially distinct sources — Amazon, Flipkart,
-  Reddit, and YouTube (comments and, separately, creator transcripts) —
+  Reddit, and YouTube, taking both viewer comments and, separately, the
+  creator's spoken transcript —
   each weighted by a documented incentive-to-manipulate rubric rather than
   treated as interchangeable text. The \emph{deployed} system collects
-  three of these (Amazon.in, Reddit, YouTube) live, on demand, per product
-  query; a separate, static historical evaluation set (Amazon.com, Flipkart, and
+  three of these (Amazon, Reddit, YouTube) live, on demand, per product
+  query; a separate, static historical evaluation set (Amazon, Flipkart, and
   YouTube comments) backs the offline validation in Sections~V--VI
   (Section~III-A). Flipkart is evaluation-set-only: it has no live collector and
   has never been served by the deployed system.
@@ -202,10 +203,10 @@ the following contributions:
 Two genuinely different data pools are in use, and this research work is
 explicit
 about which one backs which claim: a \emph{static historical evaluation
-set} (Amazon.com, Flipkart, and the bulk of the YouTube comment cache;
+set} (Amazon, Flipkart, and the bulk of the YouTube comment cache;
 330 products, 66,689 units), collected once, offline, and never
 re-fetched, which every offline validation result in Sections~V--VI is
-measured against; and the \emph{live production path} (Amazon.in, Reddit,
+measured against; and the \emph{live production path} (Amazon, Reddit,
 YouTube, all reached through the mechanisms in Table~\ref{tab:sources}),
 which fetches evidence fresh the first time a specific product is viewed
 through the deployed CLI, API, or dashboard and persists it so later views
@@ -239,23 +240,24 @@ not plotted here — see the preceding paragraph and Table~\ref{tab:sources}.}
 \midrule
 \multicolumn{3}{@{}l}{\textit{Live production path} --- fetched on demand per query, 24h-cached} \\
 \addlinespace[1pt]
-Amazon.in & Live browser automation & High-incentive, purchase-gated marketplace \\
+Amazon & Live browser automation & High-incentive, purchase-gated marketplace \\
 Reddit & Live, logged-in browser session & Low-incentive, pseudonymous discussion \\
-YouTube (comments) & Official Data API & Audience reaction, not the product review itself \\
-YouTube (transcript) & Public caption endpoint & Creator's own spoken review; fetched (71/452 videos) but not yet scored in the live path \\
+YouTube comments & Official Data API & Audience reaction, not the product review itself \\
+YouTube transcripts & Public caption endpoint & Creator's own spoken review; fetched (71/452 videos) but not yet scored in the live path \\
 \midrule
 \multicolumn{3}{@{}l}{\textit{Static historical evaluation set} --- collected once, never re-fetched} \\
 \addlinespace[1pt]
-Amazon.com & Offline evaluation set, ASIN-keyed & Bulk of the evaluation set: 52,000 units, 300 products \\
+Amazon & Offline evaluation set, ASIN-keyed & Bulk of the evaluation set: 52,000 units, 300 products \\
 Flipkart & Offline evaluation set, no live path & 7,209 units, 13 products; planned as a second-marketplace control, unusable as one (no product overlap with Amazon) \\
-YouTube (comments) & Offline evaluation set & 7,480 units, 264 products \\
+YouTube comments & Offline evaluation set & 7,480 units, 264 products \\
 \bottomrule
 \end{tabular}
 \end{center}
 \end{table}
-\noindent\emph{Note:} Amazon appears in both pools as two different product
-populations reached by two different collectors --- Amazon.in live,
-Amazon.com in the evaluation set --- not the same data described twice.
+\noindent\emph{Note:} Amazon appears in both pools, but as two different
+product populations reached by two different collectors and sharing no
+products: one is fetched live per query, the other was collected once into the
+evaluation set. The two counts are not the same data described twice.
 Flipkart has \emph{no} live path: it contributes to the offline validation
 in Sections~V--VI only, and no Flipkart evidence has ever been served by
 the deployed system.
@@ -272,7 +274,7 @@ reports platform-level sentiment about a named commercial product.}
 Fig.~\ref{fig:concept} shows why this matters, on one real product from the
 evaluation set. The same product looks very different depending on where it is
 read about: of the credible units the system kept, 88.0\% of those from
-Amazon.com are positive, against 60.2\% on YouTube and 38.9\% on Reddit. A star
+Amazon are positive, against 60.2\% on YouTube and 38.9\% on Reddit. A star
 rating averages figures like these into a single number and the disagreement
 disappears. This system measures it instead. The gap between the two extremes,
 Amazon and Reddit, is a Jensen--Shannon distance of 0.449, which the calibrated
@@ -475,9 +477,9 @@ demand}, for one product at a time, rather than maintaining a pre-built
 catalogue — a deliberate architectural choice ensuring a single
 collection-and-scoring path, so that no two consumers of the system (the
 CLI, the API, or the dashboard) can silently compute a different answer for
-the same product. This live path (Amazon.in, Reddit, YouTube) is
+the same product. This live path (Amazon, Reddit, YouTube) is
 architecturally and empirically distinct from the \emph{static historical
-evaluation set} (Amazon.com, Flipkart, and the bulk of the YouTube comment
+evaluation set} (Amazon, Flipkart, and the bulk of the YouTube comment
 cache) used to build and validate the pipeline offline: the set is
 collected once and never re-fetched, and every offline result reported in
 Sections~V--VI — the human-validation study, the baseline comparisons, and
@@ -501,9 +503,9 @@ are reported as such.
 \textbf{Source} & $M$ & $V$ & $T$ & $\lambda_s$ \\
 \midrule
 Amazon / Flipkart & 1.00 & 0.70 & 0.30 & 0.500 \\
-YouTube (comment) & 0.70 & 0.40 & 0.50 & 0.563 \\
-YouTube transcript, disclosed sponsorship & 1.00 & 0.80 & 0.90 & 0.719 \\
-YouTube transcript, no sponsorship & 0.40 & 0.80 & 0.90 & 0.906 \\
+YouTube comments & 0.70 & 0.40 & 0.50 & 0.563 \\
+YouTube transcripts, disclosed sponsorship & 1.00 & 0.80 & 0.90 & 0.719 \\
+YouTube transcripts, no sponsorship & 0.40 & 0.80 & 0.90 & 0.906 \\
 Reddit & 0.30 & 0.90 & 1.00 & 1.000 \\
 \bottomrule
 \end{tabular}
@@ -718,7 +720,7 @@ underlying score and evidence trail.
   box/.style={draw, rounded corners, align=center, minimum height=0.78cm, font=\tiny, fill=black!4},
   every path/.style={-{Latex}}
 ]
-\node[box, minimum width=2.3cm] (collect) {Live collection\\(Amazon.in, Reddit, YouTube)};
+\node[box, minimum width=2.3cm] (collect) {Live collection\\(Amazon, Reddit, YouTube)};
 \node[box, below=of collect, minimum width=2.3cm] (models) {Sentiment (RoBERTa) $\cdot$\\ABSA (clause-level) $\cdot$\\Fabrication (heuristic max /\\Dawid--Skene) $\cdot$ Credibility $\cdot$\\Sponsorship $\cdot$ Relevance filter};
 \node[box, below=of models, minimum width=2.3cm] (factors) {$f_1,\ldots,f_6$};
 \node[box, below=of factors, minimum width=2.3cm, fill=black!10] (agg) {Aggregation + bootstrap CI\\+ refusal gate (Alg.~\ref{alg:score})};
@@ -1555,9 +1557,9 @@ trust-assessment system that reports credibility as an interval-scored,
 six-factor-explained Trust Score rather than a bare aggregate rating, built
 on an incentive-aware, multi-source evidence pipeline and a calibrated
 cross-platform-disagreement signal. Two data pools support this: a live
-production path (Amazon.in, Reddit, YouTube, fetched on demand per query)
+production path (Amazon, Reddit, YouTube, fetched on demand per query)
 and a static historical evaluation set of 330 products (66,689 opinion
-units across Amazon.com, Flipkart and YouTube) that every offline
+units across Amazon, Flipkart and YouTube) that every offline
 validation result below is measured against, alongside a newly-added
 YouTube-transcript source with 71 of 452 known review videos fetched so
 far (37 usable). Component-level
