@@ -1314,38 +1314,56 @@ is reported at the same prominence as the favourable ones.
 \label{fig:e6}
 \end{figure}
 
-\begin{table}[htbp]
-\caption{E6: Trust Score vs. naive baselines}
+\begin{table*}[htbp]
+\caption{E6: Trust Score vs. naive baselines, on each baseline's own support
+and on the common subsample}
 \label{tab:e6}
 \begin{center}
-\begin{tabular}{@{}lrrc@{}}
+\begin{tabular}{@{}lrrcrc@{}}
 \toprule
-\textbf{Baseline} & $n$ & $\rho$ & \textbf{95\% CI} \\
+& \multicolumn{3}{c}{\textbf{Own support}} & \multicolumn{2}{c}{\textbf{Common subsample ($n=46$)}} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-6}
+\textbf{Baseline} & $n$ & $\rho$ & \textbf{95\% CI} & $\rho$ & \textbf{95\% CI} \\
 \midrule
-$f_6$ alone & 58 & $+0.713$ & $[+0.558,+0.832]$ \\
-Review count & 60 & $+0.596$ & $[+0.378,+0.765]$ \\
-$f_5$ alone & 58 & $+0.476$ & $[+0.244,+0.671]$ \\
-Equal-weighted factors & 58 & $+0.532$ & $[+0.324,+0.692]$ \\
-\textbf{Trust Score} & 58 & $\mathbf{+0.419}$ & $\mathbf{[+0.188,+0.606]}$ \\
-Positive-sentiment share & 60 & $+0.285$ & $[+0.016,+0.522]$ \\
-Average star rating & 48 & $+0.169$ & $[-0.149,+0.478]$ \\
-$f_2$ alone & 58 & $-0.227$ & $[-0.485,+0.064]$ \\
+$f_6$ alone & 58 & $+0.713$ & $[+0.558,+0.832]$ & $+0.758$ & $[+0.592,+0.853]$ \\
+Review count & 60 & $+0.596$ & $[+0.378,+0.765]$ & $+0.649$ & $[+0.415,+0.807]$ \\
+Equal-weighted factors & 58 & $+0.532$ & $[+0.324,+0.692]$ & $+0.621$ & $[+0.422,+0.757]$ \\
+$f_5$ alone & 58 & $+0.476$ & $[+0.244,+0.671]$ & $+0.551$ & $[+0.311,+0.727]$ \\
+\textbf{Trust Score} & 58 & $\mathbf{+0.419}$ & $\mathbf{[+0.188,+0.606]}$ & $\mathbf{+0.521}$ & $\mathbf{[+0.302,+0.691]}$ \\
+Positive-sentiment share & 60 & $+0.285$ & $[+0.016,+0.522]$ & $+0.348$ & $[+0.057,+0.594]$ \\
+Average star rating & 48 & $+0.169$ & $[-0.149,+0.478]$ & $+0.115$ & $[-0.213,+0.440]$ \\
+$f_2$ alone & 58 & $-0.227$ & $[-0.485,+0.064]$ & $-0.401$ & $[-0.647,-0.106]$ \\
 \bottomrule
 \end{tabular}
 \end{center}
-\end{table}
+\footnotesize\emph{Own support} is every annotated product for which that
+baseline is defined, so the columns are not mutually comparable: the star
+rating is missing for 12 products and the Trust Score is withheld on the 2
+the refusal gate declined. The \emph{common subsample} restricts all eight
+baselines to the 46 products on which every one of them is defined, and is
+the comparison of record.
+\end{table*}
 
-Because the baselines in Table~\ref{tab:e6} are not all defined on the same
-products --- the star rating is missing for 12 of them, review count is
-available for all --- correlations computed over their individual supports are
-not directly comparable. Recomputed on the common subsample where every
-baseline is defined ($n=46$), the ordering changes materially: the ETS reaches
-$\rho=+0.521$ ($[+0.292,+0.692]$) and the star rating falls to $\rho=+0.115$
-($[-0.215,+0.434]$). The intervals still overlap, so the comparison of record
-remains formally undecided, but the point estimates separate far more widely
-than Table~\ref{tab:e6} suggests, and $f_6$ alone ($+0.758$) and review count
-($+0.649$) continue to lead the composite. This common-support comparison, not
-Table~\ref{tab:e6}, is the one that should be read as the comparison of record.
+The two halves of Table~\ref{tab:e6} answer different questions, and only the
+second is a fair comparison. On each baseline's own support the products
+differ between rows, so the correlations are not commensurable. Restricted to
+the 46 products on which all eight are defined, the composite improves to
+$\rho=+0.521$ while the star rating falls to $+0.115$. Their intervals still
+overlap, so the comparison of record remains formally undecided at this sample
+size, but the point estimates separate considerably more than the own-support
+columns suggest. The ordering is otherwise unchanged: $f_6$ alone ($+0.758$)
+and review count ($+0.649$) still lead the composite.
+
+One result strengthens under the fair comparison rather than weakening.
+Reviewer Credibility, non-significant on its own support
+($\rho=-0.227$, interval spanning zero), is significantly \emph{negative} on
+the common subsample ($\rho=-0.401$, $[-0.647,-0.106]$). Two of the six
+factors therefore correlate negatively with human judgement, not one, and
+$f_2$ joins $f_1$ as a component that the composite would be better off
+without in its present form. This is consistent with $f_2$ being structurally
+near-flat (Section~\ref{sec:limits}): bounded to roughly $[0.28,0.72]$ by the
+shrinkage prior, it has little room to express a real credibility difference
+and what variation it does show tracks source composition.
 
 Across the thirteen correlation tests reported in this section and
 Section~\ref{sec:e5}, a Benjamini--Hochberg procedure at a false-discovery rate
