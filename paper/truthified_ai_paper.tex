@@ -648,7 +648,8 @@ result is computed, agreement is checked before validity is reported, and a
 difference between two correlations is only declared when their bootstrap
 confidence intervals do not overlap — a higher point estimate alone is not
 treated as a result. Inter-annotator agreement uses Krippendorff's ordinal
-$\alpha$ against a pre-registered floor of 0.60; correlation with human
+$\alpha$ \cite{krippendorff2018content} against a pre-registered floor of
+0.60; correlation with human
 judgement uses Spearman's $\rho$ with a percentile bootstrap interval;
 weight-refit generalisation uses leave-one-out cross-validation, and, for a
 continuous model, \emph{nested} leave-one-out cross-validation so that
@@ -967,7 +968,7 @@ overriding what an unconstrained fit preferred. Unrestricted entropy
 weighting assigned 44\% of the score to Evidence Sufficiency, which is
 numerically defensible and reduces the ETS to a review counter; weighting is
 therefore restricted to $f_1$ through $f_5$ with $f_6$ fixed by rubric
-(Eq.~\ref{eq:entropy}). The cross-platform factor was likewise remapped
+(Section~IV-G). The cross-platform factor was likewise remapped
 from $1-\mathrm{JSD}$ to $\exp(-\bar{d}/D_0)$ because the former returns 0.93
 for two platforms reporting 58\% and 10\% positive, a value no reader could
 interpret as strong agreement. In both cases the requirement that a factor
@@ -1068,10 +1069,8 @@ f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
 Q_s = \Big(\textstyle\sum_u \omega(u)\,P_u(\text{pos}),\ \sum_u \omega(u)\,P_u(\text{neg})\Big),\ \text{normalised}
 \label{eq:qs}
 \end{equation}
-\begin{equation}
-d_{\text{raw}}(a,b) = \sqrt{\mathrm{JSD}(Q_a, Q_b)}
-\label{eq:draw}
-\end{equation}
+\noindent with $d_{\text{raw}}(a,b)$ the Jensen--Shannon \emph{distance},
+the square root of the divergence and a true metric \cite{endres2003metric}.
 \begin{equation}
 d_{\text{excess}}(a,b) = \max\!\big(0,\ d_{\text{raw}}(a,b) - \mathrm{baseline}(a,b)\big)
 \label{eq:dexcess}
@@ -1081,12 +1080,10 @@ d_{\text{excess}}(a,b) = \max\!\big(0,\ d_{\text{raw}}(a,b) - \mathrm{baseline}(
 \label{eq:dbar}
 \end{equation}
 
-\noindent\emph{Evidence Sufficiency}, via the Kish effective sample size of
-the credible, per-unit-weighted set:
-\begin{equation}
-N_{\text{eff}} = \frac{\big(\sum_u \omega(u)\big)^2}{\sum_u \omega(u)^2}
-\label{eq:kish}
-\end{equation}
+\noindent\emph{Evidence Sufficiency} saturates with $N_{\text{eff}}$, the
+Kish effective sample size \cite{kish1965survey} of the credible,
+per-unit-weighted set, which discounts a large but unevenly weighted
+evidence base toward the smaller count it behaves like.
 
 \noindent\emph{Temporal Consistency}, computed per source and combined,
 using the finite-size-corrected burstiness statistic of Kim and Jo on
@@ -1094,10 +1091,8 @@ inter-arrival gaps ($r=$ sd/mean of gaps, $n$ gaps) — the broader literature
 on temporal activity-pattern analysis in social platforms this statistic
 sits within includes interaction models for nodal activity detection in
 temporal social networks \cite{chung2019temporal}:
-\begin{equation}
-B_n = \frac{\sqrt{n+1}\,r - \sqrt{n-1}}{(\sqrt{n+1}-2)\,r + \sqrt{n-1}}
-\label{eq:burst}
-\end{equation}
+\noindent using the finite-size burstiness coefficient $B_n$ of Goh and
+Barab\'{a}si \cite{goh2008burstiness}, computed on inter-arrival times and
 combined with a busiest-window spike-excess term $\sigma \in [0,1]$ into a
 per-source penalty, then averaged across sources by weight:
 \begin{equation}
@@ -1118,44 +1113,32 @@ f_5 = 1 - \frac{\sum_s W_s\cdot \mathrm{penalty}_s}{\sum_s W_s}
 \noindent\emph{Entropy-derived weighting} (used for the shipped,
 synthetic-data-fit \texttt{DEFAULT\_WEIGHTS}, restricted to $f_1$--$f_5$
 with $f_6$ fixed by rubric to avoid an evidence-volume degeneracy):
-\begin{equation}
-e_j = \frac{-1}{\ln m}\sum_{i=1}^m p_{ij}\ln p_{ij}, \qquad w_j \propto (1-e_j)
-\label{eq:entropy}
-\end{equation}
+\noindent by the entropy weight method \cite{hwang1981mcdm}, which assigns
+each factor a share proportional to its dispersion across products, so a
+factor that varies little earns little weight.
 
 \noindent\emph{The grid-search weight-refit objective} (E15):
 \begin{equation}
 w^{*} = \arg\max_{w \in \Delta^5,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big)
 \label{eq:gridobj}
 \end{equation}
-evaluated out-of-fold by leave-one-out cross-validation:
-\begin{equation}
-\rho_{\text{CV}} = \rho\Big(\big\{f_i^\top w^{*}_{-i}\big\}_{i=1}^{n},\ H\Big)
-\label{eq:loocv}
-\end{equation}
+evaluated out-of-fold by leave-one-out cross-validation, each product
+scored by the allocation fitted with that product withheld.
 
 \noindent\emph{Ridge regression} (E16a), a genuinely different model
 family evaluated by \emph{nested} leave-one-out CV so regularisation
 strength never sees held-out data:
-\begin{equation}
-\hat\beta = \arg\min_{\beta} \|H - F\beta\|_2^2 + \alpha\|\beta\|_2^2
-\label{eq:ridge}
-\end{equation}
+\noindent by ridge regression \cite{hoerl1970ridge} of the human ratings on
+the factor matrix.
 
 \noindent\emph{Coarse discrimination} (E16b), via the Mann--Whitney $U$
 statistic between human-rated top-third ($X$) and bottom-third ($Y$)
 products' Trust Scores:
-\begin{equation}
-U = \sum_{i=1}^{|X|}\sum_{j=1}^{|Y|} \mathbb{1}[x_i > y_j]
-\label{eq:mwu}
-\end{equation}
+\noindent by the Mann--Whitney $U$ test \cite{mann1947test}.
 
-\noindent\emph{Percentile bootstrap confidence interval}, used for every
-correlation reported in Section~V:
-\begin{equation}
-[\ell,h] = \Big[\,\hat\rho^{(2.5)}_{\text{boot}},\ \hat\rho^{(97.5)}_{\text{boot}}\,\Big],\quad B=2000\text{ resamples}
-\label{eq:bootci}
-\end{equation}
+\noindent Every correlation reported in Section~V carries a percentile
+bootstrap interval \cite{efron1993bootstrap} taken as the 2.5th and 97.5th
+percentiles of $B=2000$ resampled estimates.
 
 \section{Results and Discussion}
 
@@ -1696,7 +1679,15 @@ research work.
 \bibitem{kheiri2026emotionrec} K. Kheiri and C. Ding, ``Emotion-aware recommender systems: A comprehensive review, challenges, and future directions,'' \textit{ACM Trans. Recomm. Syst.}, vol. 4, no. 4, Art. 63, Dec. 2026, doi: 10.1145/3813108.
 \bibitem{liu2026decoy} J. Liu and J. He, ``The decoy dilemma in online medical information evaluation: A comparative study of credibility assessments by LLM and human judges,'' \textit{ACM Trans. Interact. Intell. Syst.}, Jun. 2026, doi: 10.1145/3820166.
 \bibitem{qu2026hallucination} X. Qu, M. Song, W. Wei, D. Liu, J. Dong, and Y. Cheng, ``Mitigating multilingual hallucination in large vision-language models,'' \textit{ACM Trans. Multimedia Comput. Commun. Appl.}, vol. 22, no. 5, Art. 143, May 2026, doi: 10.1145/3797025.
+\bibitem{krippendorff2018content} K. Krippendorff, \textit{Content Analysis: An Introduction to Its Methodology}, 4th ed. Thousand Oaks, CA, USA: SAGE, 2018.
+\bibitem{endres2003metric} D. M. Endres and J. E. Schindelin, ``A new metric for probability distributions,'' \textit{IEEE Trans. Inf. Theory}, vol. 49, no. 7, pp. 1858--1860, Jul. 2003, doi: 10.1109/TIT.2003.813506.
+\bibitem{kish1965survey} L. Kish, \textit{Survey Sampling}. New York, NY, USA: Wiley, 1965.
 \bibitem{chung2019temporal} W. Chung, B. Rao, and L. Wang, ``Interaction models for detecting nodal activities in temporal social media networks,'' \textit{ACM Trans. Manage. Inf. Syst.}, vol. 10, no. 4, Art. 14, Dec. 2019, doi: 10.1145/3365537.
+\bibitem{goh2008burstiness} K.-I. Goh and A.-L. Barab\'{a}si, ``Burstiness and memory in complex systems,'' \textit{Europhys. Lett.}, vol. 81, no. 4, Art. 48002, Feb. 2008, doi: 10.1209/0295-5075/81/48002.
+\bibitem{hwang1981mcdm} C.-L. Hwang and K. Yoon, \textit{Multiple Attribute Decision Making: Methods and Applications}. Berlin, Germany: Springer, 1981.
+\bibitem{hoerl1970ridge} A. E. Hoerl and R. W. Kennard, ``Ridge regression: Biased estimation for nonorthogonal problems,'' \textit{Technometrics}, vol. 12, no. 1, pp. 55--67, Feb. 1970, doi: 10.1080/00401706.1970.10488634.
+\bibitem{mann1947test} H. B. Mann and D. R. Whitney, ``On a test of whether one of two random variables is stochastically larger than the other,'' \textit{Ann. Math. Statist.}, vol. 18, no. 1, pp. 50--60, Mar. 1947, doi: 10.1214/aoms/1177730491.
+\bibitem{efron1993bootstrap} B. Efron and R. J. Tibshirani, \textit{An Introduction to the Bootstrap}. New York, NY, USA: Chapman \& Hall, 1993.
 \end{thebibliography}
 
 \end{document}
