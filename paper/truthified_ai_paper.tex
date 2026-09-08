@@ -140,20 +140,20 @@ the proposed resolution on a single real product from the evaluation set.
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.92\linewidth]{figures/fig_concept.png}}
-\caption{The problem and the proposed resolution, on one real
-evaluation-set product carrying 113 opinion units across three platforms.
-Every value shown is measured, none illustrative, and all are read directly
-from the scoring record rather than transcribed. On this one product
-Amazon.com reads 88.0\% positive, YouTube 60.2\%, and Reddit 38.9\%, each a
-two-bin share with neutral mass excluded (Eq.~ef{eq:qs}). The
-Amazon--Reddit pair, the two extremes, sit at a Jensen--Shannon distance of
-0.449, which the calibrated $f_4$ converts into an agreement value of 0.28
-rather than averaging away. All six
-factors are computable here, and the resulting score of 55.7 is reported with
-its interval $[52.8,60.8]$ and band rather than as a bare number. The product
-identifier is withheld because the figure reports platform-level sentiment
-about a named commercial product; it is available on request, and the
-underlying record is in the released scoring output.}
+\caption{\textbf{Three platforms, one product.} The same product looks very
+different depending on where you read about it. Of the credible units this
+system kept, 88.0\% of those from Amazon.com are positive, against 60.2\% on
+YouTube and 38.9\% on Reddit. A star rating averages figures like these into
+one number, and the disagreement simply disappears. This system measures it
+instead. The gap between the two extremes, Amazon and Reddit, is a
+Jensen--Shannon distance of 0.449, which the calibrated $f_4$ turns into an
+agreement value of 0.28. That value is low, and it pulls the final score down
+rather than being averaged away. The result is 55.7, reported with a 95\%
+interval of 52.8 to 60.8 and the band it falls in, alongside all six factor
+values, so a reader can see which factors produced it. Every number shown is
+measured and read directly from the scoring record; none is illustrative. The
+product identifier is withheld because the figure reports platform-level
+sentiment about a named commercial product, and is available on request.}
 \label{fig:concept}
 \end{figure}
 
