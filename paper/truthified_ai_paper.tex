@@ -291,8 +291,9 @@ describes the data-collection and factor-computation methodology.
 Section~IV presents the proposed system in full: its architecture, its
 algorithms, its output specification, and its formal properties.
 Section~V reports results, including component-level validation and an
-independently-verified human trustworthiness study. Section~VI concludes
-and states what remains open.
+independently-verified human trustworthiness study. Section~VI sets out the
+limitations and threats to validity. Section~VII concludes and states the
+enhancements that remain open.
 
 \section{Literature Review}
 
@@ -652,6 +653,36 @@ judgement uses Spearman's $\rho$ with a percentile bootstrap interval;
 weight-refit generalisation uses leave-one-out cross-validation, and, for a
 continuous model, \emph{nested} leave-one-out cross-validation so that
 regularisation-strength selection does not leak held-out information.
+
+\textbf{What $n$ denotes.} Throughout Section~V, $n$ is the number of
+\emph{products} entering a given correlation, never the number of opinion
+units, reviews or annotator ratings. A product enters only if both quantities
+being correlated exist for it, so $n$ varies by row according to what is
+defined, and the reason in each case is a property of the data rather than a
+selection made after seeing results:
+
+\begin{itemize}
+\item $n=60$ is the full annotated set: every product all three annotators
+  rated. Baselines computable from raw evidence alone, such as review count
+  and positive-sentiment share, reach all 60.
+\item $n=58$ is that set minus the two products the refusal gate declined.
+  A refused product has no Trust Score to correlate against, so it cannot
+  enter any correlation involving the composite or its factors. These are
+  not discarded outliers; they are excluded by the system's own published
+  threshold.
+\item $n=48$ applies to the star-rating baseline, which is undefined for the
+  12 products carrying no platform rating.
+\item $n=46$ is the intersection: the products on which \emph{every} baseline
+  in Table~\ref{tab:e6} is simultaneously defined.
+\item Per-factor rows in Table~\ref{tab:perfactor} fall below 58 where a
+  factor is itself uncomputable --- $f_4$ needs at least two sources
+  ($n=41$) and $f_3$ needs YouTube evidence ($n=20$).
+\end{itemize}
+
+\noindent Because a correlation measured on one set of products is not
+directly comparable with one measured on another, Table~\ref{tab:e6} reports
+both each baseline's own support and the common subsample, and treats the
+latter as the comparison of record.
 
 \begin{figure*}[htbp]
 \centerline{\includegraphics[width=0.97\textwidth]{figures/fig_workflow.png}}
@@ -1504,7 +1535,7 @@ distribution the live system meets today.
 interpretability holds at the level of fusion, not inside the sentiment and
 aspect models whose probabilities the score consumes.
 
-\section{Conclusion}
+\section{Conclusion and Future Enhancement}
 This research work presented TRF AI, a cross-platform, explainable review
 trust-assessment system that reports credibility as an interval-scored,
 six-factor-explained Trust Score rather than a bare aggregate rating, built
@@ -1532,24 +1563,54 @@ independence could not be established (Krippendorff's $\alpha=0.892$ on
 the verified repeat, against a pre-registered floor of 0.60) — finds a
 real, positive correlation between the composite score and blind human
 trustworthiness judgement (Spearman $\rho=+0.419$, 95\% CI
-$[+0.188,+0.606]$, $n=58$), and three independent pre-registered tests show
-the shipped factor weights are improvable on real data: a grid-search
-refit reaches $\rho=+0.762$ out-of-fold against a $+0.458$ baseline, a
-nested ridge regression reaches $\rho=+0.726$ against a $+0.579$ baseline,
-and a coarse top-third-vs-bottom-third separation test confirms the
-direction at $p=0.0001$. The same study identifies a specific defect: the
-Authenticity factor correlates significantly \emph{negatively} with human
-judgement ($\rho=-0.421$, 95\% CI $[-0.620,-0.183]$), traced to its
-dependence on evidence volume ($\rho=-0.618$ against unit count) rather
-than to authenticity as such. What remains open, stated as plainly as what
-has been established, is whether the score as currently weighted beats the
-raw star rating — the comparison of record has fully overlapping intervals
-($\rho=+0.419$ vs. $+0.169$, 95\% CI $[-0.149,+0.478]$) — and a per-product
-error analysis has not yet been re-run against the verified annotation set.
-Future work is exactly these two items, together with a evaluation-set-scale
-rescore incorporating the remaining 381 of 452 YouTube-transcript videos
-and a larger-sample replication of the human-validation study to narrow
-its still-wide confidence intervals.
+$[+0.188,+0.606]$, $n=58$), and three pre-registered tests, differently constructed but sharing one
+sample, show the shipped factor weights are improvable on real data: a
+nested ridge regression generalises out-of-fold at $\rho=+0.726$ against a
+$+0.579$ baseline, an exhaustive grid search reaches $+0.762$ as an
+optimistic upper bound, and a top-third-vs-bottom-third separation test
+confirms the direction at $p=0.0001$. Controlling for evidence volume, the
+composite retains a positive association at $\rho=+0.264$
+($[+0.019,+0.480]$), so the result is not wholly a volume effect, though
+roughly half of it is.
+
+Two of the six factors work against the score rather than for it.
+Authenticity correlates significantly \emph{negatively} with human judgement
+($\rho=-0.421$, $[-0.620,-0.183]$), traced to its dependence on evidence
+volume ($\rho=-0.618$ against unit count) rather than to authenticity as
+such; Reviewer Credibility is likewise negative once all baselines are
+compared on a common set of products ($\rho=-0.401$, $[-0.647,-0.106]$).
+What remains genuinely open is whether the score as currently weighted beats
+the raw star rating: on the comparison of record the composite reaches
+$\rho=+0.521$ against the star rating's $+0.115$, but the intervals overlap,
+so no difference is demonstrated at this sample size.
+
+\subsection*{Future enhancement}
+Six items follow directly from the results above, in the order the evidence
+argues for them.
+
+\begin{enumerate}
+\item \textbf{Decouple Authenticity from evidence volume}, by normalising
+  per unit rather than per product or by adopting the reliability-weighted
+  combiner of Section~IV-E. This is the single change the per-factor
+  analysis most directly calls for.
+\item \textbf{Reconsider Reviewer Credibility.} Bounded to roughly
+  $[0.28,0.72]$ by its shrinkage prior against sources that supply at most
+  four signals per unit, it has little room to express a real difference and
+  now measures negatively; either the prior or the factor needs rebuilding.
+\item \textbf{Decide the refit.} A better allocation demonstrably exists
+  out-of-fold; adopting it in production is an engineering decision that
+  reporting its existence does not settle.
+\item \textbf{Validate or retire Cross-Platform Agreement.} The mechanism is
+  derived and calibrated but shows no association with human judgement, and
+  is computable for only a minority of products. It needs either a sample
+  large enough to test it properly or an honest retirement.
+\item \textbf{Replicate at a larger sample.} Every interval reported here is
+  wide because 58 products and three annotators cannot make them narrow, and
+  the star-rating comparison in particular cannot be settled without it.
+\item \textbf{Rescore with transcripts included}, covering the remaining 381
+  of 452 known review videos, and re-run the per-product error analysis
+  against the verified annotation set.
+\end{enumerate}
 
 \section*{Acknowledgment}
 The authors thank their project guide, Mr. Goutham Elumalai, and the
