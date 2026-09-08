@@ -135,7 +135,18 @@ assembled from fabricated reviews \cite{xu2023opinionspam}, incentivised
 promotion, or a coordinated arrival burst \cite{loru2026coordinated} are
 indistinguishable at the point of decision. Sentiment and credibility are logically independent
 quantities, and collapsing them into one figure is precisely what makes
-manufactured consensus effective.
+manufactured consensus effective. Fig.~\ref{fig:concept} shows the problem and
+the proposed resolution on a single real product from the evaluation set.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.92\linewidth]{figures/fig_concept.png}}
+\caption{The problem and the proposed resolution, on one real product. All
+values are measured, not illustrative: Amazon reads 89.8\% positive on the
+same product YouTube reads 25.4\% positive, a Jensen--Shannon distance of
+0.449, which the calibrated $f_4$ converts into an agreement penalty rather
+than averaging away.}
+\label{fig:concept}
+\end{figure}
 
 Prior work addresses pieces of this: classifiers that label a review as fake or
 genuine \cite{xu2023opinionspam}, detectors for
@@ -241,8 +252,8 @@ cache) used to build and validate the pipeline offline: the set is
 collected once and never re-fetched, and every offline result reported in
 Sections~V--VI — the human-validation study, the baseline comparisons, and
 the component-level benchmarks — is measured against it, not against
-live-queried data. The two pools are reported separately, not blended
-, because conflating a one-time research snapshot
+live-queried data. The two pools are reported separately, not blended, because conflating a
+one-time research snapshot
 with an actively-growing production log would misstate how much evidence
 either one actually represents. Each source's evidentiary weight
 $\lambda_s$ (Eq.~\ref{eq:lambda_raw}--\ref{eq:lambda_scale}) is derived from a
@@ -252,11 +263,23 @@ marketplaces lowest at $0.50$. These are documented judgement calls, not
 measurements, and are reported as such.
 
 
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=0.94\textwidth]{figures/fig_workflow.png}}
+\caption{End-to-end scoring pipeline. A live source is skipped in favour of a
+24h-cached result when available (Stage~2); the refusal gate (Stage~6) is a
+designed, first-class outcome, not an error path. ``Fabrication Detection''
+(Stage~4) denotes the five label-free \emph{suspicion} heuristics that ship:
+the supervised fake-review classifier is disabled as a disclosed negative
+result (Section~V-A), so no stage issues a fake-or-genuine verdict on an
+individual review.}
+\label{fig:pipeline}
+\end{figure*}
+
 \subsection{Opinion units and the credible subset}
 Each review, top-level comment, or per-video transcript becomes one
 \texttt{OpinionUnit}, carrying text, source, timestamp, a hashed author
 identifier, and source-specific fields. Every unit is scored by a
-label-free fabrication-suspicion detector (Section~IV-D); units at or above
+label-free fabrication-suspicion detector (Section~V-A); units at or above
 a fixed threshold $\tau_{fab}$ are excluded from the \emph{credible subset}
 that factors $f_2$ through $f_6$ are computed over, while $f_1$ itself is
 computed over \emph{all} units, since measuring the fabricated share of an
@@ -264,9 +287,10 @@ already-filtered population would trivially inflate every product's
 authenticity score.
 
 \subsection{The six trust factors}
-Table~\ref{tab:factors} defines the six factors. Each returns a value in
+Fig.~\ref{fig:scoreflow} traces the generation of a single score end to
+end. Table~\ref{tab:factors} defines the six factors. Each returns a value in
 $[0,1]$ or \texttt{None} when it cannot be computed; a missing factor is
-dropped and the remaining weights renormalised (Section~IV-A), never imputed,
+dropped and the remaining weights renormalised (Section~IV-C), never imputed,
 which would invent an observation.
 
 \begin{table}[htbp]
@@ -291,11 +315,9 @@ $f_6$ & Evidence Sufficiency & Whether enough evidence exists to support a judge
 
 Factor weights are entropy-derived \cite{hwang1981mcdm}, restricted to $f_1$--$f_5$
 with $f_6$ fixed by rubric so the score cannot degenerate into a review counter.
-Source $s$ carries an evidentiary weight $\lambda_s$ derived from a documented
-manipulation, verifiability and traceability rubric, rescaled onto $[0.5,1.0]$
-so that Amazon, which supplies the bulk of the volume, is discounted rather
-than silenced. Reddit scores highest at $\lambda=1.00$, the marketplaces
-lowest at $0.50$.
+The per-source weight $\lambda_s$ of Section~III-A is rescaled onto
+$[0.5,1.0]$, so Amazon, which supplies the bulk of the volume, is discounted
+rather than silenced.
 
 \begin{equation}
 \mathrm{raw}_s = \frac{(1-M_s) + V_s + T_s}{3}
@@ -480,6 +502,21 @@ similarity is computed, so a unit that was never retrieved cannot be cited.
 One limit should be stated: interpretability holds at the level of fusion, not
 inside the sentiment and aspect models whose probabilities the score consumes.
 
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=0.9\textwidth]{figures/fig_scoreflow.png}}
+\caption{Generation of a single Trust Score. Weights are shown numerically and
+as arrow thickness; Sponsorship Independence is drawn faded as a factor that
+could not be computed for this product, and is dropped rather than imputed with
+the remaining weights renormalised. Evidence Sufficiency is held at 0.12 by
+rubric rather than renormalised with the others, because an unrestricted
+allocation makes the score a review counter. The interval is a second output of
+the same computation, carrying the sentiment model's calibration error as well
+as sampling noise. Either gate failing returns the name of the failing check
+instead of a number (Eq.~\ref{eq:refuse}). Values are a real scored product
+(297 Amazon and 69 YouTube units), not an illustration.}
+\label{fig:scoreflow}
+\end{figure*}
+
 \subsection{Formal properties}
 Two properties hold unconditionally and are what the honesty guarantee rests
 on. First, the score is bounded: since every $f_i \in [0,1]$ and the weights
@@ -563,9 +600,17 @@ authenticity as such. $f_1$ is additionally near-ceiling and low-variance
 number of high-volume products. The honest reading is that $f_1$ as
 currently defined is partly a proxy for inverse evidence volume, and that
 decoupling it from volume — by normalising per-unit rather than per-product,
-or by adopting the reliability-weighted combiner of Section~IV-E — is the
+is the
 specific follow-up this result calls for.
 
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{figures/fig3_per_factor_validity.png}}
+\caption{Per-factor correlation with human judgement, with 95\% confidence
+intervals. Two factors sit wholly below zero or span it: Authenticity is
+significantly negative, and Cross-Platform Agreement is centred on zero.}
+\label{fig:perfactor}
+\end{figure}
 
 \begin{table}[htbp]
 \caption{Per-factor validity against human judgement (E5)}
