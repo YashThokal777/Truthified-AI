@@ -282,7 +282,10 @@ already-filtered population would trivially inflate every product's
 authenticity score.
 
 \subsection{The six trust factors}
-Table~\ref{tab:factors} defines the six factors this system reports.
+Table~\ref{tab:factors} defines the six factors. Each returns a value in
+$[0,1]$ or \texttt{None} when it cannot be computed; a missing factor is
+dropped and the remaining weights renormalised (Section~IV-A), never imputed,
+which would invent an observation.
 
 \begin{table}[htbp]
 \caption{The six trust factors}
@@ -305,10 +308,11 @@ $f_6$ & Evidence Sufficiency & Whether enough evidence exists to support a judge
 \end{center}
 \end{table}
 
-Every factor returns a value in $[0,1]$ or \texttt{None} when it cannot be
-computed; a missing factor is dropped and the remaining weights
-renormalised (Section~IV-A), never imputed, which would invent
-an observation. The evidentiary weight of source $s$ is derived by
+Source $s$ carries an evidentiary weight $\lambda_s$ derived from a documented
+manipulation, verifiability and traceability rubric, rescaled onto $[0.5,1.0]$
+so that Amazon, which supplies the bulk of the volume, is discounted rather
+than silenced. Reddit scores highest at $\lambda=1.00$, the marketplaces
+lowest at $0.50$.
 
 \begin{equation}
 \mathrm{raw}_s = \frac{(1-M_s) + V_s + T_s}{3}
@@ -319,95 +323,81 @@ an observation. The evidentiary weight of source $s$ is derived by
 \label{eq:lambda_scale}
 \end{equation}
 
-\noindent rescaled onto $[0.5,1.0]$ so that Amazon, which supplies the bulk
-of the volume and text, is discounted rather than silenced.
-\emph{Authenticity} is then
+\noindent\emph{Authenticity} is one minus the $\lambda$-weighted mean
+fabrication suspicion $\phi(u)$, taken over the units at least one signal was
+able to examine:
 
 \begin{equation}
 f_1 = 1 - \frac{\sum_{u \in R}\lambda(u)\,\phi(u)}{\sum_{u \in R}\lambda(u)}
 \label{eq:f1}
 \end{equation}
 
-\noindent where $\phi(u)\in[0,1]$ is unit $u$'s fabrication-suspicion score
-and $R$ is the unfiltered unit set, restricted to those units at least one
-suspicion signal was able to examine. The restriction is load-bearing in
-both directions. A unit a signal examined and \emph{cleared} contributes
-$\phi=0$ and so raises $f_1$, which is what allows a genuinely clean
-evidence base to report full authenticity; a unit that no signal could
-observe at all is excluded rather than counted as clean, since absence of
-evidence of fabrication is not evidence of authenticity. Collapsing these
-two cases in either direction breaks the factor: treating unexamined units
-as clean inflates every product's score, and treating cleared units as
-unexamined leaves $f_1$ averaging only over flagged evidence, which
-bounds it away from 1 no matter how clean the product is.
-\emph{Cross-Platform Agreement}
-compares per-source, per-product sentiment distributions $Q_s$ using
-Jensen--Shannon \emph{distance} (the square root of the divergence, a true
-metric) rather than the conventional $1-\mathrm{JSD}$ form, which was found
-to saturate near 1.0 even for platforms that visibly disagree:
+\noindent The restriction is load-bearing. A unit a signal examined and
+\emph{cleared} contributes $\phi=0$ and raises $f_1$; a unit no signal could
+observe is excluded rather than counted as clean, since absence of evidence of
+fabrication is not evidence of authenticity.
+
+\emph{Cross-Platform Agreement} compares per-source sentiment distributions
+using Jensen--Shannon \emph{distance} \cite{endres2003metric} rather than the
+conventional $1-\mathrm{JSD}$ form, which saturates near 1.0 even for
+platforms that visibly disagree, returning 0.93 for two sources reporting
+58\% and 10\% positive:
 
 \begin{equation}
 f_4 = \exp\!\left(-\bar d / D_0\right), \qquad D_0 = 0.35
 \label{eq:f4}
 \end{equation}
 
-\noindent where $D_0$ is a chosen decay shape rather than a fitted quantity,
-selected so that mild, moderate and strong disagreement map to $f_4$ of
-approximately 0.66, 0.46 and 0.24. Each source's sentiment is first reduced to
-a two-bin, neutral-excluded distribution, so that neutral mass abstains rather
-than counting as a third position:
+\noindent where $D_0$ is a chosen decay shape, not a fitted quantity, selected
+so mild, moderate and strong disagreement map to roughly 0.66, 0.46 and 0.24.
+Each source is first reduced to a two-bin, neutral-excluded distribution, so
+neutral mass abstains rather than counting as a third position:
 
 \begin{equation}
 Q_s = \Big(\textstyle\sum_u \omega(u)P_u(\text{pos}),\ \sum_u \omega(u)P_u(\text{neg})\Big)\ \text{normalised}
 \label{eq:qs}
 \end{equation}
 
-\noindent and $\bar d$ is the mean over source pairs of the Jensen--Shannon
-distance \cite{endres2003metric} in \emph{excess} of a measured
-platform-selection baseline, since two platforms that agree perfectly about a
-product still differ by who chooses to review there:
+\noindent and $\bar d$ is the mean over source pairs of that distance in
+\emph{excess} of a measured platform-selection baseline, since two platforms
+agreeing perfectly still differ by who chooses to review where:
 
 \begin{equation}
 d_{\text{excess}}(a,b) = \max\!\big(0,\ \sqrt{\mathrm{JSD}(Q_a,Q_b)} - \mathrm{baseline}_{ab}\big)
 \label{eq:dexcess}
-\end{equation} \emph{Evidence Sufficiency} saturates with
-the Kish effective sample size \cite{kish1965survey} $N_{\mathrm{eff}}$ of the credible, weighted
-unit set:
+\end{equation}
+
+\emph{Evidence Sufficiency} saturates with the Kish effective sample size
+\cite{kish1965survey} $N_{\mathrm{eff}}$ of the credible weighted set:
 
 \begin{equation}
 f_6 = 1 - \exp\!\left(-N_{\mathrm{eff}} / \kappa\right), \qquad \kappa = 50.0
 \label{eq:f6}
 \end{equation}
 
-\noindent The six factors combine into the reported Trust Score by a
-weighted average over whichever factors are available:
+\noindent The six combine by a weighted average over whichever are available:
 
 \begin{equation}
 S = 100 \cdot \frac{\sum_{i} w_i f_i}{\sum_i w_i}
 \label{eq:aggregate}
 \end{equation}
 
-Because two of the six factors ($f_1$, $f_4$) consume model
-\emph{probabilities} rather than discrete labels, the bootstrapped
-confidence interval around $S$ must reflect model calibration error, not
-only sampling noise. The sentiment model's expected calibration error (ECE)
-is converted to an equivalent standard deviation on the logit scale by the
-delta method:
+Because $f_1$ and $f_4$ consume model \emph{probabilities} rather than labels,
+the bootstrapped interval must reflect calibration error, not only sampling
+noise. The sentiment model's expected calibration error is converted to an
+equivalent logit-scale standard deviation by the delta method, evaluated at
+$p=0.85$:
 
 \begin{equation}
 \sigma_{\text{sent}} = \frac{\mathrm{ECE}}{p(1-p)}\Bigg|_{p\approx0.80\text{--}0.90}
 \label{eq:sigma_sent}
 \end{equation}
 
-\noindent evaluated at $p=0.85$, the midpoint of the band the model's decisions
-concentrate in, which is the value used throughout; this yields a wider, more honest interval than treating
-per-unit noise as independent, which was found to understate true
-uncertainty by averaging away a systematic bias that does not average away
-across units.
-
-No score is issued at all below a derived evidence threshold. The refusal
-predicate is explicit, and returns the specific check that failed rather than
-a number:
+\noindent This yields a wider, more honest interval than treating per-unit
+noise as independent, which understates uncertainty by averaging away a
+systematic bias that does not average away across units. No score is issued at
+all below a derived threshold; the refusal predicate returns the specific
+check that failed rather than a number:
 
 \begin{equation}
 \textsc{Refuse} \iff |C| < N_{\min} \ \lor\ |\{i : f_i \neq \texttt{None}\}| < F_{\min}
@@ -904,72 +894,34 @@ interpretability holds at the level of fusion, not inside the sentiment and
 aspect models whose probabilities the score consumes.
 
 \section{Conclusion and Future Enhancement}
-This research work presented TRF AI, a cross-platform, explainable review
-trust-assessment system that reports credibility as an interval-scored,
-six-factor-explained Trust Score rather than a bare aggregate rating, built
-on an incentive-aware, multi-source evidence pipeline and a calibrated
-cross-platform-disagreement signal. Two data pools support this: a live
-production path (Amazon.in, Reddit, YouTube, fetched on demand per query)
-and a static historical evaluation set of 330 products (66,689 opinion
-units across Amazon.com, Flipkart and YouTube) that every offline
-validation result below is measured against, alongside a newly-added
-YouTube-transcript source with 71 of 452 known review videos fetched so
-far (37 usable). Component-level
-validation against external ground truth is established: sentiment
-classification reaches 0.9402 accuracy at 0.0117 expected calibration
-error ($n=17{,}466$); aspect-based sentiment, benchmarked against published
-SemEval-2014 data, scores 0.7586 overall / 0.5385 on the hard mixed-polarity
-case, with a fine-tuned variant reaching 0.7770 / 0.6026 (paired sign test
-$p=0.227$, shipped as opt-in only); and a supervised fabrication classifier,
-0.905 ROC-AUC in-domain on the Ott \textit{et al.} corpus,
-degrades to 0.508 (95\% CI $[0.390,0.626]$, containing chance) on
-cross-domain transfer and is disclosed and permanently disabled as a
-negative result rather than kept with a caveat. An independently-verified,
-mechanically audited 60-product human-validation study — following the
-retraction and genuine repeat of an earlier attempt whose annotator
-independence could not be established (Krippendorff's $\alpha=0.892$ on
-the verified repeat, against a pre-registered floor of 0.60) — finds a
-real, positive correlation between the composite score and blind human
-trustworthiness judgement (Spearman $\rho=+0.419$, 95\% CI
-$[+0.188,+0.606]$, $n=58$), and three pre-registered tests, differently constructed but sharing one
-sample, show the shipped factor weights are improvable on real data: a
-nested ridge regression generalises out-of-fold at $\rho=+0.726$ against a
-$+0.579$ baseline, an exhaustive grid search reaches $+0.762$ as an
-optimistic upper bound, and a top-third-vs-bottom-third separation test
-confirms the direction at $p=0.0001$. Controlling for evidence volume, the
-composite retains a positive association at $\rho=+0.264$
-($[+0.019,+0.480]$), so the result is not wholly a volume effect, though
-roughly half of it is.
+This research work presented TRF AI, a cross-platform explainable
+review-trust system reporting credibility as an interval-scored,
+six-factor-explained value rather than a bare rating. Sentiment classification
+reaches 0.9402 accuracy at 0.0117 calibration error; a supervised fabrication
+classifier fails cross-domain transfer and is disabled as a disclosed negative
+result. An independently-verified, mechanically-audited 60-product study finds
+the composite correlates with blind human judgement ($\rho=+0.419$,
+$[+0.188,+0.606]$, $n=58$) at annotator agreement $\alpha=0.892$, and retains
+$\rho=+0.264$ after controlling for evidence volume, so the result is not
+wholly a volume effect though roughly half of it is.
 
-Two of the six factors work against the score rather than for it.
-Authenticity correlates significantly \emph{negatively} with human judgement
-($\rho=-0.421$, $[-0.620,-0.183]$), traced to its dependence on evidence
-volume ($\rho=-0.618$ against unit count) rather than to authenticity as
-such; Reviewer Credibility is likewise negative once all baselines are
-compared on a common set of products ($\rho=-0.401$, $[-0.647,-0.106]$).
-What remains genuinely open is whether the score as currently weighted beats
-the raw star rating: on the comparison of record the composite reaches
-$\rho=+0.521$ against the star rating's $+0.115$, but the intervals overlap,
-so no difference is demonstrated at this sample size.
+Two of the six factors work against the score: Authenticity
+($\rho=-0.421$), traced to its dependence on evidence volume, and Reviewer
+Credibility ($\rho=-0.401$) once all baselines are compared on common
+products. Whether the score as weighted beats the raw star rating remains
+undecided: on the comparison of record it reaches $+0.521$ against $+0.115$,
+but the intervals overlap.
 
-\subsection*{Future enhancement}
-Six items follow from the results above. The most direct is to decouple
-Authenticity from evidence volume, by normalising per unit rather than per
-product. Reviewer Credibility needs rebuilding for the same class of reason:
-bounded to roughly $[0.28,0.72]$ by its shrinkage prior against sources
-supplying at most four signals per unit, it has little room to express a real
-difference and now measures negatively. A better weight allocation
-demonstrably exists out-of-fold, and adopting it in production is an
-engineering decision that reporting its existence does not settle.
-Cross-Platform Agreement needs either a sample large enough to test it
-properly or an honest retirement, being derived and calibrated but so far
-unassociated with human judgement and computable for only a minority of
-products. Every interval reported here is wide because 58 products and three
-annotators cannot make them narrow, so replication at a larger sample is what
-would settle the star-rating comparison. Finally, a rescore including the
-remaining 381 of 452 known review videos, with the per-product error analysis
-re-run against the verified annotation set, would close the two measurement
-gaps this paper leaves open.
+\emph{Future enhancement.} Authenticity should be decoupled from evidence
+volume by normalising per unit rather than per product. Reviewer Credibility
+needs rebuilding, bounded as it is to roughly $[0.28,0.72]$ by its shrinkage
+prior. A better weight allocation demonstrably exists out-of-fold, and
+adopting it is an engineering decision that reporting its existence does not
+settle. Cross-Platform Agreement needs either a sample large enough to test it
+or an honest retirement. Every interval here is wide because 58 products and
+three annotators cannot make them narrow, so replication at scale is what
+would settle the star-rating comparison, alongside a rescore including the
+remaining 381 of 452 known review videos.
 
 \section*{Acknowledgment}
 The authors thank their project guide, Mr. Goutham Elumalai, and the
