@@ -1403,6 +1403,57 @@ of 0.05 leaves nine significant. The negative Authenticity result survives
 Sponsorship Independence, the star-rating baseline, and Cross-Platform
 Agreement do not, with $f_4$ ranking last in the family at $p=0.79$.
 
+\subsubsection*{The $f_6$-alone comparison}
+The most demanding row in Table~\ref{tab:e6} is not the star rating but
+Evidence Sufficiency on its own. A single factor, drawn from inside the
+system, posts a higher point estimate than the six-factor composite it
+belongs to ($+0.758$ against $+0.521$). Read strictly under this research
+work's own overlap rule (Section~III-D), the intervals
+$[+0.592,+0.853]$ and $[+0.302,+0.691]$ overlap and no difference is
+demonstrated. The pattern is nonetheless consistent enough to require an
+explanation rather than a caveat, since it holds in every configuration
+tested.
+
+The obvious explanation is a confound rather than a defect. Evidence
+Sufficiency is a saturating function of the effective sample size, human
+raters reward evidence volume directly ($\rho=+0.649$ between mean rating
+and unit count on this subsample), and a factor that is close to a
+monotone transform of unit count would inherit that association without
+measuring credibility at all. That explanation is testable, and it does not
+survive: controlling for unit count by partial Spearman correlation,
+$f_6$ retains $\rho=+0.551$ ($[+0.252,+0.714]$) against the composite's
+$+0.375$ ($[+0.123,+0.583]$). Both remain positive, both intervals exclude
+zero, and the ordering is unchanged. Raw review count cannot be included in
+this test, being the control variable itself. $f_6$'s advantage is therefore
+not an artefact of volume, and the ablation result stands as a real one:
+adding the remaining five factors to $f_6$ does not improve the score, and
+on this sample appears to degrade it.
+
+The mechanism is identifiable from Table~\ref{tab:perfactor} and does not
+require a new hypothesis. Two factors correlate negatively with human
+judgement, $f_1$ at $-0.421$ and $f_2$ at $-0.401$, and together they carry
+$0.372$ of the shipped weight against $f_6$'s $0.120$. Roughly a third of
+the composite is therefore pulling against the quantity it is meant to
+track, while the component that tracks it best is deliberately held to the
+smallest share. That allocation is not an oversight: $f_6$ is pinned low by
+rubric precisely to stop the score becoming a review counter
+(Section~III-C). This result is the cost of that decision made visible, and
+it is a genuine tension rather than a bug, since the allocation that
+maximises correlation with human ratings is close to the one that makes the
+score a proxy for how much evidence exists.
+
+Two things the comparison does not establish should be stated. It does not
+show that $f_6$ alone is a usable product: a single factor yields no
+per-factor decomposition, no basis for the refusal gate, and no account of
+\emph{why} a product scored as it did, so it cannot satisfy any of the
+explainability requirements in Section~IV-F. Its ceiling is also a
+collection cap rather than a property of the evidence
+(Section~\ref{sec:limits}), so it would saturate rather than discriminate on
+a larger corpus. And it does not show the six-factor design is wrong, only
+that its current weighting is: the refits in Table~\ref{tab:refit} reach
+$+0.726$ out-of-fold by down-weighting exactly the factors identified above,
+which is the same conclusion arrived at from a different direction.
+
 This pattern motivated a direct test of whether the shipped,
 synthetic-data-fit weights are simply mistuned. Table~\ref{tab:refit} and
 Fig.~\ref{fig:refit} report the result: an exhaustive grid search under
