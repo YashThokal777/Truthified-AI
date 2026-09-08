@@ -135,25 +135,28 @@ assembled from fabricated reviews \cite{xu2023opinionspam}, incentivised
 promotion, or a coordinated arrival burst \cite{loru2026coordinated} are
 indistinguishable at the point of decision. Sentiment and credibility are logically independent
 quantities, and collapsing them into one figure is precisely what makes
-manufactured consensus effective. Fig.~\ref{fig:concept} shows the problem and
-the proposed resolution on a single real product from the evaluation set.
+manufactured consensus effective.
+
+Fig.~\ref{fig:concept} shows why this matters, on one real product from the
+evaluation set. The same product looks very different depending on where it is
+read about: of the credible units the system kept, 88.0\% of those from
+Amazon.com are positive, against 60.2\% on YouTube and 38.9\% on Reddit. A star
+rating averages figures like these into a single number and the disagreement
+disappears. This system measures it instead. The gap between the two extremes,
+Amazon and Reddit, is a Jensen--Shannon distance of 0.449, which the calibrated
+$f_4$ turns into an agreement value of 0.28. That value is low, and it pulls
+the final score down rather than being averaged away. The result is 55.7,
+reported with a 95\% interval of 52.8 to 60.8 and the band it falls in,
+alongside all six factor values, so a reader can see which factors produced it.
+Every number in that figure is measured and read directly from the scoring
+record; none is illustrative.
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.92\linewidth]{figures/fig_concept.png}}
-\caption{\textbf{Three platforms, one product.} The same product looks very
-different depending on where you read about it. Of the credible units this
-system kept, 88.0\% of those from Amazon.com are positive, against 60.2\% on
-YouTube and 38.9\% on Reddit. A star rating averages figures like these into
-one number, and the disagreement simply disappears. This system measures it
-instead. The gap between the two extremes, Amazon and Reddit, is a
-Jensen--Shannon distance of 0.449, which the calibrated $f_4$ turns into an
-agreement value of 0.28. That value is low, and it pulls the final score down
-rather than being averaged away. The result is 55.7, reported with a 95\%
-interval of 52.8 to 60.8 and the band it falls in, alongside all six factor
-values, so a reader can see which factors produced it. Every number shown is
-measured and read directly from the scoring record; none is illustrative. The
-product identifier is withheld because the figure reports platform-level
-sentiment about a named commercial product, and is available on request.}
+\caption{\textbf{Three platforms, one product.} Per-source positive
+share, the resulting cross-platform agreement, and the score with its interval
+and factor breakdown. The product identifier is withheld because the figure
+reports platform-level sentiment about a named commercial product.}
 \label{fig:concept}
 \end{figure}
 
@@ -274,17 +277,23 @@ measurements, and are reported as such.
 
 \begin{figure*}[htbp]
 \centerline{\includegraphics[width=0.94\textwidth]{figures/fig_workflow.png}}
-\caption{End-to-end scoring pipeline. A live source is skipped in favour of a
-24h-cached result when available (Stage~2); the refusal gate (Stage~6) is a
-designed, first-class outcome, not an error path. ``Fabrication Detection''
-(Stage~4) denotes the five label-free \emph{suspicion} heuristics that ship:
-the supervised fake-review classifier is disabled as a disclosed negative
-result (Section~V-A), so no stage issues a fake-or-genuine verdict on an
-individual review.}
+\caption{End-to-end scoring pipeline, from live collection to a
+scored or refused response.}
 \label{fig:pipeline}
 \end{figure*}
 
 \subsection{Opinion units and the credible subset}
+Fig.~\ref{fig:pipeline} gives the pipeline end to end. Two stages in it are
+worth naming. A live source is skipped in favour of a 24-hour cached result
+when one is available, so repeat views of a product are a fast read rather than
+a re-collection. And the refusal gate is a designed, first-class outcome rather
+than an error path: below the evidence threshold the pipeline terminates and
+names the check that failed. ``Fabrication detection'' in that figure denotes
+the five label-free \emph{suspicion} heuristics that ship, not a verdict: the
+supervised fake-review classifier is disabled as a disclosed negative result
+(Section~V-A), so no stage issues a fake-or-genuine judgement on an individual
+review.
+
 Each review, top-level comment, or per-video transcript becomes one
 \texttt{OpinionUnit}, carrying text, source, timestamp, a hashed author
 identifier, and source-specific fields. Every unit is scored by a
@@ -296,11 +305,18 @@ already-filtered population would trivially inflate every product's
 authenticity score.
 
 \subsection{The six trust factors}
-Fig.~\ref{fig:scoreflow} traces the generation of a single score end to
-end. Table~\ref{tab:factors} defines the six factors. Each returns a value in
-$[0,1]$ or \texttt{None} when it cannot be computed; a missing factor is
-dropped and the remaining weights renormalised (Section~IV-C), never imputed,
-which would invent an observation.
+Fig.~\ref{fig:scoreflow} traces the generation of a single score end to end.
+Two details in it are load-bearing. A factor that cannot be computed is dropped
+and the remaining weights renormalised over what survives, rather than imputed,
+because a score whose composition is misreported is not explained by its own
+breakdown. And Evidence Sufficiency is held at 0.12 by rubric rather than
+renormalised with the others, because an unrestricted allocation gives it a
+large enough share that the score becomes a review counter. The interval shown
+is a second output of the same computation, not a presentation detail: it
+carries the sentiment model's calibration error as well as sampling noise.
+
+Table~\ref{tab:factors} defines the six factors. Each returns a value in
+$[0,1]$ or \texttt{None} when it cannot be computed.
 
 \begin{table}[htbp]
 \caption{The six trust factors}
@@ -513,16 +529,10 @@ inside the sentiment and aspect models whose probabilities the score consumes.
 
 \begin{figure*}[htbp]
 \centerline{\includegraphics[width=0.9\textwidth]{figures/fig_scoreflow.png}}
-\caption{Generation of a single Trust Score. Weights are shown numerically and
-as arrow thickness; Sponsorship Independence is drawn faded as a factor that
-could not be computed for this product, and is dropped rather than imputed with
-the remaining weights renormalised. Evidence Sufficiency is held at 0.12 by
-rubric rather than renormalised with the others, because an unrestricted
-allocation makes the score a review counter. The interval is a second output of
-the same computation, carrying the sentiment model's calibration error as well
-as sampling noise. Either gate failing returns the name of the failing check
-instead of a number (Eq.~\ref{eq:refuse}). Values are a real scored product
-(297 Amazon and 69 YouTube units), not an illustration.}
+\caption{Generation of a single Trust Score. Weights are shown
+numerically and as arrow thickness; Sponsorship Independence is drawn faded as
+a factor that could not be computed for this product. Values are a real scored
+product (297 Amazon and 69 YouTube units), not an illustration.}
 \label{fig:scoreflow}
 \end{figure*}
 
