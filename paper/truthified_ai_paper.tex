@@ -140,10 +140,10 @@ quantities, and collapsing them into one figure is precisely what makes
 manufactured consensus effective.
 
 Prior work addresses pieces of this: classifiers that label a review as fake or
-genuine \cite{xu2023opinionspam, oswald2022spotspam}, detectors for
-machine-generated text \cite{tao2026cudrt, boutadjine2025humanvsmachine},
+genuine \cite{xu2023opinionspam}, detectors for
+machine-generated text \cite{tao2026cudrt},
 aspect-based sentiment models \cite{aljarrah2023absa, xu2022triplet}, and
-retrieval-augmented systems \cite{cheng2026ragsurvey, huang2026multihoprag}.
+retrieval-augmented systems \cite{cheng2026ragsurvey}.
 Trust scores exist for e-commerce and recommender settings
 \cite{xie2018reputation, choudhary2024multimodalcred}, but report a single
 point value with no interval and no per-component breakdown. None combines
@@ -187,45 +187,31 @@ the limitations, and Section~VII concludes.
 \textbf{Deceptive and machine-generated review detection.} Supervised
 classifiers label an individual review as fake or genuine, most often from
 text alone, with recent work adding relational signals between reviews
-\cite{xu2023opinionspam}, anomaly detection over user behaviour
-\cite{qiu2025anomaly}, and transfer to adjacent spam domains such as SMS
-\cite{oswald2022spotspam}. A parallel line targets machine-generated text
-specifically \cite{tao2026cudrt} and compares human against machine judgement
-of it \cite{boutadjine2025humanvsmachine}, while coordinated-behaviour
-detection \cite{loru2026coordinated} addresses campaigns rather than
-individual items. The recurring weakness is cross-domain transfer
-\cite{tseng2026crossdomain}: a classifier trained on one labelled corpus
-degrades sharply on another, a gap this research work measures directly
-(Section~V-A) rather than assuming away. Domain-specific pre-trained models
-\cite{rostam2025plmsurvey} and drift detection \cite{greco2025conceptdrift}
-mitigate but do not remove it.
+\cite{xu2023opinionspam} and detectors aimed at machine-generated text
+specifically \cite{tao2026cudrt}, while coordinated-behaviour detection
+\cite{loru2026coordinated} addresses campaigns rather than individual items.
+The recurring weakness is cross-domain transfer: a classifier trained on one
+labelled corpus degrades sharply on another, a gap this research work measures
+directly (Section~V-A) rather than assuming away.
 
 \textbf{Aspect-based sentiment analysis.} ABSA extracts what reviewers said
 about specific attributes rather than assigning one polarity per document,
-through clause-level classification \cite{aljarrah2023absa}, span-based
-triplet models \cite{xu2022triplet}, and explicit cross-domain transfer
-\cite{jiang2024crossdomainabsa}. These describe \emph{what} was said and are
+through clause-level classification \cite{aljarrah2023absa} and span-based
+triplet models \cite{xu2022triplet}. These describe \emph{what} was said and are
 silent on whether it should be believed, which is the question this research
 work is built around.
 
 \textbf{Explainable and calibrated scoring.} XAI requires that an output carry
 a stated basis and an honest measure of uncertainty rather than a bare
-prediction \cite{mohseni2021xaisurvey}, a requirement sharpened for large
-language models by work on their verification and safety
-\cite{huang2024llmsafety}. Calibration research establishes that a reported
-probability should match its empirical correctness rate, via dynamic
-calibration for sequence labelling \cite{xu2026calibration} and
-uncertainty-aware validators for deep predictions \cite{catak2022uncertainty}.
-This matters here because two of the six factors consume probabilities rather
+prediction \cite{mohseni2021xaisurvey}. Calibration research establishes that
+a reported probability should match its empirical correctness rate, which
+matters here because two of the six factors consume probabilities rather
 than labels, so a miscalibrated model would manufacture apparent platform
 disagreement. Trust and reputation scores in e-commerce and recommender
-settings \cite{xie2018reputation, kheiri2026emotionrec,
-choudhary2024multimodalcred} report a single point value with no interval and
+settings \cite{xie2018reputation, choudhary2024multimodalcred} report a
+single point value with no interval and
 no per-component breakdown, which makes thin evidence confidently misjudged
 and abundant evidence genuinely agreeing look identical to the reader.
-Closest in spirit to this work's own validation is a direct comparison of
-language models against human judges on content credibility
-\cite{liu2026decoy}.
 
 \textbf{Multi-source fusion and retrieval-grounded generation.} Where multiple
 review sources are combined at all, the usual treatment is to pool or average
@@ -233,9 +219,8 @@ them, assuming more data from more places is uniformly better. This research
 work's methodological departure is to treat systematic disagreement between a
 high-incentive and a low-incentive source as a credibility signal in itself.
 Retrieval-augmented generation grounds output in retrieved passages
-\cite{cheng2026ragsurvey}, extends to multi-hop reasoning
-\cite{huang2026multihoprag}, and remains vulnerable to hallucination when
-retrieval is treated as a soft ranking signal \cite{qu2026hallucination}; the
+\cite{cheng2026ragsurvey} but remains vulnerable to hallucination when
+retrieval is treated as a soft ranking signal; the
 assistant here instead applies authenticity metadata as a hard pre-filter, in
 code, before similarity is computed.
 
@@ -300,8 +285,7 @@ $f_2$ & Reviewer Credibility & Reliability of those whose opinion is counted \\
 $f_3$ & Sponsorship Independence & Freedom of the evidence from commercial influence \\
 $f_4$ & Cross-Platform Agreement & Degree to which independent sources corroborate one another \\
 $f_5$ & Temporal Consistency & Burstiness \cite{goh2008burstiness} and
-spike excess over arrival times, in the tradition of temporal-network activity
-detection \cite{chung2019temporal}; absence of coordinated review campaigns \\
+spike excess over arrival times; absence of coordinated review campaigns \\
 $f_6$ & Evidence Sufficiency & Whether enough evidence exists to support a judgement \\
 \bottomrule
 \end{tabular}
@@ -765,13 +749,12 @@ explainability requirements in Section~IV-F. Its ceiling is also a
 collection cap rather than a property of the evidence
 (Section~\ref{sec:limits}), so it would saturate rather than discriminate on
 a larger corpus. And it does not show the six-factor design is wrong, only
-that its current weighting is: the refits in Table~\ref{tab:refit} reach
+that its current weighting is: the refits reach
 $+0.726$ out-of-fold by down-weighting exactly the factors identified above,
 which is the same conclusion arrived at from a different direction.
 
 This pattern motivated a direct test of whether the shipped,
-synthetic-data-fit weights are simply mistuned. Table~\ref{tab:refit} and
-report the result: an exhaustive grid search under
+synthetic-data-fit weights are simply mistuned. The result: an exhaustive grid search under
 leave-one-out cross-validation (E15) and an independent ridge-regression
 \cite{hoerl1970ridge}
 model under \emph{nested} leave-one-out cross-validation (E16a) both find
@@ -795,23 +778,6 @@ is a separate engineering decision from reporting that a better allocation
 exists, and has not been made.
 
 
-\begin{table}[htbp]
-\caption{Weight-refit results (E15, E16a, E16b)}
-\label{tab:refit}
-\begin{center}
-\begin{tabular}{@{}lrc@{}}
-\toprule
-\textbf{Test} & $\rho$ / statistic & \textbf{95\% CI / p} \\
-\midrule
-E15 baseline (shipped weights) & $+0.4582$ & $[+0.238,+0.627]$ \\
-E15 out-of-fold refit & $+0.7622$ & $[+0.635,+0.852]$ \\
-E16a baseline ($f_2{+}f_5{+}f_6$) & $+0.5793$ & $[+0.388,+0.735]$ \\
-E16a ridge, nested out-of-fold & $+0.7259$ & $[+0.581,+0.829]$ \\
-E16b Mann--Whitney $U$ & $318.0$ & $p=0.0001$ \\
-\bottomrule
-\end{tabular}
-\end{center}
-\end{table}
 
 
 \subsection{Discussion}
@@ -932,32 +898,17 @@ research work.
 \begin{thebibliography}{00}
 \bibitem{xu2023opinionspam} Y. Xu, H. Liu, J. Ge, X. Zhang, J. Hu, Y. Wu, H. Lv, H. Shi, and W. Zhou, ``Mining weak relations between reviews for opinion spam detection,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 31, pp. 152--162, 2023, doi: 10.1109/TASLP.2022.3221008.
 \bibitem{loru2026coordinated} E. Loru, N. Di Marco, M. Cinelli, and W. Quattrociocchi, ``A compression-based approach to detecting automated and coordinated behavior on social media,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 20, no. 2, Art. 24, Feb. 2026, doi: 10.1145/3778356.
-\bibitem{oswald2022spotspam} C. Oswald, S. E. Simon, and A. Bhattacharya, ``SpotSpam: Intention analysis-driven SMS spam detection using BERT embeddings,'' \textit{ACM Trans. Web}, vol. 16, no. 3, Art. 14, Aug. 2022, doi: 10.1145/3538491.
 \bibitem{tao2026cudrt} Z. Tao, Y. Chen, D. Xi, Z. Li, and W. Xu, ``Toward reliable detection of LLM-generated texts: A comprehensive evaluation framework with CUDRT,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 17, no. 2, Art. 28, Apr. 2026, doi: 10.1145/3779427.
-\bibitem{boutadjine2025humanvsmachine} A. Boutadjine, F. Harrag, and K. Shaalan, ``Human vs. machine: A comparative study on the detection of AI-generated content,'' \textit{ACM Trans. Asian Low-Resour. Lang. Inf. Process.}, vol. 24, no. 2, Art. 12, Feb. 2025, doi: 10.1145/3708889.
 \bibitem{aljarrah2023absa} I. Al-Jarrah, A. M. Mustafa, and H. Najadat, ``Aspect-based sentiment analysis for Arabic food delivery reviews,'' \textit{ACM Trans. Asian Low-Resour. Lang. Inf. Process.}, vol. 22, no. 7, Art. 200, Jul. 2023, doi: 10.1145/3605146.
 \bibitem{xu2022triplet} K. Xu, F. Li, D. Xie, and D. Ji, ``Revisiting aspect-sentiment-opinion triplet extraction: Detailed analyses towards a simple and effective span-based model,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 30, pp. 2918--2927, 2022, doi: 10.1109/TASLP.2022.3202122.
 \bibitem{cheng2026ragsurvey} M. Cheng, Y. Luo, J. Ouyang, Q. Liu, H. Liu, L. Li, S. Yu, B. Zhang, J. Cao, J. Ma, D. Wang, and E. Chen, ``A survey on knowledge-oriented retrieval-augmented generation,'' \textit{ACM Trans. Inf. Syst.}, Aug. 2026, doi: 10.1145/3833415.
-\bibitem{huang2026multihoprag} Y. Huang, L. Yang, X.-H. Yang, and X. Xu, ``Retrieval-augmented generation for multi-hop question answering based on structured planning,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 20, no. 3, Art. 44, Apr. 2026, doi: 10.1145/3789506.
 \bibitem{xie2018reputation} H. Xie, R. T. B. Ma, and J. C. S. Lui, ``Enhancing reputation via price discounts in e-commerce systems: A data-driven approach,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 12, no. 3, Art. 26, Jun. 2018, doi: 10.1145/3154417.
 \bibitem{choudhary2024multimodalcred} M. Choudhary, S. S. Chouhan, and S. S. Rathore, ``Beyond text: Multimodal credibility assessment approaches for online user-generated content,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 15, no. 5, Art. 92, Oct. 2024, doi: 10.1145/3673236.
 \bibitem{rudin2019stopexplaining} C. Rudin, ``Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead,'' \textit{Nature Mach. Intell.}, vol. 1, no. 5, pp. 206--215, May 2019, doi: 10.1038/s42256-019-0048-x.
 \bibitem{phillips2021nist} P. J. Phillips, C. A. Hahn, P. C. Fontana, A. N. Yates, K. Greene, D. A. Broniatowski, and M. A. Przybocki, ``Four principles of explainable artificial intelligence,'' National Institute of Standards and Technology, Gaithersburg, MD, USA, NISTIR 8312, Sep. 2021, doi: 10.6028/NIST.IR.8312.
 \bibitem{geifman2017selective} Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \textit{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, Long Beach, CA, USA, Dec. 2017, pp. 4878--4887.
-\bibitem{qiu2025anomaly} C. Qiu, M. Kloft, S. Mandt, and M. Rudolph, ``Self-supervised anomaly detection with neural transformations,'' \textit{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 47, no. 3, pp. 2170--2185, Mar. 2025, doi: 10.1109/TPAMI.2024.3519543.
-\bibitem{tseng2026crossdomain} W.-L. Tseng, Y.-L. Wu, Y.-H. Li, and H.-H. Shuai, ``Uncertainty-guided adaptive knowledge distillation for lightweight cross-domain object detection,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 17, no. 5, Art. 125, Oct. 2026, doi: 10.1145/3828650.
-\bibitem{rostam2025plmsurvey} Z. R. K. Rostam and G. Kert\'{e}sz, ``Advances in pre-trained language models for domain-specific text classification: A systematic review,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 16, no. 6, Art. 124, Dec. 2025, doi: 10.1145/3763002.
-\bibitem{greco2025conceptdrift} S. Greco, B. Vacchetti, D. Apiletti, and T. Cerquitelli, ``Unsupervised concept drift detection from deep learning representations in real-time,'' \textit{IEEE Trans. Knowl. Data Eng.}, vol. 37, no. 10, pp. 6232--6245, Oct. 2025, doi: 10.1109/TKDE.2025.3593123.
-\bibitem{jiang2024crossdomainabsa} X. Jiang, R. Bai, Z. Wang, and G. Zhou, ``Cross-domain aspect-based sentiment classification with tripartite graph modeling,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 32, pp. 1623--1635, 2024, doi: 10.1109/TASLP.2024.3365975.
 \bibitem{mohseni2021xaisurvey} S. Mohseni, N. Zarei, and E. D. Ragan, ``A multidisciplinary survey and framework for design and evaluation of explainable AI systems,'' \textit{ACM Trans. Interact. Intell. Syst.}, vol. 11, no. 3--4, Art. 24, Dec. 2021, doi: 10.1145/3387166.
-\bibitem{huang2024llmsafety} X. Huang, W. Ruan, W. Huang, \textit{et al.}, ``A survey of safety and trustworthiness of large language models through the lens of verification and validation,'' \textit{Artif. Intell. Rev.}, vol. 57, Art. 175, 2024, doi: 10.1007/s10462-024-10824-0.
-\bibitem{xu2026calibration} K. Xu, Z. Peng, S. Huang, G. Zhang, Y. Hu, and W. Peng, ``Improving pseudo-labeling by dynamic confidence calibration for semi-supervised sequence recognition,'' \textit{ACM Trans. Multimedia Comput. Commun. Appl.}, vol. 22, no. 3, Art. 74, Mar. 2026, doi: 10.1145/3789203.
-\bibitem{catak2022uncertainty} F. O. Catak, T. Yue, and S. Ali, ``Uncertainty-aware prediction validator in deep learning models for cyber-physical system data,'' \textit{ACM Trans. Softw. Eng. Methodol.}, vol. 31, no. 4, Art. 79, Oct. 2022, doi: 10.1145/3527451.
-\bibitem{kheiri2026emotionrec} K. Kheiri and C. Ding, ``Emotion-aware recommender systems: A comprehensive review, challenges, and future directions,'' \textit{ACM Trans. Recomm. Syst.}, vol. 4, no. 4, Art. 63, Dec. 2026, doi: 10.1145/3813108.
-\bibitem{liu2026decoy} J. Liu and J. He, ``The decoy dilemma in online medical information evaluation: A comparative study of credibility assessments by LLM and human judges,'' \textit{ACM Trans. Interact. Intell. Syst.}, Jun. 2026, doi: 10.1145/3820166.
-\bibitem{qu2026hallucination} X. Qu, M. Song, W. Wei, D. Liu, J. Dong, and Y. Cheng, ``Mitigating multilingual hallucination in large vision-language models,'' \textit{ACM Trans. Multimedia Comput. Commun. Appl.}, vol. 22, no. 5, Art. 143, May 2026, doi: 10.1145/3797025.
 \bibitem{goh2008burstiness} K.-I. Goh and A.-L. Barab\'{a}si, ``Burstiness and memory in complex systems,'' \textit{Europhys. Lett.}, vol. 81, no. 4, Art. 48002, Feb. 2008, doi: 10.1209/0295-5075/81/48002.
-\bibitem{chung2019temporal} W. Chung, B. Rao, and L. Wang, ``Interaction models for detecting nodal activities in temporal social media networks,'' \textit{ACM Trans. Manage. Inf. Syst.}, vol. 10, no. 4, Art. 14, Dec. 2019, doi: 10.1145/3365537.
 \bibitem{endres2003metric} D. M. Endres and J. E. Schindelin, ``A new metric for probability distributions,'' \textit{IEEE Trans. Inf. Theory}, vol. 49, no. 7, pp. 1858--1860, Jul. 2003, doi: 10.1109/TIT.2003.813506.
 \bibitem{kish1965survey} L. Kish, \textit{Survey Sampling}. New York, NY, USA: Wiley, 1965.
 \bibitem{krippendorff2018content} K. Krippendorff, \textit{Content Analysis: An Introduction to Its Methodology}, 4th ed. Thousand Oaks, CA, USA: SAGE, 2018.
