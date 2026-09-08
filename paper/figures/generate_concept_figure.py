@@ -34,7 +34,17 @@ reports the score may not beat a raw star rating at this sample size. The
 measurements are real and reproducible from the ASIN in this docstring; the
 public figure withholds the identity.
 
-Output: paper/figures/fig_concept.png
+Output: paper/figures/fig_concept_generated.png
+
+THIS SCRIPT NO LONGER PRODUCES THE FIGURE THE PAPER SHIPS. The shipped
+figure, paper/figures/fig_concept.png, is a hand-designed version of the
+same record: horizontal bars on a shared axis, the Jensen-Shannon bracket
+drawn between the two extremes it actually measures, and the score with its
+interval on one 0-100 scale. This script is kept because it is the thing
+that VERIFIES those numbers -- it reads the same record and renders the same
+values, so running it and comparing against the shipped figure catches any
+drift between the paper and corpus_scores.json. It writes to a separate
+filename precisely so it cannot overwrite the designed figure.
 """
 import os
 
@@ -146,6 +156,7 @@ ax.text(5, 2.10, "One product. Divergent per-platform evidence.\n"
         fontsize=9.8, ha="center", va="center", color="#222", fontweight="bold")
 
 plt.tight_layout()
-plt.savefig(os.path.join(os.path.dirname(__file__), "fig_concept.png"),
+plt.savefig(os.path.join(os.path.dirname(__file__), "fig_concept_generated.png"),
             dpi=220, bbox_inches="tight", facecolor="white")
-print("done")
+print("wrote fig_concept_generated.png "
+      "(verification render; the shipped figure is fig_concept.png)")
