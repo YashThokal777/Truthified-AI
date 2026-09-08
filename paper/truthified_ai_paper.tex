@@ -142,10 +142,13 @@ the proposed resolution on a single real product from the evaluation set.
 \centerline{\includegraphics[width=0.92\linewidth]{figures/fig_concept.png}}
 \caption{The problem and the proposed resolution, on one real
 evaluation-set product carrying 113 opinion units across three platforms.
-Every value shown is measured, none illustrative. Amazon.com reads 89.8\%
-positive on the same product that YouTube reads 25.4\% positive and Reddit
-reads 50.8\%, a Jensen--Shannon distance of 0.449 that the calibrated $f_4$
-converts into a 0.28 agreement value rather than averaging away. All six
+Every value shown is measured, none illustrative, and all are read directly
+from the scoring record rather than transcribed. On this one product
+Amazon.com reads 88.0\% positive, YouTube 60.2\%, and Reddit 38.9\%, each a
+two-bin share with neutral mass excluded (Eq.~ef{eq:qs}). The
+Amazon--Reddit pair, the two extremes, sit at a Jensen--Shannon distance of
+0.449, which the calibrated $f_4$ converts into an agreement value of 0.28
+rather than averaging away. All six
 factors are computable here, and the resulting score of 55.7 is reported with
 its interval $[52.8,60.8]$ and band rather than as a bare number. The product
 identifier is withheld because the figure reports platform-level sentiment

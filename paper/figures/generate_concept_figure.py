@@ -47,17 +47,45 @@ BLUE, TEAL, PURPLE, AMBER, RED, GRAY = (
     "#2F80ED", "#1AAE7A", "#7C5CE0", "#D98E00", "#C0392B", "#555555",
 )
 
-# --- measured values (see module docstring for provenance) -----------------
-SOURCES = [
-    # label,        colour,     credible units, two-bin positive share
-    ("Amazon.com", "#E8890C", 19, 89.8),
-    ("YouTube", "#CC0000", 17, 25.4),
-    ("Reddit", "#D9532F", 45, 50.8),
-]
-JS_DISTANCE = 0.449
-F4 = 0.28
-SCORE, CI_LO, CI_HI = 55.7, 52.8, 60.8
-N_UNITS = 113
+# --- measured values, READ FROM THE RECORD ------------------------------
+# Hardcoding these is what let them go stale once already: the score and
+# factors were re-measured 2026-09-06 and the per-source shares were not,
+# leaving the figure reporting three percentages the record did not support.
+# They are now derived, so the figure cannot drift from corpus_scores.json.
+import json as _json
+import os as _os
+
+_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", ".."))
+_REC = {p["product_id"]: p for p in _json.load(
+    open(_os.path.join(_ROOT, "data", "eval", "corpus_scores.json"),
+         encoding="utf-8"))}["B08PNW6WGX"]
+
+_DIST = _REC["disagreement"]["distributions"]
+_PAIR = _REC["disagreement"]["pairs"][0]
+_COLOUR = {"amazon": "#E8890C", "youtube": "#CC0000", "reddit": "#D9532F"}
+_LABEL = {"amazon": "Amazon.com", "youtube": "YouTube", "reddit": "Reddit"}
+
+
+def _two_bin_positive(source):
+    """Positive share with neutral mass excluded, exactly as Eq. 9 does."""
+    pos, _neu, neg = _DIST[source]
+    return 100.0 * pos / (pos + neg)
+
+
+# highest positive share first, so the descent down the figure is the story
+SOURCES = sorted(
+    [(_LABEL[s], _COLOUR[s], _REC["n_credible_per_source"][s], _two_bin_positive(s))
+     for s in _DIST],
+    key=lambda r: -r[3],
+)
+
+JS_DISTANCE = round(_PAIR["js_distance"], 3)
+JS_PAIR = (_LABEL[_PAIR["a"]], _LABEL[_PAIR["b"]])
+F4 = round(_REC["factors"]["f4"], 2)
+SCORE = round(_REC["trust_score"], 1)
+CI_LO, CI_HI = (round(v, 1) for v in _REC["ci"])
+N_UNITS = _REC["n_units"]
+N_CREDIBLE = sum(_REC["n_credible_per_source"].values())
 
 fig, ax = plt.subplots(figsize=(5.4, 5.4))
 ax.set_xlim(0, 10)
