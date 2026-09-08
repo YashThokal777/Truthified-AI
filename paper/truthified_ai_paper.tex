@@ -295,13 +295,37 @@ review.
 
 Each review, top-level comment, or per-video transcript becomes one
 \texttt{OpinionUnit}, carrying text, source, timestamp, a hashed author
-identifier, and source-specific fields. Every unit is scored by a
-label-free fabrication-suspicion detector (Section~V-A); units at or above
-a fixed threshold $\tau_{fab}$ are excluded from the \emph{credible subset}
-that factors $f_2$ through $f_6$ are computed over, while $f_1$ itself is
-computed over \emph{all} units, since measuring the fabricated share of an
-already-filtered population would trivially inflate every product's
-authenticity score.
+identifier, and source-specific fields. Every unit carries a fabrication-suspicion score $\phi(u) \in [0,1]$;
+units at or above a fixed threshold $\tau_{fab}$ are excluded from the
+\emph{credible subset} that factors $f_2$ through $f_6$ are computed over,
+while $f_1$ itself is computed over \emph{all} units, since measuring the
+fabricated share of an already-filtered population would trivially inflate
+every product's authenticity score.
+
+$\phi(u)$ is not a trained classifier. The supervised detector was disabled
+after failing cross-domain transfer (Section~V-A), and rather than add
+features to a model whose training signal does not describe the domain,
+$\phi$ asks a narrower question that the evidence answers directly: not
+\emph{does this text read as fabricated}, which needs labels this work does
+not have, but \emph{did anything about how this review arrived, or what it
+says, look unlike one independent customer's honest account}. Five signals
+each return a suspicion score in $[0,1]$ or \texttt{None} where they do not
+apply: cross-account duplicate text, an extreme rating contradicted by the
+sentiment of its own text, templated phrasing drawn from a fixed
+high-frequency inventory, arrival inside a timing burst, and a new account
+posting without specific detail. They are combined by
+
+\begin{equation}
+\phi(u) = \max\{\,s_k(u) : s_k(u) \neq \texttt{None}\,\}
+\label{eq:phi}
+\end{equation}
+
+\noindent taking the maximum rather than a mean, so one strong signal such as
+a confirmed cross-account duplicate is not diluted by signals that simply do
+not apply to that unit, and by a stated rule rather than a learned combiner.
+A unit no signal touches returns \texttt{None} and is \emph{kept}: absence of
+evidence of fabrication is not evidence of fabrication, and the same rule
+governs which units enter $f_1$'s denominator.
 
 \subsection{The six trust factors}
 Fig.~\ref{fig:scoreflow} traces the generation of a single score end to end.
@@ -394,6 +418,56 @@ agreeing perfectly still differ by who chooses to review where:
 \begin{equation}
 d_{\text{excess}}(a,b) = \max\!\big(0,\ \sqrt{\mathrm{JSD}(Q_a,Q_b)} - \mathrm{baseline}_{ab}\big)
 \label{eq:dexcess}
+\end{equation}
+
+\emph{Reviewer Credibility} scores each author from observable signals
+and shrinks that estimate toward a neutral prior, so an author seen once is
+not treated as strongly as one seen often:
+
+\begin{equation}
+c(u) = \frac{n(u)\cdot c_{\text{raw}}(u) + K\cdot c_0}{n(u) + K}, \quad K=5,\ c_0=0.5
+\label{eq:shrink}
+\end{equation}
+
+\noindent A single author's total influence is then capped at $\Omega$ before
+aggregation, so no one voice can dominate a product's evidence base, and $f_2$
+is the influence-weighted mean of author credibility:
+
+\begin{equation}
+\omega_a = \min\!\Big(\sum_{u:\,\text{author}(u)=a}\omega(u),\ \Omega\Big)
+\label{eq:omegacap}
+\end{equation}
+
+\begin{equation}
+f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
+\label{eq:f2}
+\end{equation}
+
+\emph{Sponsorship Independence} uses the creator's own declaration rather
+than a classifier. Writing $\sigma(u)=1$ when the video a YouTube unit sits
+under declared a paid promotion and $0$ otherwise,
+$f_3 = 1 - \sum_u \omega(u)\sigma(u) / \sum_u \omega(u)$ over YouTube units,
+computed only where at least $F_{3,\min}$ such units exist. This is ground
+truth rather than an inference, which is why it carries no threshold or
+calibration, but it under-counts by construction: a high $f_3$ means no
+\emph{declared} sponsorship, never no sponsorship.
+
+\emph{Temporal Consistency} combines two arrival-time statistics: the
+finite-size burstiness coefficient $B_n$ of Goh and Barab\'{a}si
+\cite{goh2008burstiness}, computed on inter-arrival times, and a spike-excess
+term $\varsigma \in [0,1]$ measuring concentration in the busiest window. The
+two are combined into a per-source penalty:
+
+\begin{equation}
+\mathrm{penalty}_s = \mathrm{clip}\big(0.6\max(0,B_n) + 0.4\,\sigma,\ 0,\ 1\big)
+\label{eq:penalty}
+\end{equation}
+
+\noindent and $f_5$ is one minus the source-weighted mean penalty:
+
+\begin{equation}
+f_5 = 1 - \frac{\sum_s W_s\cdot \mathrm{penalty}_s}{\sum_s W_s}
+\label{eq:f5}
 \end{equation}
 
 \emph{Evidence Sufficiency} saturates with the Kish effective sample size
