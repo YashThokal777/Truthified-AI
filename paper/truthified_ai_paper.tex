@@ -662,14 +662,64 @@ product (297 Amazon and 69 YouTube units), not an illustration.}
 \end{figure*}
 
 \subsection{Formal properties}
-Two properties hold unconditionally and are what the honesty guarantee rests
-on. First, the score is bounded: since every $f_i \in [0,1]$ and the weights
-are renormalised over the available factors, $S \in [0,100]$ for any subset of
-computable factors, so dropping a factor can never push the score outside its
-stated range. Second, $f_4$ is monotone in disagreement: because
-$\exp(-\bar d/D_0)$ is strictly decreasing in $\bar d$, manufacturing extra
-cross-platform disagreement can only lower the score, never raise it, so the
-factor cannot be gamed by seeding a dissenting source.
+Two properties of the aggregation are established here rather than observed,
+since the honesty guarantee --- that a score is never issued outside a
+meaningful range, and that the cross-platform factor cannot be gamed by
+manufacturing disagreement --- has to hold unconditionally, not merely on the
+evaluation set.
+
+\begin{lemma}
+\label{lem:convex}
+For any subset $A \subseteq \{1,\ldots,6\}$ of available factors with weights
+$w_i \ge 0$ not all zero, the renormalised weighted average
+$\sum_{i\in A} w_i f_i \big/ \sum_{i\in A} w_i$ is a convex combination of
+$\{f_i\}_{i\in A}$.
+\end{lemma}
+\begin{proof}
+Let $w'_i = w_i / \sum_{j\in A} w_j$ for $i \in A$. Each $w'_i \ge 0$ since
+$w_i \ge 0$ and the denominator is positive by assumption, and
+$\sum_{i\in A} w'_i = 1$. A nonnegative combination summing to one is by
+definition a convex combination.
+\end{proof}
+
+\begin{theorem}[Boundedness under renormalisation]
+\label{thm:bounded}
+For any nonempty available factor subset $A$, the Trust Score
+$S = 100\cdot\sum_{i\in A} w_i f_i / \sum_{i\in A} w_i$ satisfies
+$S \in [0,100]$.
+\end{theorem}
+\begin{proof}
+Each factor lies in $[0,1]$ by construction: $f_1$ and $f_3$ are one minus a
+weighted mean of quantities in $[0,1]$ (Eq.~\ref{eq:f1} and Section~III-C),
+$f_2$ is a weighted mean of shrunk credibilities in $[0,1]$
+(Eq.~\ref{eq:f2}), $f_5$ is one minus a clipped penalty (Eq.~\ref{eq:f5}),
+and $f_4$ and $f_6$ are exponentials of nonpositive arguments
+(Eqs.~\ref{eq:f4},~\ref{eq:f6}). By Lemma~\ref{lem:convex} the renormalised
+average is a convex combination of values in $[0,1]$, and a convex
+combination lies within the convex hull of the set it combines, hence within
+$[0,1]$. Multiplying by 100 gives $S \in [0,100]$, independent of which
+factors were available or how many were dropped.
+\end{proof}
+
+\begin{theorem}[Monotonicity of Cross-Platform Agreement]
+\label{thm:f4mono}
+$f_4(\bar d) = \exp(-\bar d/D_0)$ is strictly decreasing in $\bar d$ for
+$D_0 > 0$; consequently no increase in measured cross-platform disagreement
+can increase $f_4$.
+\end{theorem}
+\begin{proof}
+$\mathrm{d}f_4/\mathrm{d}\bar d = -(1/D_0)\exp(-\bar d/D_0)$, strictly
+negative for all $\bar d \in [0,\infty)$ since $D_0 = 0.35 > 0$ and
+$\exp(\cdot) > 0$ everywhere. A function with strictly negative derivative on
+its domain is strictly decreasing there.
+\end{proof}
+
+Theorem~\ref{thm:bounded} is what allows a factor to be dropped rather than
+imputed: the score stays inside its stated range whatever subset survives, so
+the refusal gate can be a decision about sufficiency rather than a guard
+against arithmetic leaving the scale. Theorem~\ref{thm:f4mono} closes the
+obvious attack on the central mechanism, since seeding a dissenting source can
+only lower the score.
 
 \section{Results and Discussion}
 
