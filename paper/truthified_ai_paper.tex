@@ -480,6 +480,60 @@ latter as the comparison of record.
 
 \section{Proposed System}
 
+\subsection{Algorithms}
+Algorithm~\ref{alg:score} gives the live scoring path in full, from
+collection to a scored or refused response; it is the procedure
+Fig.~\ref{fig:scoreflow} draws. Algorithm~\ref{alg:refit} gives the offline
+weight-refit used for the E15 result in Section~V-E, run once against the
+verified human ratings rather than at request time.
+
+\begin{algorithm}[htbp]
+\caption{ComputeTrustScore(product)}
+\label{alg:score}
+\begin{algorithmic}[1]
+\STATE $U \gets$ CollectLiveUnits(product) \COMMENT{live path, Section~III-A}
+\STATE $\phi \gets$ FabricationScores($U$); $C \gets \{u \in U : \phi(u) < \tau_{fab}\}$
+\STATE $C \gets$ RelevanceFilter($C$) \COMMENT{drop off-topic units}
+\IF{$|C| < N_{\min}$}
+  \RETURN \textsc{Refuse}(reason = ``insufficient evidence'')
+\ENDIF
+\STATE $F \gets \{\}$
+\FOR{$i \in \{1,\ldots,6\}$}
+  \STATE $f_i \gets$ ComputeFactor($i$, $U$, $C$) \COMMENT{Eqs.~\ref{eq:f1}, \ref{eq:f4}, \ref{eq:f6}}
+  \IF{$f_i \neq$ \texttt{None}}
+    \STATE $F \gets F \cup \{(f_i, w_i)\}$
+  \ENDIF
+\ENDFOR
+\IF{$|F| < F_{\min}$}
+  \RETURN \textsc{Refuse}(reason = ``too few computable factors'')
+\ENDIF
+\STATE $S \gets 100 \cdot \sum_{(f_i,w_i)\in F} w_i f_i \big/ \sum_{(f_i,w_i)\in F} w_i$
+\STATE $[\ell, h] \gets$ StratifiedBootstrapCI($F$, $\sigma_{\text{sent}}$, $B{=}2000$)
+\RETURN $(S, [\ell,h], F)$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[htbp]
+\caption{RefitWeightsLOOCV($F$, $H$)}
+\label{alg:refit}
+\begin{algorithmic}[1]
+\REQUIRE per-product factor matrix $F \in \mathbb{R}^{n\times k}$, human ratings $H \in \mathbb{R}^n$
+\STATE $\mathcal{W} \gets$ SimplexGrid(step $=0.05$, floor $=W_{\text{floor}}$) \COMMENT{1{,}001 allocations}
+\FOR{$i = 1$ \TO $n$}
+  \STATE $F_{-i}, H_{-i} \gets$ drop row $i$
+  \STATE $w^*_{-i} \gets \arg\max_{w\in\mathcal{W}} \rho\big(F_{-i}w,\ H_{-i}\big)$
+  \STATE $\hat s_i \gets f_i^\top w^*_{-i}$ \COMMENT{score product $i$ with a weight it never saw}
+\ENDFOR
+\STATE $\rho_{\text{CV}}, [\ell_{\text{CV}}, h_{\text{CV}}] \gets$ SpearmanWithBootstrapCI($\hat s$, $H$)
+\STATE $\rho_{\text{base}}, [\ell_b, h_b] \gets$ SpearmanWithBootstrapCI($F w_{\text{default}}$, $H$)
+\IF{$\ell_{\text{CV}} > \rho_{\text{base}}$}
+  \RETURN \textsc{Pass} \COMMENT{out-of-fold interval excludes the baseline}
+\ELSE
+  \RETURN \textsc{Fail}
+\ENDIF
+\end{algorithmic}
+\end{algorithm}
+
 \subsection{Output specification}
 The system returns exactly one of two shapes: a \emph{scored} response
 $(S,[\ell,h],F,\text{evidence trail})$ where $F$ names each computed factor's
