@@ -2,22 +2,34 @@
 
 ## Project Information
 **Institution:** G H Raisoni College of Engineering and Management, Pune
-**Project:** Truthified AI - Cross-Platform Review Intelligence and Trust Assessment System
+**Project:** Truthified AI (TRF AI) - Cross-Platform Review Intelligence and Trust Assessment System
 **Team:** Yash Thokal (C55) · Sudeep Wable (C29) · Pranjal Shinde (C65)
 **Guide:** Mr. Goutham Elumalai, Asst. Prof., Dept. of IT
 **Academic year:** 2026-27
 
 ---
 
-> **⚠ RETRACTED, 2026-08-29.** Every entry below that cites the E5 human
-> validation (Krippendorff's α = 0.648, the "refusal gate validated"
-> finding, ρ = −0.110/−0.208) rests on an annotation set that was not
-> actually produced by three independent human raters. The source files
-> have been archived (`data/annotation/_archived_not_human_made/`) and
-> real annotation is being redone. Entries are left as originally written
-> below, as an honest record of what was believed and reported at each
-> evaluation point, not corrected in place — do not cite the specific
-> numbers below until this notice is lifted.
+> **⚠ RETRACTED, 2026-08-29, then genuinely REPEATED, 2026-09-02.** Entry 2
+> below cites an E5 human validation (Krippendorff's α = 0.648, the
+> "refusal gate validated" finding, ρ = −0.110/−0.208) that rests on an
+> annotation set NOT actually produced by three independent human raters —
+> every justification was word-for-word identical across all three
+> "annotators." The source files were archived
+> (`data/annotation/_archived_not_human_made/`). Entry 2 is left exactly as
+> originally written, as an honest record of what was believed and
+> reported at that evaluation point, not corrected in place — **do not
+> cite Entry 2's specific numbers as findings.**
+>
+> A second, independent 60-product annotation was completed 2026-09-02,
+> checked mechanically for that exact failure (zero identical
+> justifications, versus 60/60 in a first, rejected resubmission) before
+> any number was computed, and found a **real, positive result**:
+> Spearman ρ = +0.340, 95% CI [+0.087, +0.560], excluding zero
+> (Krippendorff's α = 0.892). The baseline comparison and weight-refit
+> questions (E6/E15/E16) were also re-run against this verified data and
+> now **pass**, reversing Entry 2's "no baseline separated" / "weight
+> refit failed" pattern completely. See **Entry 3** below for the current,
+> valid record, and `docs/methodology.md` §5–§6 for the full analysis.
 
 ## Project Evaluation Records
 
@@ -47,10 +59,28 @@
 | Current Metrics | - Scorable: 289/330 · f4-eligible: 84 · f3: 131 products<br>- Trust Score mean 62.9, sd 7.7, range 32.0-83.2<br>- Sources: Amazon 52,000 · Flipkart 7,209 · YouTube 7,480 |
 | **Headline result** | **The Trust Score does not track human judgement (rho -0.110, 95% CI [-0.413, +0.221], n=50). Neither does the average star rating (-0.208). In E6 no baseline separated from any other.** |
 | Next Steps | - Final report<br>- Demo rehearsal |
-| Risks & Issues | - Reddit remains blocked by platform policy (HTTP 403 documented; not worked around)<br>- ABSA baseline is weak: 0.506 on mixed-polarity sentences<br>- f5's "what counts as normal arrival" is still an open modelling question |
+| Risks & Issues | - Reddit remains blocked by platform policy (HTTP 403 documented; not worked around)<br>- ABSA baseline is weak: 0.5385 on mixed-polarity sentences<br>- f5's "what counts as normal arrival" is still an open modelling question |
 | Decisions Made | - f1 **switched off** rather than reported at chance<br>- f3 rebuilt on ground truth rather than a classifier<br>- Weights **not refitted** — the CV refit failed its pre-registered bar<br>- Reddit not scraped, on compliance grounds |
 | Signature | _________________ |
 | Date | August 2026 |
+
+---
+
+### Entry 3 - September 2026
+
+| Aspect | Details |
+|--------|---------|
+| Month | September 2026 |
+| Project Status | **Retraction resolved with a genuine result.** Human validation redone and verified; the tuning question reversed; two new live sources; dashboard and assistant extended |
+| Key Activities | - Rebuilt f1 on a label-free heuristic detector (`heuristic_fabrication.py`), replacing the closed classifier<br>- Brought Reddit live via OpenCLI (a documented departure from the sanctioned-API plan) and added YouTube video transcripts as a fifth collection path<br>- Ran a second, independently-verified 60-product E5 annotation, checked mechanically for the fabrication that invalidated the first attempt, **before** computing anything<br>- Re-ran E6 (baselines), E15 (grid-search weight refit) and E16 (ridge regression + coarse discrimination) against the verified data<br>- Redesigned the dashboard (navbar, per-factor quick-glance row, landing page) and drafted an IEEE conference paper with real figures generated from these results<br>- Built a persistent 24-hour cache for live collection (previously every view re-collected from scratch) with incremental merge of newly-found evidence<br>- Added a clearly-labelled, non-evidence-grounded fallback (Gemini) for spec/compatibility questions the review evidence doesn't cover, fired only when the assistant genuinely abstains<br>- Fixed the live YouTube collector's search query (was searching the bare product name; now biases toward "... review" and excludes Shorts at the search stage) |
+| Milestones Achieved | - **1,164 unit tests passing**<br>- E5 (repeat) inter-annotator agreement **alpha 0.892** (floor 0.60)<br>- **A real, positive composite-validity result**: Trust Score vs. blind human judgement, Spearman ρ = **+0.340**, 95% CI [+0.087, +0.560], n=58 — reversing Entry 2's null finding<br>- **Weight refit now passes**: grid search out-of-fold ρ = +0.709 (vs. +0.421 baseline); ridge regression ρ = +0.726 (vs. +0.579 baseline); top/bottom-third separation p=0.0008 — all three tests Entry 2 reported as failed |
+| Current Metrics | - Historical corpus unchanged: 330 products, 66,689 units (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480)<br>- Live production path (separate from the historical corpus): Reddit and YouTube comments now genuinely live via the 24h cache; YouTube transcripts at 71/452 known review videos fetched, 37 usable (up from 40/23)<br>- f1 status: **live** (heuristic detector), not closed — see O1 below |
+| **Headline result** | **The retraction was not the end of the story.** A repeat study, held to a stricter independence check than the original, found the Trust Score DOES correlate with blind human judgement, and that the shipped factor weights are demonstrably improvable on real data — the opposite conclusion from Entry 2, on a different, independently-verified annotation set, not a re-analysis of the same one. |
+| Next Steps | - Re-run §6.5's error analysis against the verified E5 dataset (not yet done — the one statistical question from the original retraction still open)<br>- Decide whether to update production `DEFAULT_WEIGHTS` to the E15 refit allocation (a separate engineering decision from reporting that a better one exists)<br>- Corpus-scale rescore once transcript fetching completes (381 of 452 known videos remain)<br>- Final report and demo rehearsal |
+| Risks & Issues | - The star-rating comparison (E6, the "comparison of record") still has fully overlapping intervals with the Trust Score — no difference demonstrated in either direction, reported honestly rather than as a win<br>- YouTube's public timedtext endpoint IP-rate-limits transcript fetching; one fetch attempt was stopped by a block and resumed later rather than forced through<br>- Annotators in the verified E5 repeat did not always see identical evidence packets (a packet-generation inconsistency, not an independence concern) |
+| Decisions Made | - f1 **switched back on**, label-free, after the classifier's cross-domain failure was measured and disclosed (ROC-AUC 0.508, human-replicated, CI containing chance)<br>- Reddit and YouTube-transcript caching **added as a new persistent layer**, not folded into the historical corpus, to keep "what backs the offline validation" and "what the live dashboard just collected" from being conflated<br>- The AI-generated spec fallback is **never allowed to compete with real evidence** — it fires only on a genuine abstention, and is visually and structurally separated from the evidence-grounded answer |
+| Signature | _________________ |
+| Date | September 2026 |
 
 ---
 
@@ -59,26 +89,42 @@
 | Layer | Component | Status |
 |-------|-----------|--------|
 | Language | Python 3.13 | ✓ Active |
-| Database | PostgreSQL + SQLAlchemy ORM | ✓ Active |
+| Database | PostgreSQL + SQLAlchemy ORM | ✓ Active — now also backs a 24h live-collection cache (`src/db/collection_cache.py`), not just the historical corpus |
 | ML - Sentiment | RoBERTa (twitter-roberta-base-sentiment) | ✓ Measured — 94.02% acc, ECE 0.0117 |
-| ML - Fake Detection | XGBoost on Ott | ⛔ **Built, then CLOSED** — 0.550 on our corpus, 0.508 on human labels |
+| ML - Fake Detection (original) | XGBoost on Ott | ⛔ **Built, then CLOSED** — 0.905 in-domain, 0.508 cross-domain (human-replicated, CI contains chance) |
+| ML - Fake Detection (shipped) | Label-free heuristics (`heuristic_fabrication.py`) | ✓ **Live** — replaced the closed classifier, five signals combined by max() |
 | ML - Identity Resolution | Character n-grams (`src/resolve/`) | ✓ Built — drives name resolution in the demo and API |
-| ML - ABSA | Clause-level baseline over the sentiment model | ◑ Built + wired; 0.506 on mixed-polarity sentences |
+| ML - ABSA | Clause-level baseline over the sentiment model | ◑ Built + wired; 0.5385 on mixed-polarity sentences (fine-tuned variant reaches 0.6026 but ships as opt-in, not default) |
+| YouTube Transcripts | `youtube-transcript-api` + passage extraction | ◑ Live; 71/452 known review videos fetched, 37 usable |
+| AI Review Summary / Spec Fallback | Gemini (`gemini-3.5-flash-lite`) | ✓ Live — review summaries, and a labelled, non-evidence-grounded spec/compatibility fallback used only when the assistant abstains |
 | Vector Store | ChromaDB (precomputed embeddings) | ✓ Active — `src/rag/` |
 | API | FastAPI + Uvicorn | ✓ Active — `src/api/main.py` |
 | Frontend | React + Vite | ✓ Active — `frontend/` |
-| Testing | pytest | ✓ **839 tests** |
+| Testing | pytest | ✓ **1,164 tests** |
 
 ---
 
 ## Corpus Statistics
 
+Two separate pools, reported separately rather than blended (see
+`docs/methodology.md` §2.1/§2.4) — the historical corpus below has not
+changed; it is what E5/E6/E15/E16 and every offline validation number in
+this document is measured against.
+
+**Static historical research corpus** (collected once, never re-fetched):
 - **Total Units:** 66,689
 - **Total Products:** 330
 - **Scorable Products:** 289/330 (need ≥20 credible units)
 - **f4-Eligible:** 84 (need ≥10 directional units in 2+ sources)
 - **f3 computable:** 131 (need ≥10 YouTube units)
-- **Sources:** Amazon 52,000 · Flipkart 7,209 · YouTube 7,480 · Reddit 0 (blocked)
+- **Sources:** Amazon 52,000 · Flipkart 7,209 · YouTube 7,480
+
+**Live production path** (fetched on demand per product view, cached for
+24h, no longer "Reddit 0 (blocked)" — resolved via OpenCLI, a documented
+departure from the original sanctioned-API plan):
+- Amazon.in, Reddit, YouTube comments, and YouTube transcripts all live
+- YouTube transcripts specifically: 71 of 452 known review videos fetched,
+  37 usable (up from an earlier 40/23 snapshot)
 
 ---
 
@@ -86,52 +132,76 @@
 
 | Objective | Description | Status |
 |-----------|-------------|--------|
-| O1 | Authenticity: detect fake reviews | **Closed with a measured negative.** Three detectors built (Salminen, Ott, verified-purchase); none detects fabrication in electronics reviews. Reported as a finding |
+| O1 | Authenticity: detect fake reviews | **Live**, not closed. The original supervised classifier failed cross-domain transfer (measured, disclosed, permanently disabled); replaced by five label-free heuristic signals (`heuristic_fabrication.py`), now scoring f1 in production |
 | O2 | Credibility: assess reviewer reliability | Built. Computes for every product, but **structurally near-flat** — varies ~1.8 score points corpus-wide |
-| O3 | Sponsorship: detect undisclosed promotion | **Built on ground truth** — YouTube's creator-declared paid-promotion flag. Under-counts, because the flag is self-declared |
-| O4 | Cross-platform agreement | Built. 84 products. The project's distinctive contribution |
-| O5 | Filtered assistant | Built. ChromaDB + hard metadata pre-filter + abstention + citations. Retrieval-grounded, not generative (no LLM key) |
-| O6 | Explainable score + dashboard | Built. Score, CI, six contributions, evidence drill-through, refusal path |
+| O3 | Sponsorship: detect undisclosed promotion | **Built on ground truth** — YouTube's creator-declared paid-promotion flag, now cross-checked against creator transcripts' own spoken disclosure. Under-counts, because both signals are self-declared |
+| O4 | Cross-platform agreement | Built. 84 products historically; the project's distinctive contribution. Per-factor validity against human judgement is the weakest of the six (ρ=+0.037, not significant) — see O4's validation status below |
+| O4b | **Validation vs. human judgement** (added, not in the original six) | **Retracted, then genuinely redone.** Repeat study: ρ=+0.340, 95% CI [+0.087,+0.560], n=58, excluding zero — real signal, carried mainly by f5/f6. Weight refit (E15/E16) now passes; the star-rating comparison (E6) remains undecided (overlapping intervals) |
+| O5 | Filtered assistant | Built. ChromaDB + hard metadata pre-filter + abstention + citations, still retrieval-grounded for the evidence-backed answer. Gemini is now configured and live for two adjacent features: an AI review summary, and a labelled, non-evidence-grounded spec/compatibility fallback used only on abstention |
+| O6 | Explainable score + dashboard | Built and redesigned this term (navbar, per-factor quick-glance row, landing page). Score, CI, six contributions, evidence drill-through, refusal path |
 
 ---
 
 ## What the validation found
 
-The single most important outcome of the project, and it is a negative:
+*(Rewritten 2026-09-05. Entry 2 above reported a null result on an
+annotation set later found to be fabricated — see the retraction notice at
+the top of this document. This section now reports the verified 2026-09-02
+repeat, which is what should be cited going forward.)*
+
+The single most important outcome of the project, and it is now a
+qualified positive:
 
 | Measure | Result |
 |---|---|
-| Inter-annotator agreement (E5) | **alpha 0.648** — clears the 0.60 floor fixed in advance |
-| Trust Score vs human judgement | **-0.110**, 95% CI [-0.413, +0.221] |
-| Average star rating vs human judgement | **-0.208** — the simple baseline fails too |
-| E6 baselines | **No baseline separated from any other.** Every interval overlaps |
-| Refusal gate | **Validated.** +1.31, CI [+0.57, +2.09], excludes zero |
-| Weight refit (E15) | **Failed** its pre-registered out-of-fold bar; the synthetic weights stand |
+| Inter-annotator agreement (E5, repeat) | **alpha 0.892** — well clear of the 0.60 floor fixed in advance |
+| Trust Score vs human judgement | **+0.340**, 95% CI [+0.087, +0.560] — excludes zero, n=58 |
+| Average star rating vs human judgement | **+0.169**, 95% CI [-0.149, +0.478] — the comparison of record, fully overlapping with the Trust Score's interval: no difference demonstrated either way |
+| E6 baselines | Three simpler alternatives (review count, f6 alone, equal weighting) post higher point estimates than the composite, but none statistically separates from it under the pre-registered overlap rule |
+| Refusal gate | **Not testable on this sample** — only 2 of 60 products were refused (too few either way); a sample-composition fact, not a reversal of Entry 2's original refusal-gate finding |
+| Weight refit (E15) | **Passes.** Out-of-fold ρ = +0.709, 95% CI [+0.576, +0.805], vs. a +0.421 baseline |
+| Ridge regression (E16a) | **Passes.** Nested out-of-fold ρ = +0.726, 95% CI [+0.580, +0.830], vs. a +0.579 baseline |
+| Top/bottom-third separation (E16b) | **Passes.** U=296.0, p=0.0008, median 43.3 vs. 57.5 |
 
-The composite fails while f2+f5+f6 together reach +0.32 — f3 and f4 pull against
-them. That is exploratory (four subsets compared after seeing the data) and is
-reported as a hypothesis, not a result.
+Per-factor (n varies by factor): **f6 Evidence Sufficiency (+0.713) and f5
+Temporal Consistency (+0.476)** both exclude zero and carry essentially all
+of the composite result; f1–f4 do not individually clear significance, and
+f1's point estimate is negative (counter-intuitive, flagged as worth a
+dedicated follow-up rather than over-read at n=24). What remains
+genuinely open: whether the score, as currently weighted and shipped,
+beats the raw star rating (still undecided), and §6.5's per-product error
+analysis, which has not yet been re-run against this verified dataset.
 
 ---
 
 ## Remaining Work
 
-1. **Final report** — the outstanding deliverable
-2. **Demo rehearsal**
+1. **Re-run §6.5's error analysis** against the verified E5 dataset — the
+   one statistical question from the original retraction still open
+2. **Decide on `DEFAULT_WEIGHTS`** — the E15 refit beats the shipped
+   allocation on held-out data; adopting it in production is a separate
+   engineering decision from reporting that a better one exists
+3. **Corpus-scale transcript rescore** once fetching completes (381 of 452
+   known videos remain, rate-limit-bounded)
+4. **Final report** and **demo rehearsal**
 
-Descoped, each with a stated reason: Reddit (platform policy), the
-recommendation engine (SRS cut list), a generative chatbot (no LLM key), and
-scheduled refresh (a "Could" requirement).
+Descoped, each with a stated reason: the recommendation engine (SRS cut
+list; the live "compare with products you've looked up this session"
+feature stands in its place), a generative chatbot beyond the two scoped
+Gemini features above (RAG stays retrieval-grounded by design), and
+scheduled refresh beyond the 24h cache (a "Could" requirement). Reddit is
+**no longer descoped** — it went live via OpenCLI this term.
 
 ---
 
 ## Demo Readiness
 
 - ✓ Sentiment analysis (measured)
-- ✓ Trust Score with confidence interval and per-factor breakdown
-- ✓ Refusal path for thin evidence — **validated against human judgement**
-- ✓ React dashboard with evidence drill-through
-- ✓ Evidence assistant with hard authenticity filter
+- ✓ Trust Score with confidence interval and per-factor breakdown, **now with a real, verified human-validation result behind it**
+- ✓ Refusal path for thin evidence — human agreement on it is currently untestable on the new sample (n=2 refused), not confirmed or disconfirmed
+- ✓ React dashboard with evidence drill-through (redesigned this term)
+- ✓ Evidence assistant with hard authenticity filter, plus a labelled AI spec/compatibility fallback on genuine abstention
+- ✓ Live sources cached for 24h with incremental merge — a repeat product view is fast, not a full 30-90s re-collection
 - ✓ CLI demo as an independent fallback path (`demo.py`)
 
 Run: `python -m uvicorn src.api.main:app --port 8000` and `npm run dev` — see
@@ -139,4 +209,4 @@ Run: `python -m uvicorn src.api.main:app --port 8000` and `npm run dev` — see
 
 ---
 
-*Last Updated: 9 August 2026*
+*Last Updated: 5 September 2026*

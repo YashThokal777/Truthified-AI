@@ -8,7 +8,7 @@ When you're ready, describe your new design screen by screen (what's on it, in w
 
 ## 1. What this system is
 
-You're about to buy something. Amazon shows 4.6 stars. A YouTube review is glowing (and undisclosed-sponsored). A Reddit thread says the battery dies after two months. Truthified AI collects real opinions about a product from **Amazon.in, Reddit, and YouTube** at the moment you ask, screens out noise (fake reviews, off-topic comments, undisclosed sponsorship), and produces a **Trust Score** — a number describing *how much you should believe the available evidence*, not whether the product itself is good.
+You're about to buy something. Amazon shows 4.6 stars. A YouTube review is glowing (and undisclosed-sponsored). A Reddit thread says the battery dies after two months. Truthified AI (TRF AI) collects real opinions about a product from **Amazon.in, Reddit, and YouTube** at the moment you ask, screens out noise (fake reviews, off-topic comments, undisclosed sponsorship), and produces a **Trust Score** — a number describing *how much you should believe the available evidence*, not whether the product itself is good.
 
 **Core rule that shapes every screen**: the system never says "this product is good/bad." It only ever says "this evidence is strong/weak/mixed." That distinction has to survive redesign.
 

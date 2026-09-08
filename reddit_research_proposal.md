@@ -1,7 +1,7 @@
 # Reddit for Researchers Program — Data Access Request
 
 ## Project title
-Truthified AI: Cross-Platform Review Intelligence and Trust Assessment System
+Truthified AI (TRF AI): Cross-Platform Review Intelligence and Trust Assessment System
 
 ## Applicant
 Yash Thokal — Final-year undergraduate research project (academic, non-commercial)

@@ -1,4 +1,4 @@
-# Truthified AI
+# Truthified AI (TRF AI)
 
 Cross-platform review intelligence: an Explainable Trust Score, reported
 with a confidence interval and a per-factor breakdown, computed from Amazon,

@@ -1,5 +1,5 @@
 """
-Shared data contract for Truthified AI.
+Shared data contract for Truthified AI (TRF AI).
 
 Every collector (Amazon, Reddit, YouTube) must normalize its raw source data into
 an OpinionUnit before anything downstream touches it. No other module may invent

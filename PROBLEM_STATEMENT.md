@@ -40,7 +40,7 @@ credibility of review evidence across multiple independent sources, and that:
 - and declines to issue a judgement where the available evidence is too thin to
   support one.
 
-Truthified AI is directed to this problem.
+Truthified AI (TRF AI) is directed to this problem.
 
 ---
 

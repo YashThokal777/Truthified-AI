@@ -1,5 +1,5 @@
 """
-Database models for Truthified AI (PostgreSQL via SQLAlchemy ORM).
+Database models for Truthified AI / TRF AI (PostgreSQL via SQLAlchemy ORM).
 
 Design principle: RAW EVIDENCE IS IMMUTABLE; ANALYSIS IS A SEPARATE, VERSIONED,
 REPLACEABLE LAYER.

@@ -31,7 +31,7 @@ at classifying individual reviews as fake, which leaves the shopper holding a
 per-review verdict and no judgement about the trustworthiness of the evidence
 base as a whole.
 
-**Proposed solution.** Truthified AI is a **cross-platform review
+**Proposed solution.** Truthified AI (TRF AI) is a **cross-platform review
 intelligence** system that computes and reports credibility explicitly, as an
 **Explainable Trust Score** on 0–100 issued with a confidence interval and a
 per-factor breakdown, or a stated refusal when there is too little credible
@@ -152,7 +152,7 @@ reports a single aggregate rating that answers only what buyers thought —
 never whether they can be believed. Sentiment and credibility are logically
 independent, and conflating them is what makes manufactured consensus work.
 
-Truthified AI is a cross-platform review intelligence system that reports
+Truthified AI (TRF AI) is a cross-platform review intelligence system that reports
 credibility explicitly, as an Explainable Trust Score on 0–100 with a
 confidence interval and per-factor breakdown, or a stated refusal below a
 derived evidence floor. Opinion units are collected live, on demand, from
@@ -199,7 +199,7 @@ remains open, with fully overlapping intervals on this sample.
 Online platforms report a single aggregate rating that reveals what buyers
 thought but not whether they can be believed — sentiment and credibility
 are logically independent, and conflating them is what makes manufactured
-consensus effective. Truthified AI is a cross-platform review intelligence
+consensus effective. Truthified AI (TRF AI) is a cross-platform review intelligence
 system that reports credibility explicitly, as an Explainable Trust Score
 (0–100) with a confidence interval and a six-factor breakdown, or a stated
 refusal when evidence is too thin to score. Opinion units are collected live
