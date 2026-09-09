@@ -1326,16 +1326,15 @@ $f_1$ Authenticity & 58 & $-0.421$ & $[-0.620,-0.183]$ \\
 \end{center}
 \end{table}
 
-Two robustness checks accompany this result. Re-scoring the evaluation set
-from the raw caches reproduces the reported correlation to four decimal
-places, so the figure is deterministic rather than an artefact of a
-particular run. Excluding Flipkart --- the one source with no live
-collection path, and therefore the one whose inclusion a reader is most
-likely to question --- moves the correlation from $+0.422$ to $+0.432$,
-with $n=58$ in both cases, while reducing the set of products for which
-$f_4$ is computable from 93 to 87. The headline result therefore does not
-depend on that source being included, although the cross-platform factor's
-coverage does.
+One robustness check accompanies this result. Re-scoring the evaluation set
+from the raw caches reproduces the reported correlation exactly, so the figure
+is deterministic rather than an artefact of a particular run.
+
+A reader may reasonably ask what Flipkart contributes, it being the one source
+with no live collection path. It carries evidence for 6 of the 93 products for
+which $f_4$ is computable, and excluding it would leave 88; its effect on the
+headline correlation has not been measured under the current weighting and is
+therefore not claimed here.
 
 \subsection{Does evidence volume explain the result?}
 \label{sec:confound}
