@@ -660,6 +660,34 @@ f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
 \label{eq:f2}
 \end{equation}
 
+\noindent\emph{Sponsorship Independence} is measured from the creator's own
+declaration rather than inferred from text. Writing $\sigma(u)=1$ when the
+video a YouTube unit sits under declared a paid promotion and $0$ otherwise,
+
+\begin{equation}
+f_3 = 1 - \frac{\sum_{u \in Y}\omega(u)\,\sigma(u)}{\sum_{u \in Y}\omega(u)}
+\label{eq:f3}
+\end{equation}
+
+\noindent over the YouTube units $Y$ whose parent video carries the flag,
+computed only where $|Y| \ge F_{3,\min}$. Below that the factor returns
+\texttt{None} and is dropped, which is why it is unavailable for products
+with little or no YouTube evidence: it is the one factor that cannot be
+computed from marketplace text alone.
+
+Two properties follow from using a declaration rather than a classifier. It
+carries no threshold and needs no calibration, being ground truth rather than
+an inference; and it \emph{under-counts} by construction, so a high $f_3$
+means no \emph{declared} sponsorship, never no sponsorship. Detecting
+sponsorship from description or transcript text was tried and rejected on
+measurement: regular expressions over descriptions matched 47\% of them on
+affiliate boilerplate, and the disclosures that were found were predominantly
+\emph{negations} of the form ``I am in no way sponsored by X''. A detector
+that reads such a sentence as a disclosure converts an explicit statement of
+independence into evidence of the opposite, which is worse than abstaining.
+Extending $f_3$ to transcript evidence under an explicit negation guard is
+in progress and is not part of the results reported here.
+
 \noindent\emph{Cross-Platform Agreement}, in full: each source's two-bin
 (positive/negative; neutral mass abstains) sentiment share is
 \begin{equation}
