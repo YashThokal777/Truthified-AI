@@ -199,7 +199,11 @@ the following contributions:
 \item A retrieval-augmented conversational assistant in which the same
   authenticity metadata acts as a \emph{hard pre-filter} on the retrieval
   set, so that excluded or undisclosed-sponsored evidence cannot be cited in
-  a generated answer.
+  a generated answer. The filter is measured rather than asserted: it rejects
+  5.1\% of opinion units, and no rejected unit reached an
+  answer across 6{,}496 questions (Section~\ref{sub:rag}). Its abstention
+  behaviour is measured in the same place and is reported as the weaker half
+  of the result.
 \end{itemize}
 
 Two genuinely different data pools are in use, and this research work is
@@ -961,9 +965,11 @@ or a \emph{refused} response naming the specific gate that failed
 The retrieval-augmented assistant returns one of three clearly-distinguished
 shapes. The first is a grounded answer with inline citations to specific
 retrieved passages. The second is an explicit abstention when too little
-qualifying evidence supports an answer. The third, added after the abstention
-path was observed to fire most often on specification and compatibility
-questions that no review happens to discuss, accompanies an abstention with a
+qualifying evidence supports an answer; Section~\ref{sub:rag} measures how
+often it fires and reports that it is considerably less reliable than this
+description alone would suggest. The third, added because the abstention path
+fires most often on specification and compatibility questions that no review
+happens to discuss, accompanies an abstention with a
 separately-labelled answer generated from a language model's general product
 knowledge, tagged \texttt{ai\_generated\_unverified} in the API response and
 rendered in the dashboard with persistent, non-dismissable "not from reviews"
@@ -1206,6 +1212,23 @@ selection made after seeing results:
 directly comparable with one measured on another, Table~\ref{tab:e6} reports
 both each baseline's own support and the common subsample, and treats the
 latter as the comparison of record.
+
+\textbf{Evaluating the evidence assistant.} The assistant is evaluated
+separately, on the same evaluation set, against two question sets built to
+have known answerability. The first is \emph{answerable} by construction: for
+each product, a question is generated for every aspect term that appears in
+that product's own credible evidence, so an abstention is a retrieval failure
+rather than a missing subject. The second is a fixed list of specification and
+compatibility questions of the kind reviews systematically do not address,
+covering model numbers, dimensions, warranty terms, certification and port
+compatibility. Retrieval is scored by lexical overlap between the returned
+passage and the queried term, which is a lower bound on relevance rather than
+relevance itself, since a passage answering a battery question by reporting
+how long a charge lasts counts as a miss. Generation is deliberately outside
+this evaluation: it runs only where a language-model key is configured, so
+measuring it would measure a third-party model rather than this system, and
+the default template path quotes retrieved passages verbatim and is grounded
+by construction.
 
 \begin{figure*}[htbp]
 \centerline{\includegraphics[width=0.97\textwidth]{figures/fig_workflow.png}}
@@ -1591,6 +1614,76 @@ Tercile separation, Mann--Whitney $U$ & $316.0$ & $p=0.00008$ \\
 \caption{Top-third vs. bottom-third Trust Score separation.}
 \label{fig:tercile}
 \end{figure}
+
+\subsection{Evidence assistant}
+\label{sub:rag}
+The assistant makes one structural claim and one behavioural claim, and they
+do not fare equally.
+
+The structural claim holds. Across 340 products the hard pre-filter
+rejects 3{,}740 of 72{,}720 opinion units, 5.1\%, with 3{,}597 of them caught
+by the fabrication signal and 143 sitting under a video that declared paid
+promotion; 192 of the 340 products lose at least one unit that way. Over
+6{,}496 questions returning 15{,}125 passages, the number of rejected units
+that reached an answer is zero. That is the guarantee the design intends, and it is a property of
+where exclusion happens rather than of how well retrieval ranks: a unit that
+was never indexed cannot be returned by any ranking.
+
+What that guarantee is worth is a separate question, and it is not answered
+by the first number. A filter that excludes only evidence retrieval would never
+have surfaced guarantees nothing in practice, however airtight it is. Re-running
+every question with the filter's inputs cleared, so that all units are
+retrievable, an excluded unit enters the returned passages 603 times,
+affecting 474 of the 6{,}496 questions, or 7.3\%. Roughly one question in
+fourteen would otherwise have been answered partly from evidence the system
+had already judged unreliable. The guarantee is therefore load-bearing rather
+than decorative, and this is the number that establishes it: the enforcement
+result alone would not. The measurement is also strongly sample-dependent, and
+worth reporting at scale for that reason: on a ten-product pilot the same
+quantity was 1, which would have supported the opposite reading.
+
+The behavioural claim is weaker than the paper previously implied. Abstention
+does discriminate in the right direction, firing on 1.1\% of the
+3{,}776 answerable questions against 34.6\% of the 2{,}720
+specification questions. But it abstains on well under half of the questions
+the evidence genuinely cannot answer, and the residue is not silence: the
+assistant returns passages selected by lexical overlap, so a question about a
+warranty \emph{period} retrieves a review containing the phrase ``doesn't work
+period'', and one about a USB-C \emph{port} retrieves comments about a PS/2
+port. Retrieval precision is consistent with a lexical retriever operating
+near its limits: 56.9\% at rank 1 and 53.1\% at rank 5 by term
+overlap, with 89.1\% of answered questions returning at least one
+on-term passage.
+
+The threshold governing that behaviour was never fitted.
+Table~\ref{tab:ragsweep} sweeps it over the 3{,}776 answerable and
+2{,}720 specification questions. The shipped value of 0.05 buys a 1.1\%
+false-abstention rate for 34.7\% correct abstention, while 0.15 raises
+correct abstention to 45.6\% for an 8.1\% false-abstention cost. On this evidence the shipped value is
+not the defensible point on that curve, and it was chosen before any of it was
+measured. This is reported as a finding rather than silently corrected, since
+changing it would change deployed behaviour on a question set assembled for
+this evaluation rather than by users.
+
+\begin{table}[htbp]
+\caption{Abstention threshold sweep for the evidence assistant}
+\label{tab:ragsweep}
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Similarity floor} & \textbf{Abstains, answerable} & \textbf{Abstains, specification} \\
+ & \textit{(false abstention)} & \textit{(correct abstention)} \\
+\midrule
+0.05 \textit{(shipped)} & 1.1\% & 34.7\% \\
+0.10 & 1.9\% & 37.7\% \\
+0.15 & 8.1\% & 45.6\% \\
+0.20 & 23.5\% & 58.8\% \\
+0.25 & 43.6\% & 71.5\% \\
+0.30 & 62.1\% & 82.4\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
 
 \subsection{Discussion}
 Four findings, read together, describe an honest and specific state of
