@@ -752,7 +752,7 @@ Fig.~\ref{fig:scoreflow} traces the generation of a single Trust Score from
 the six factor values to either a scored or a refused response.
 Algorithm~\ref{alg:score} gives the same procedure in pseudocode;
 Algorithm~\ref{alg:refit}
-gives the offline weight-refit procedure used for the E15 result in
+gives the offline weight-refit procedure used for the grid-search result in
 Section~V-D, run once against the verified human-rating set, not at
 request time.
 
@@ -1103,7 +1103,7 @@ with $f_6$ fixed by rubric to avoid an evidence-volume degeneracy):
 each factor a share proportional to its dispersion across products, so a
 factor that varies little earns little weight.
 
-\noindent\emph{The grid-search weight-refit objective} (E15):
+\noindent\emph{The grid-search weight-refit objective}:
 \begin{equation}
 w^{*} = \arg\max_{w \in \Delta^5,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big)
 \label{eq:gridobj}
@@ -1111,13 +1111,13 @@ w^{*} = \arg\max_{w \in \Delta^5,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big
 evaluated out-of-fold by leave-one-out cross-validation, each product
 scored by the allocation fitted with that product withheld.
 
-\noindent\emph{Ridge regression} (E16a), a genuinely different model
+\noindent\emph{Ridge regression}, a genuinely different model
 family evaluated by \emph{nested} leave-one-out CV so regularisation
 strength never sees held-out data:
 \noindent by ridge regression \cite{hoerl1970ridge} of the human ratings on
 the factor matrix.
 
-\noindent\emph{Coarse discrimination} (E16b), via the Mann--Whitney $U$
+\noindent\emph{Coarse discrimination}, via the Mann--Whitney $U$
 statistic between human-rated top-third ($X$) and bottom-third ($Y$)
 products' Trust Scores:
 \noindent by the Mann--Whitney $U$ test \cite{mann1947test}.
@@ -1207,7 +1207,7 @@ YouTube & (0.668, 0.332) & 84 & --- \\
 \end{center}
 \end{table}
 
-\subsection{Human-judgement validation (E5)}
+\subsection{Human-judgement validation}
 \label{sec:e5}
 An independently-verified 60-product, 3-annotator human trustworthiness
 study — checked mechanically for annotator independence \emph{before} any
@@ -1243,7 +1243,7 @@ specific follow-up this result calls for.
 
 
 \begin{table}[htbp]
-\caption{Per-factor validity against human judgement (E5)}
+\caption{Per-factor validity against human judgement}
 \label{tab:perfactor}
 \begin{center}
 \begin{tabular}{@{}lrrc@{}}
@@ -1289,7 +1289,7 @@ reading is that the score carries signal beyond evidence volume, that a
 substantial share of the raw correlation is nonetheless volume, and that this
 sample cannot resolve the remainder precisely.
 
-\subsection{Baseline comparison and weight refit (E6, E15, E16)}
+\subsection{Baseline comparison and weight refit}
 Table~\ref{tab:e6} and Fig.~\ref{fig:e6} compare the Trust Score against six
 naive baselines. The comparison of record — Trust Score against the raw
 star rating a shopper already sees — has fully overlapping intervals, so
@@ -1306,12 +1306,12 @@ is reported at the same prominence as the favourable ones.
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.48\textwidth]{figures/fig2_e6_baselines.png}}
-\caption{Trust Score vs. naive baselines, with 95\% CI (E6).}
+\caption{Trust Score vs. naive baselines, with 95\% CI.}
 \label{fig:e6}
 \end{figure}
 
 \begin{table*}[htbp]
-\caption{E6: Trust Score vs. naive baselines, on each baseline's own support
+\caption{Trust Score vs. naive baselines, on each baseline's own support
 and on the common subsample}
 \label{tab:e6}
 \begin{center}
@@ -1422,16 +1422,16 @@ which is the same conclusion arrived at from a different direction.
 This pattern motivated a direct test of whether the shipped,
 synthetic-data-fit weights are simply mistuned. Table~\ref{tab:refit} and
 Fig.~\ref{fig:refit} report the result: an exhaustive grid search under
-leave-one-out cross-validation (E15) and an independent ridge-regression
-model under \emph{nested} leave-one-out cross-validation (E16a) both find
-an allocation that beats the shipped weights out-of-fold, and a coarser
-top-third-vs-bottom-third separation test (E16b, Fig.~\ref{fig:tercile})
-confirms the direction at $p=0.0001$. All three were pre-registered and all
+leave-one-out cross-validation and an independent ridge-regression model
+under \emph{nested} leave-one-out cross-validation both find an allocation
+that beats the shipped weights out-of-fold, and a coarser
+top-third-vs-bottom-third separation test (Fig.~\ref{fig:tercile}) confirms
+the direction at $p=0.0001$. All three were pre-registered and all
 three pass, reversing an earlier (subsequently retracted) run of the identical
 tests, which failed all three. Two qualifications are owed to the reader.
-First, E15 selects the best cell of an exhaustive grid using the same
-leave-one-out estimate it then reports, so its $+0.762$ is optimistically
-biased by selection and should be read as an upper bound; E16a's nested
+First, the grid search selects the best cell using the same leave-one-out
+estimate it then reports, so its $+0.762$ is optimistically biased by
+selection and should be read as an upper bound; the ridge model's nested
 procedure, which does not leak selection into the held-out estimate, gives the
 defensible figure of $+0.726$. Second, the three tests share one sample, one
 factor set and one annotation round, so they are independent in construction
@@ -1444,23 +1444,23 @@ exists, and has not been made.
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.48\textwidth]{figures/fig4_e15_e16_refit.png}}
-\caption{Weight refit vs. shipped weights, out-of-fold (E15, E16a).}
+\caption{Weight refit vs. shipped weights, out-of-fold.}
 \label{fig:refit}
 \end{figure}
 
 \begin{table}[htbp]
-\caption{Weight-refit results (E15, E16a, E16b)}
+\caption{Weight-refit results}
 \label{tab:refit}
 \begin{center}
 \begin{tabular}{@{}lrc@{}}
 \toprule
 \textbf{Test} & $\rho$ / statistic & \textbf{95\% CI / p} \\
 \midrule
-E15 baseline (shipped weights) & $+0.4582$ & $[+0.238,+0.627]$ \\
-E15 out-of-fold refit & $+0.7622$ & $[+0.635,+0.852]$ \\
-E16a baseline ($f_2{+}f_5{+}f_6$) & $+0.5793$ & $[+0.388,+0.735]$ \\
-E16a ridge, nested out-of-fold & $+0.7259$ & $[+0.581,+0.829]$ \\
-E16b Mann--Whitney $U$ & $318.0$ & $p=0.0001$ \\
+Shipped weights (grid-search baseline) & $+0.4582$ & $[+0.238,+0.627]$ \\
+Grid-search refit, out-of-fold & $+0.7622$ & $[+0.635,+0.852]$ \\
+Ridge baseline ($f_2{+}f_5{+}f_6$) & $+0.5793$ & $[+0.388,+0.735]$ \\
+Ridge, nested out-of-fold & $+0.7259$ & $[+0.581,+0.829]$ \\
+Tercile separation, Mann--Whitney $U$ & $318.0$ & $p=0.0001$ \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1468,7 +1468,7 @@ E16b Mann--Whitney $U$ & $318.0$ & $p=0.0001$ \\
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.44\textwidth]{figures/fig5_tercile_discrimination.png}}
-\caption{Top-third vs. bottom-third Trust Score separation (E16b).}
+\caption{Top-third vs. bottom-third Trust Score separation.}
 \label{fig:tercile}
 \end{figure}
 
