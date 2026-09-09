@@ -940,9 +940,9 @@ pre-filter can enter a grounded answer.
 \section{Explainability and Formal Guarantees}
 \label{sec:system}
 
-\subsection{What kind of explainability, and where it binds}
+\subsection{What kind of XAI, and where it binds}
 \label{sec:xai}
-Explainable AI divides into two families. The larger one explains a model
+XAI divides into two families. The larger one explains a model
 \emph{after} it has decided, approximating an opaque function with a simpler
 local surrogate, as in feature-attribution and saliency methods. The smaller
 one makes the model itself transparent, so that no approximation is required.
@@ -959,13 +959,12 @@ $i$'s influence on the score; it \emph{is} that influence, and the reported
 per-factor contributions sum to the score exactly. An approximation method
 applied here could only be less faithful than the arithmetic it approximates.
 
-Table~\ref{tab:nist} maps the system onto the four principles of explainable
-AI set out by NIST \cite{phillips2021nist}, which frame explainability as a
-property of the deployed system rather than of an analysis performed on it.
+Table~\ref{tab:nist} maps the system onto the four principles of XAI set out
+by NIST \cite{phillips2021nist}, which frame XAI as a property of the deployed
+system rather than of an analysis performed on it.
 
 \begin{table}[htbp]
-\caption{The four NIST principles of explainable AI, and where each is
-implemented}
+\caption{The four NIST principles of XAI, and where each is implemented}
 \label{tab:nist}
 \begin{center}
 \footnotesize
@@ -1481,7 +1480,7 @@ Two things the comparison does not establish should be stated. It does not
 show that $f_6$ alone is a usable product: a single factor yields no
 per-factor decomposition, no basis for the refusal gate, and no account of
 \emph{why} a product scored as it did, so it cannot satisfy any of the
-explainability requirements in Section~\ref{sec:xai}. Its ceiling is also a
+XAI requirements in Section~\ref{sec:xai}. Its ceiling is also a
 collection cap rather than a property of the evidence
 (Section~\ref{sec:limits}), so it would saturate rather than discriminate on
 a larger corpus. And it does not show the six-factor design is wrong, only
