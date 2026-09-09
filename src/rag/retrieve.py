@@ -164,6 +164,25 @@ def is_retrievable(unit) -> bool:
 
 EMBED_DIM = 512
 
+# ONE Chroma client for the process, created on first use.
+#
+# chromadb 1.5.9 does not cache EphemeralClient -- two calls return two
+# independent systems, each with its own in-memory SQLite and HNSW segments.
+# Building one per EvidenceIndex, as this module did until 2026-09-09, leaks
+# proportionally to the number of questions asked. Collections are still
+# per-index and still dropped in close(); only the client is shared.
+_CHROMA_CLIENT = None
+
+
+def _client():
+    global _CHROMA_CLIENT
+    if _CHROMA_CLIENT is None:
+        import chromadb
+
+        _CHROMA_CLIENT = chromadb.EphemeralClient()
+    return _CHROMA_CLIENT
+
+
 
 class EvidenceIndex:
     """
@@ -190,14 +209,14 @@ class EvidenceIndex:
         self._idf = {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}
 
         self._col = None
+        self._col_name = None
         if not self.units:
             return
         try:
-            import chromadb
-
-            client = chromadb.EphemeralClient()
+            client = _client()
+            self._col_name = "evidence_" + uuid.uuid4().hex[:16]
             self._col = client.create_collection(
-                name="evidence_" + uuid.uuid4().hex[:16],
+                name=self._col_name,
                 metadata={"hnsw:space": "cosine"})
             self._col.add(
                 ids=[str(i) for i in range(len(self.units))],
@@ -214,6 +233,47 @@ class EvidenceIndex:
             # Retrieval quality degrading is acceptable; the FILTER degrading is
             # not, and it was already applied above.
             self._col = None
+            self._col_name = None
+
+    def close(self) -> None:
+        """
+        Drop this index's collection.
+
+        NOT optional housekeeping. One EvidenceIndex is built per question, and
+        a collection left behind keeps its HNSW segment and the client alive
+        for the life of the process. Measured on the RAG evaluation before this
+        existed: 2.4 GB after roughly 6,500 questions, and slowing down as it
+        went. src/api/main.py reaches this path once per question asked of the
+        deployed assistant.
+
+        Safe to call twice, and safe to call on an index that never got a
+        collection.
+        """
+        if self._col_name is None:
+            return
+        name, self._col_name, self._col = self._col_name, None, None
+        try:
+            _client().delete_collection(name)
+        except Exception:  # noqa: BLE001
+            # A collection we cannot drop is a leak, not a failed answer, and
+            # raising here would turn one into the other.
+            pass
+
+    def __del__(self):
+        # Backstop for a caller that does not use the context manager or
+        # close() explicitly. __del__ is not guaranteed to run, which is why
+        # retrieve() closes in a finally rather than relying on this.
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
     def _embed(self, doc: Sequence[str]) -> list:
         """Hashed TF-IDF, L2-normalised, so cosine distance is cosine similarity."""
@@ -352,24 +412,24 @@ def retrieve(units: Sequence, question: str, k: int = 5) -> dict:
     real, computed fact about units, but it is not evidence that a unit
     answers an unrelated question.
     """
-    index = EvidenceIndex(units)
-    passages = index.query(question, k=k)
-    if len(passages) < MIN_PASSAGES:
-        words = set(tokenise(question))
-        if words & _NEGATIVE_INTENT_WORDS:
-            passages = index.query_by_sentiment(question, "negative", k=k)
-        elif words & _POSITIVE_INTENT_WORDS:
-            passages = index.query_by_sentiment(question, "positive", k=k)
-    if len(passages) < MIN_PASSAGES:
-        return {"abstained": True,
-                "reason": "No unit in the credible evidence base is close enough "
-                          "to this question to answer it.",
-                "passages": [], "n_searched": len(index.units),
+    with EvidenceIndex(units) as index:
+        passages = index.query(question, k=k)
+        if len(passages) < MIN_PASSAGES:
+            words = set(tokenise(question))
+            if words & _NEGATIVE_INTENT_WORDS:
+                passages = index.query_by_sentiment(question, "negative", k=k)
+            elif words & _POSITIVE_INTENT_WORDS:
+                passages = index.query_by_sentiment(question, "positive", k=k)
+        if len(passages) < MIN_PASSAGES:
+            return {"abstained": True,
+                    "reason": "No unit in the credible evidence base is close enough "
+                              "to this question to answer it.",
+                    "passages": [], "n_searched": len(index.units),
+                    "n_excluded_by_filter": index.n_excluded}
+        return {"abstained": False, "reason": None,
+                "passages": [p.__dict__ for p in passages],
+                "n_searched": len(index.units),
                 "n_excluded_by_filter": index.n_excluded}
-    return {"abstained": False, "reason": None,
-            "passages": [p.__dict__ for p in passages],
-            "n_searched": len(index.units),
-            "n_excluded_by_filter": index.n_excluded}
 
 
 # What each factor is actually saying, in the second person. Used to build the
