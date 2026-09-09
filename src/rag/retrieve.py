@@ -164,14 +164,31 @@ def is_retrievable(unit) -> bool:
 
 EMBED_DIM = 512
 
-# ONE Chroma client for the process, created on first use.
+# ONE Chroma client for the process, created on first use, and collection
+# deletion DEFERRED until no index is live.
 #
-# chromadb 1.5.9 does not cache EphemeralClient -- two calls return two
-# independent systems, each with its own in-memory SQLite and HNSW segments.
-# Building one per EvidenceIndex, as this module did until 2026-09-09, leaks
-# proportionally to the number of questions asked. Collections are still
-# per-index and still dropped in close(); only the client is shared.
+# THE LEAK. Until 2026-09-09 this module called chromadb.EphemeralClient() per
+# EvidenceIndex and never dropped the collection, and retrieve() builds an
+# EvidenceIndex per question. Collections accumulated for the life of the
+# process: a full evaluation run passed 2.4 GB and slowed as it went, and
+# src/api/main.py reaches the same path once per question asked of the
+# deployed assistant, so it grew with traffic there too.
+#
+# WHY DELETION IS DEFERRED RATHER THAN IMMEDIATE. Deleting a collection while
+# another one is live corrupts chromadb 1.5.9: a later query on the collection
+# that was never touched fails with
+#
+#     InternalError: Error executing plan: Internal error: Error finding id
+#
+# It does not reproduce on two small collections, only once enough of them
+# have been created, which is why an immediate delete looked correct at first.
+# Queueing the name and draining only when the live count is zero means a
+# delete can never run while a query might be in flight. Production is
+# unaffected either way -- retrieve() holds exactly one index, so the count
+# reaches zero at its close() and the collection goes at once.
 _CHROMA_CLIENT = None
+_LIVE_INDEXES = 0
+_PENDING_DROPS: list = []
 
 
 def _client():
@@ -181,6 +198,23 @@ def _client():
 
         _CHROMA_CLIENT = chromadb.EphemeralClient()
     return _CHROMA_CLIENT
+
+
+def _drain_pending() -> None:
+    """
+    Drop every queued collection. Only safe to call with no index live, which
+    is the caller's responsibility and is why this is not called from __del__.
+    """
+    global _PENDING_DROPS
+    if not _PENDING_DROPS or _CHROMA_CLIENT is None:
+        return
+    names, _PENDING_DROPS = _PENDING_DROPS, []
+    for name in names:
+        try:
+            _CHROMA_CLIENT.delete_collection(name)
+        except Exception:  # noqa: BLE001
+            # A collection we cannot drop is a leak, not a failed answer.
+            pass
 
 
 
@@ -208,8 +242,13 @@ class EvidenceIndex:
         n = max(len(self._docs), 1)
         self._idf = {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}
 
+        global _LIVE_INDEXES
         self._col = None
         self._col_name = None
+        self._closed = False
+        if _LIVE_INDEXES == 0:
+            _drain_pending()
+        _LIVE_INDEXES += 1
         if not self.units:
             return
         try:
@@ -237,34 +276,43 @@ class EvidenceIndex:
 
     def close(self) -> None:
         """
-        Drop this index's collection.
+        Release this index: queue its collection for deletion and stop using it.
 
-        NOT optional housekeeping. One EvidenceIndex is built per question, and
-        a collection left behind keeps its HNSW segment and the client alive
-        for the life of the process. Measured on the RAG evaluation before this
-        existed: 2.4 GB after roughly 6,500 questions, and slowing down as it
-        went. src/api/main.py reaches this path once per question asked of the
-        deployed assistant.
+        NOT optional housekeeping. One EvidenceIndex is built per question and
+        a collection left behind keeps its segments alive for the life of the
+        process. See the comment on _PENDING_DROPS for the measurement and for
+        why the actual delete waits until no index is live.
 
-        Safe to call twice, and safe to call on an index that never got a
-        collection.
+        Safe to call twice, and safe on an index that never got a collection.
         """
-        if self._col_name is None:
+        global _LIVE_INDEXES
+        if self._closed:
             return
-        name, self._col_name, self._col = self._col_name, None, None
-        try:
-            _client().delete_collection(name)
-        except Exception:  # noqa: BLE001
-            # A collection we cannot drop is a leak, not a failed answer, and
-            # raising here would turn one into the other.
-            pass
+        self._closed = True
+        _LIVE_INDEXES = max(0, _LIVE_INDEXES - 1)
+        if self._col_name is not None:
+            _PENDING_DROPS.append(self._col_name)
+        self._col_name = None
+        self._col = None
+        if _LIVE_INDEXES == 0:
+            _drain_pending()
 
     def __del__(self):
-        # Backstop for a caller that does not use the context manager or
-        # close() explicitly. __del__ is not guaranteed to run, which is why
-        # retrieve() closes in a finally rather than relying on this.
+        # Backstop for a caller that does not use the context manager. It only
+        # ever QUEUES: __del__ runs at arbitrary points, including inside
+        # another chromadb call, and deleting a collection there is exactly the
+        # corruption _PENDING_DROPS exists to avoid. The queue is drained by
+        # the next close() or __init__ that finds nothing live.
+        global _LIVE_INDEXES
         try:
-            self.close()
+            if getattr(self, "_closed", True):
+                return
+            self._closed = True
+            _LIVE_INDEXES = max(0, _LIVE_INDEXES - 1)
+            if getattr(self, "_col_name", None) is not None:
+                _PENDING_DROPS.append(self._col_name)
+            self._col_name = None
+            self._col = None
         except Exception:  # noqa: BLE001
             pass
 

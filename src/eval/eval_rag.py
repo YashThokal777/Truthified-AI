@@ -75,7 +75,10 @@ from src.data.audit import _load_corpus
 # NOT `import src.rag.retrieve as R`: src/rag/__init__.py rebinds the
 # package attribute `retrieve` to the function, so that form hands back
 # the function rather than the module.
-from src.rag.retrieve import (EvidenceIndex, retrieve as rag_retrieve,
+from src.rag.retrieve import (MIN_PASSAGES as R_MIN_PASSAGES,
+                              _NEGATIVE_INTENT_WORDS as R_NEG_WORDS,
+                              _POSITIVE_INTENT_WORDS as R_POS_WORDS,
+                              EvidenceIndex, retrieve as rag_retrieve,
                               tokenise)
 from src.trust.constants import N_MIN, TAU_PROMO, TAU_RET
 
@@ -181,6 +184,78 @@ def exclusion_reason(unit) -> Optional[str]:
     return None
 
 
+def retrieve_with(index, question: str, k: int = 5) -> dict:
+    """
+    retrieve(), but over an index the caller already built.
+
+    WHY THIS EXISTS. `retrieve()` constructs an EvidenceIndex per call, which
+    re-embeds every unit of the product each time. That is production's own
+    cost and worth knowing, but paying it once per question over 340 products
+    and ~6,500 questions takes the evaluation from minutes to most of an hour
+    for a number that does not depend on it. Building one index per product
+    and reusing it across that product's questions is the same computation
+    with the redundancy removed.
+
+    THIS MIRRORS retrieve() AND MUST KEEP MIRRORING IT. The logic below is
+    copied deliberately rather than imported, because the point is to reuse
+    the index, and `retrieve()` owns its own. `check_equivalence()` asserts
+    the two agree on a real sample, and the evaluation calls it before
+    reporting anything, so a change to one that is not made to the other is
+    caught rather than quietly measured.
+    """
+    passages = index.query(question, k=k)
+    if len(passages) < R_MIN_PASSAGES:
+        words = set(tokenise(question))
+        if words & R_NEG_WORDS:
+            passages = index.query_by_sentiment(question, "negative", k=k)
+        elif words & R_POS_WORDS:
+            passages = index.query_by_sentiment(question, "positive", k=k)
+    if len(passages) < R_MIN_PASSAGES:
+        return {"abstained": True, "reason": "…", "passages": [],
+                "n_searched": len(index.units),
+                "n_excluded_by_filter": index.n_excluded}
+    return {"abstained": False, "reason": None,
+            "passages": [p.__dict__ for p in passages],
+            "n_searched": len(index.units),
+            "n_excluded_by_filter": index.n_excluded}
+
+
+def check_equivalence(by_product: dict[str, list], n_products: int = 3) -> None:
+    """
+    Assert retrieve_with() returns what retrieve() returns, on real data.
+
+    Compares the abstention decision and the returned passage text in order,
+    over every question of both kinds for the first few products. Raises
+    rather than warning: a silent divergence here would invalidate every
+    number the evaluation reports.
+    """
+    checked = 0
+    for pid, units in sorted(by_product.items())[:n_products]:
+        questions = [q for q, _t in _questions_for(units)] + list(SPEC_QUESTIONS)
+
+        # Every retrieve() first, so no index is open while these run.
+        baseline = []
+        for q in questions:
+            a = rag_retrieve(units, q, k=5)
+            baseline.append((a["abstained"], [p["text"] for p in a["passages"]]))
+
+        # Then the reused index, with nothing else being created.
+        with EvidenceIndex(units) as index:
+            for q, (abst, texts) in zip(questions, baseline):
+                b = retrieve_with(index, q, k=5)
+                if abst != b["abstained"]:
+                    raise AssertionError(
+                        "retrieve/retrieve_with disagree on abstention: %s %r"
+                        % (pid, q))
+                if texts != [p["text"] for p in b["passages"]]:
+                    raise AssertionError(
+                        "retrieve/retrieve_with returned different passages: "
+                        "%s %r" % (pid, q))
+                checked += 1
+    print(f"  retrieve_with matches retrieve on {checked} real questions "
+          f"across {n_products} products")
+
+
 def _unfiltered_view(units: Sequence) -> list:
     """
     The same units with every field `is_retrievable` reads cleared, so all of
@@ -228,7 +303,7 @@ def sweep(by_product: dict[str, list],
     top_spec: list[float] = []
 
     for pid, units in sorted(by_product.items()):
-        index = EvidenceIndex(units)
+        index = EvidenceIndex(units)  # closed at the end of this iteration
         # k=5, NOT k=1, even though only the top result is used. query() pulls
         # k*3 candidates from the index and only then applies its lexical
         # corroboration filter, so a smaller k is a smaller candidate pool and
@@ -242,6 +317,7 @@ def sweep(by_product: dict[str, list],
         for question in SPEC_QUESTIONS:
             got = index.query(question, k=5, min_similarity=0.0)
             top_spec.append(got[0].similarity if got else 0.0)
+        index.close()
 
     rows = []
     for t in thresholds:
@@ -311,10 +387,15 @@ def run(by_product: dict[str, list]) -> dict:
         qs = _questions_for(units)
         p_answerable = p_abstained = 0
 
+        # One index per product, not one per question (see retrieve_with()),
+        # and only ONE INDEX LIVE AT A TIME (see this file's header on the
+        # chromadb invalidation). The counterfactual gets its own pass below.
+        index = EvidenceIndex(units)
+
         for question, term in qs:
             n_answerable += 1
             p_answerable += 1
-            got = rag_retrieve(units, question, k=5)
+            got = retrieve_with(index, question, k=5)
             if got["abstained"]:
                 n_answerable_abstained += 1
                 p_abstained += 1
@@ -343,24 +424,9 @@ def run(by_product: dict[str, list]) -> dict:
                 if any_on_term:
                     n_q_any_on_term += 1
 
-            # RAG-2: the same question over the same units with the filter's
-            # inputs cleared, so every unit is retrievable. Done by clearing
-            # the fields rather than by adding a bypass flag to retrieve():
-            # a production switch that turns the filter off is exactly the
-            # thing FR30 exists to make impossible, and it would be reachable
-            # from anywhere once it existed.
-            if excluded_text:
-                unfiltered = rag_retrieve(_unfiltered_view(units), question, k=5)
-                if not unfiltered["abstained"]:
-                    hit = sum(1 for p in unfiltered["passages"]
-                              if (p.get("text") or "").strip() in excluded_text)
-                    counterfactual_hits += hit
-                    if hit:
-                        counterfactual_questions += 1
-
         for question in SPEC_QUESTIONS:
             n_spec += 1
-            got = rag_retrieve(units, question, k=5)
+            got = retrieve_with(index, question, k=5)
             if got["abstained"]:
                 n_spec_abstained += 1
             else:
@@ -368,6 +434,26 @@ def run(by_product: dict[str, list]) -> dict:
                     if (p.get("text") or "").strip() in excluded_text:
                         leaks.append({"product_id": pid, "question": question,
                                       "text": (p.get("text") or "")[:120]})
+
+        index.close()
+
+        # RAG-2, as a second pass over the same questions with the filter's
+        # inputs cleared so every unit is retrievable. Cleared rather than
+        # bypassed by a flag on retrieve(): a production switch that turns the
+        # filter off is the thing FR30 exists to make impossible, and it would
+        # be reachable from anywhere once it existed.
+        if excluded_text:
+            counter_index = EvidenceIndex(_unfiltered_view(units))
+            for question, _term in qs:
+                unfiltered = retrieve_with(counter_index, question, k=5)
+                if unfiltered["abstained"]:
+                    continue
+                hit = sum(1 for p in unfiltered["passages"]
+                          if (p.get("text") or "").strip() in excluded_text)
+                counterfactual_hits += hit
+                if hit:
+                    counterfactual_questions += 1
+            counter_index.close()
 
         per_product.append({"product_id": pid, "n_units": len(units),
                             "n_excluded": len(excluded),
@@ -484,6 +570,7 @@ def main() -> int:
 
     print("loading the evaluation set and enriching it...")
     by_product = load_units_by_product(args.limit)
+    check_equivalence(by_product)
     res = run(by_product)
     report(res)
     sw = sweep(by_product)
