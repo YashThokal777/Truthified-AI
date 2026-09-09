@@ -995,6 +995,19 @@ box if the breakdown could be deleted without changing any output. Four
 mechanisms here fail that test, in the sense that removing the explanatory
 requirement would change what the system does.
 
+These are not corner cases. Across the evaluation set the refusal gate
+withheld a score for 7 of 340 products, each response naming the check that
+failed rather than reporting a number, in the form \emph{``only 19 credible
+opinion units found; at least 20 required''}. Of the 333 products that were
+scored, 261, or 78\%, had at least one factor dropped and the remaining
+weights renormalised over what survived: $f_4$ was uncomputable for 240 of
+them and $f_3$ for 168, and only 72 were scored on all six factors. Every one
+of the 333 carries an interval and a per-factor breakdown. The
+drop-and-renormalise rule is therefore the normal path through the system
+rather than an exception handled for completeness, and a reader who is told
+which factors were unavailable is being told something that applies to most
+of the corpus.
+
 \begin{itemize}
 \item \textbf{The refusal gate.} Below a derived evidence threshold, or when
   fewer than $F_{\min}$ of the six factors are computable, no score is
