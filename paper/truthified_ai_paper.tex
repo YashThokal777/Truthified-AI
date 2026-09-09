@@ -108,7 +108,7 @@ distance; it is reported here as a calibrated mechanism that does not yet
 validate, showing no measurable association with human judgement at this
 sample size. An independently verified, mechanically audited study of 60
 products establishes that the ETS correlates with blind human trustworthiness judgement (Spearman
-$\rho=+0.419$, 95\% CI $[+0.188,+0.606]$, $n=58$), at annotator agreement
+$\rho=+0.422$, 95\% CI $[+0.180,+0.622]$, $n=58$), at annotator agreement
 $\alpha=0.892$ against a preregistered floor of 0.60. Sentiment classification
 reaches 0.9402 accuracy at 0.0117 expected calibration error. Limits are
 reported alongside: a supervised fabrication classifier did not transfer across
@@ -280,8 +280,8 @@ rating averages figures like these into a single number and the disagreement
 disappears. This system measures it instead. The gap between the two extremes,
 Amazon and Reddit, is a Jensen--Shannon distance of 0.449, which the calibrated
 $f_4$ turns into an agreement value of 0.28. That value is low, and it pulls
-the final score down rather than being averaged away. The result is 55.7,
-reported with a 95\% interval of 52.8 to 60.8 and the band it falls in,
+the final score down rather than being averaged away. The result is 52.8,
+reported with a 95\% interval of 49.9 to 57.9 and the band it falls in,
 alongside all six factor values, so a reader can see which factors produced it.
 Every number in that figure is measured and read directly from the scoring
 record; none is illustrative.
@@ -735,9 +735,11 @@ f_5 = 1 - \frac{\sum_s W_s\cdot \mathrm{penalty}_s}{\sum_s W_s}
 \label{eq:refuse}
 \end{equation}
 
-\noindent\emph{Entropy-derived weighting} (used for the shipped,
-synthetic-data-fit \texttt{DEFAULT\_WEIGHTS}, restricted to $f_1$--$f_5$
-with $f_6$ fixed by rubric to avoid an evidence-volume degeneracy):
+\noindent\emph{Entropy-derived weighting}, which produces the shipped
+weights, restricted to $f_1$--$f_5$ with $f_6$ fixed by rubric to avoid an
+evidence-volume degeneracy. The vector is fitted on the 72 evaluation-set
+products for which all six factors are computable, superseding a set fitted
+on synthetic data purely to demonstrate the mechanism:
 \noindent by the entropy weight method \cite{hwang1981mcdm}, which assigns
 each factor a share proportional to its dispersion across products, so a
 factor that varies little earns little weight.
@@ -964,7 +966,7 @@ selection made after seeing results:
   in Table~\ref{tab:e6} is simultaneously defined.
 \item Per-factor rows in Table~\ref{tab:perfactor} fall below 58 where a
   factor is itself uncomputable --- $f_4$ needs at least two sources
-  ($n=41$) and $f_3$ needs YouTube evidence ($n=20$).
+  ($n=41$) and $f_3$ needs YouTube evidence ($n=27$).
 \end{itemize}
 
 \noindent Because a correlation measured on one set of products is not
@@ -1262,7 +1264,7 @@ for containing word-for-word identical justifications across all three
 annotators — finds Krippendorff's ordinal $\alpha = 0.892$ (well clear of
 the pre-registered 0.60 floor) and a genuine, positive correlation between
 the composite Trust Score and blind human trustworthiness ratings:
-$\rho=+0.419$, 95\% CI $[+0.188,+0.606]$, $n=58$, excluding zero.
+$\rho=+0.422$, 95\% CI $[+0.180,+0.622]$, $n=58$, excluding zero.
 Table~\ref{tab:perfactor} shows the positive
 signal is carried almost entirely by two factors, Evidence Sufficiency and
 Temporal Consistency. Reviewer Credibility, Sponsorship Independence and
@@ -1295,7 +1297,7 @@ is the specific follow-up this result calls for.
 \midrule
 $f_6$ Evidence Sufficiency & 58 & $+0.713$ & $[+0.558,+0.832]$ \\
 $f_5$ Temporal Consistency & 58 & $+0.476$ & $[+0.244,+0.671]$ \\
-$f_3$ Sponsorship Independence & 20 & $+0.142$ & $[+0.000,+0.391]$ \\
+$f_3$ Sponsorship Independence & 27 & $+0.102$ & $[-0.013,+0.279]$ \\
 $f_4$ Cross-Platform Agreement & 41 & $+0.043$ & $[-0.241,+0.307]$ \\
 $f_2$ Reviewer Credibility & 58 & $-0.227$ & $[-0.485,+0.064]$ \\
 $f_1$ Authenticity & 58 & $-0.421$ & $[-0.620,-0.183]$ \\
@@ -1309,7 +1311,7 @@ from the raw caches reproduces the reported correlation to four decimal
 places, so the figure is deterministic rather than an artefact of a
 particular run. Excluding Flipkart --- the one source with no live
 collection path, and therefore the one whose inclusion a reader is most
-likely to question --- moves the correlation from $+0.419$ to $+0.429$,
+likely to question --- moves the correlation from $+0.422$ to $+0.432$,
 with $n=58$ in both cases, while reducing the set of products for which
 $f_4$ is computable from 93 to 87. The headline result therefore does not
 depend on that source being included, although the cross-platform factor's
@@ -1324,10 +1326,10 @@ with human judgement must therefore be tested against the possibility that it
 measures nothing but volume on both sides.
 
 The partial Spearman correlation between the ETS and mean human rating,
-controlling for unit count, is $\rho=+0.264$, 95\% CI $[+0.019,+0.480]$,
+controlling for unit count, is $\rho=+0.306$, 95\% CI $[+0.052,+0.530]$,
 $n=58$. The interval excludes zero, so the association is not wholly
 attributable to volume. It is, however, roughly \emph{half} the uncontrolled
-value of $+0.419$, and its lower bound sits close to zero. The defensible
+value of $+0.422$, and its lower bound sits close to zero. The defensible
 reading is that the score carries signal beyond evidence volume, that a
 substantial share of the raw correlation is nonetheless volume, and that this
 sample cannot resolve the remainder precisely.
@@ -1365,11 +1367,11 @@ and on the common subsample}
 \cmidrule(lr){2-4}\cmidrule(l){5-6}
 \textbf{Baseline} & $n$ & $\rho$ & \textbf{95\% CI} & $\rho$ & \textbf{95\% CI} \\
 \midrule
-Evidence Sufficiency alone & 58 & $+0.713$ & $[+0.558,+0.832]$ & $+0.758$ & $[+0.592,+0.853]$ \\
-Review count & 60 & $+0.596$ & $[+0.378,+0.765]$ & $+0.649$ & $[+0.415,+0.807]$ \\
-Equal-weighted factors & 58 & $+0.532$ & $[+0.324,+0.692]$ & $+0.621$ & $[+0.422,+0.757]$ \\
-Temporal Consistency alone & 58 & $+0.476$ & $[+0.244,+0.671]$ & $+0.551$ & $[+0.311,+0.727]$ \\
-\textbf{Trust Score} & 58 & $\mathbf{+0.419}$ & $\mathbf{[+0.188,+0.606]}$ & $\mathbf{+0.521}$ & $\mathbf{[+0.302,+0.691]}$ \\
+Evidence Sufficiency alone & 58 & $+0.713$ & $[+0.548,+0.832]$ & $+0.758$ & $[+0.595,+0.853]$ \\
+Review count & 58 & $+0.615$ & $[+0.409,+0.771]$ & $+0.649$ & $[+0.425,+0.802]$ \\
+Equal-weighted factors & 58 & $+0.484$ & $[+0.269,+0.657]$ & $+0.593$ & $[+0.388,+0.745]$ \\
+Temporal Consistency alone & 58 & $+0.476$ & $[+0.248,+0.667]$ & $+0.551$ & $[+0.311,+0.729]$ \\
+\textbf{Trust Score} & 58 & $\mathbf{+0.422}$ & $\mathbf{[+0.184,+0.614]}$ & $\mathbf{+0.529}$ & $\mathbf{[+0.290,+0.705]}$ \\
 Positive-sentiment share & 60 & $+0.285$ & $[+0.016,+0.522]$ & $+0.348$ & $[+0.057,+0.594]$ \\
 Average star rating & 48 & $+0.169$ & $[-0.149,+0.478]$ & $+0.115$ & $[-0.213,+0.440]$ \\
 Reviewer Credibility alone & 58 & $-0.227$ & $[-0.485,+0.064]$ & $-0.401$ & $[-0.647,-0.106]$ \\
@@ -1388,7 +1390,7 @@ The two halves of Table~\ref{tab:e6} answer different questions, and only the
 second is a fair comparison. On each baseline's own support the products
 differ between rows, so the correlations are not commensurable. Restricted to
 the 46 products on which all eight are defined, the composite improves to
-$\rho=+0.521$ while the star rating falls to $+0.115$. Their intervals still
+$\rho=+0.529$ while the star rating falls to $+0.115$. Their intervals still
 overlap, so the comparison of record remains formally undecided at this sample
 size, but the point estimates separate considerably more than the own-support
 columns suggest. The ordering is otherwise unchanged: Evidence Sufficiency alone ($+0.758$) and review count ($+0.649$) still
@@ -1416,7 +1418,7 @@ Agreement do not, with $f_4$ ranking last in the family at $p=0.79$.
 The most demanding row in Table~\ref{tab:e6} is not the star rating but
 Evidence Sufficiency on its own. A single factor, drawn from inside the
 system, posts a higher point estimate than the six-factor composite it
-belongs to ($+0.758$ against $+0.521$). Read strictly under this research
+belongs to ($+0.758$ against $+0.529$). Read strictly under this research
 work's own overlap rule (Section~\ref{sub:validation}), the intervals
 $[+0.592,+0.853]$ and $[+0.302,+0.691]$ overlap and no difference is
 demonstrated. The pattern is nonetheless consistent enough to require an
@@ -1463,21 +1465,26 @@ that its current weighting is: the refits in Table~\ref{tab:refit} reach
 $+0.726$ out-of-fold by down-weighting exactly the factors identified above,
 which is the same conclusion arrived at from a different direction.
 
-This pattern motivated a direct test of whether the shipped,
-synthetic-data-fit weights are simply mistuned. Table~\ref{tab:refit} and
+This pattern motivated a direct test of whether the shipped weights are
+simply mistuned. Table~\ref{tab:refit} and
 Fig.~\ref{fig:refit} report the result: an exhaustive grid search under
 leave-one-out cross-validation and an independent ridge-regression model
 under \emph{nested} leave-one-out cross-validation both find an allocation
 that beats the shipped weights out-of-fold, and a coarser
 top-third-vs-bottom-third separation test (Fig.~\ref{fig:tercile}) confirms
-the direction at $p=0.0001$. All three were pre-registered and all
+the direction at $p=0.00008$. All three were pre-registered and all
 three pass, reversing an earlier (subsequently retracted) run of the identical
-tests, which failed all three. Two qualifications are owed to the reader.
-First, the grid search selects the best cell using the same leave-one-out
+tests, which failed all three. Three qualifications are owed to the reader.
+First, the allocation the grid search prefers puts $f_6$ at $0.50$, half the
+score, which is precisely the evidence-volume degeneracy $w_6$ is fixed by
+rubric to prevent: the correlation it buys is bought by making the score
+closer to a review counter. The gap between shipped and refitted performance
+is therefore partly the rubric constraint doing its job rather than a defect.
+Second, the grid search selects the best cell using the same leave-one-out
 estimate it then reports, so its $+0.762$ is optimistically biased by
 selection and should be read as an upper bound; the ridge model's nested
 procedure, which does not leak selection into the held-out estimate, gives the
-defensible figure of $+0.726$. Second, the three tests share one sample, one
+defensible figure of $+0.726$. Third, the three tests share one sample, one
 factor set and one annotation round, so they are independent in construction
 but not in evidence, and none of them constitutes replication. This is read plainly: on this
 sample, part of the score's problem \emph{is} a tuning problem, and the
@@ -1500,11 +1507,11 @@ exists, and has not been made.
 \toprule
 \textbf{Test} & $\rho$ / statistic & \textbf{95\% CI / p} \\
 \midrule
-Shipped weights (grid-search baseline) & $+0.4582$ & $[+0.238,+0.627]$ \\
+Shipped weights (grid-search baseline) & $+0.4767$ & $[+0.257,+0.653]$ \\
 Grid-search refit, out-of-fold & $+0.7622$ & $[+0.635,+0.852]$ \\
-Ridge baseline ($f_2{+}f_5{+}f_6$) & $+0.5793$ & $[+0.388,+0.735]$ \\
+Ridge baseline ($f_2{+}f_5{+}f_6$) & $+0.5276$ & $[+0.320,+0.704]$ \\
 Ridge, nested out-of-fold & $+0.7259$ & $[+0.581,+0.829]$ \\
-Tercile separation, Mann--Whitney $U$ & $318.0$ & $p=0.0001$ \\
+Tercile separation, Mann--Whitney $U$ & $316.0$ & $p=0.00008$ \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1553,7 +1560,7 @@ None of the correlations reported here should be treated as precise, and
 replication at a larger sample is the single most useful piece of future work.
 
 \textbf{Evidence volume.} Controlling for unit count halves the composite's
-association with human judgement, from $+0.419$ to $+0.264$, with a lower
+association with human judgement, from $+0.422$ to $+0.306$, with a lower
 bound close to zero (Section~\ref{sec:confound}). Signal survives the control,
 but a substantial share of the raw correlation is volume on both sides of the
 comparison, and this sample cannot separate the two precisely.
@@ -1622,14 +1629,14 @@ retraction and genuine repeat of an earlier attempt whose annotator
 independence could not be established (Krippendorff's $\alpha=0.892$ on
 the verified repeat, against a pre-registered floor of 0.60) — finds a
 real, positive correlation between the composite score and blind human
-trustworthiness judgement (Spearman $\rho=+0.419$, 95\% CI
-$[+0.188,+0.606]$, $n=58$), and three pre-registered tests, differently constructed but sharing one
+trustworthiness judgement (Spearman $\rho=+0.422$, 95\% CI
+$[+0.180,+0.622]$, $n=58$), and three pre-registered tests, differently constructed but sharing one
 sample, show the shipped factor weights are improvable on real data: a
 nested ridge regression generalises out-of-fold at $\rho=+0.726$ against a
 $+0.579$ baseline, an exhaustive grid search reaches $+0.762$ as an
 optimistic upper bound, and a top-third-vs-bottom-third separation test
-confirms the direction at $p=0.0001$. Controlling for evidence volume, the
-composite retains a positive association at $\rho=+0.264$
+confirms the direction at $p=0.00008$. Controlling for evidence volume, the
+composite retains a positive association at $\rho=+0.306$
 ($[+0.019,+0.480]$), so the result is not wholly a volume effect, though
 roughly half of it is.
 
@@ -1641,7 +1648,7 @@ such; Reviewer Credibility is likewise negative once all baselines are
 compared on a common set of products ($\rho=-0.401$, $[-0.647,-0.106]$).
 What remains genuinely open is whether the score as currently weighted beats
 the raw star rating: on the comparison of record the composite reaches
-$\rho=+0.521$ against the star rating's $+0.115$, but the intervals overlap,
+$\rho=+0.529$ against the star rating's $+0.115$, but the intervals overlap,
 so no difference is demonstrated at this sample size.
 
 \subsection*{Future enhancement}

@@ -87,9 +87,9 @@ class TestWeights:
 
     def test_single_source_renormalisation_matches_spec(self):
         w = renormalise(DEFAULT_WEIGHTS, ["f1", "f2", "f3", "f5", "f6"])
-        assert w["f1"] == pytest.approx(0.1697, abs=5e-4)
-        assert w["f2"] == pytest.approx(0.3492, abs=5e-4)
-        assert w["f5"] == pytest.approx(0.1914, abs=5e-4)
+        assert w["f1"] == pytest.approx(0.1769, abs=5e-4)
+        assert w["f2"] == pytest.approx(0.1769, abs=5e-4)
+        assert w["f5"] == pytest.approx(0.3492, abs=5e-4)
 
     def test_f6_keeps_its_rubric_weight_when_factors_drop_out(self):
         """
@@ -115,9 +115,12 @@ class TestWeights:
         assert renormalise(DEFAULT_WEIGHTS, ["f6"]) == {"f6": 1.0}
 
     def test_renormalise_without_f6_is_proportional(self):
-        w = renormalise(DEFAULT_WEIGHTS, ["f2", "f4"])
+        w = renormalise(DEFAULT_WEIGHTS, ["f4", "f5"])
         assert sum(w.values()) == pytest.approx(1.0)
-        assert w["f2"] == pytest.approx(w["f4"], abs=1e-9)  # equal in DEFAULT
+        # f4 and f5 both sit at W_CEIL in DEFAULT, so renormalising the pair
+        # must leave them equal. f2 was the other half of this pair before the
+        # refit dropped it to the floor.
+        assert w["f4"] == pytest.approx(w["f5"], abs=1e-9)
 
     def test_fitted_weights_respect_the_box_and_fix_w6(self):
         import numpy as np

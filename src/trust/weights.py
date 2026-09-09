@@ -54,18 +54,28 @@ Fix: entropy-weight f1..f5 only, fix w6 = 0.12 by rubric, bound all final
 weights to [0.10, 0.25].
 """
 
-# v1.0 PLACEHOLDER weights.
+# Fitted weights, refitted 2026-09-09 on the real evaluation set.
 #
-# Computed on a SYNTHETIC 300-product corpus, purely to demonstrate that the
-# mechanism works and to expose the f6 trap. THESE ARE NOT RESULTS. They must be
-# refitted with fit_weights() on the real 300-product corpus in Phase 3, and the
-# refitted values are what goes in the report.
+# Superseded the v1.0 placeholders, which were computed on a SYNTHETIC
+# 300-product corpus purely to demonstrate the mechanism and expose the f6
+# trap, and were marked "NOT RESULTS" pending exactly this refit.
+#
+# Fitted by fit_weights() over the 72 products for which all six factors are
+# computable, entropy-weighting f1..f5 with w6 held at W6_FIXED by rubric and
+# every final weight projected onto [W_FLOOR, W_CEIL].
+#
+# What the refit did, and why. Reviewer Credibility falls from 0.25 to the
+# floor: its spread across products is 0.021, the narrowest of the six, so it
+# separates almost nothing. Temporal Consistency rises to the ceiling on a
+# spread of 0.217. Human validation reached the same conclusion from the other
+# direction, f2 correlating negatively and f5 among the two positives, so the
+# variance-based and correlation-based readings agree.
 DEFAULT_WEIGHTS = {
-    "f1": 0.1215,
-    "f2": 0.2500,
-    "f3": 0.1215,
+    "f1": 0.12666667,
+    "f2": 0.12666667,
+    "f3": 0.12666667,
     "f4": 0.2500,
-    "f5": 0.1370,
+    "f5": 0.2500,
     "f6": 0.1200,
 }
 
