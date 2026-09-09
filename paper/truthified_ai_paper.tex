@@ -630,12 +630,39 @@ f_6 = 1 - \exp\!\left(-N_{\mathrm{eff}} / \kappa\right), \qquad \kappa = 50.0
 $w_1 = w_2 = w_3 = 0.1267$, $w_4 = w_5 = 0.2500$ and $w_6 = 0.12$; the refusal
 gates sit at $N_{\min} = 20$ credible units and $F_{\min} = 3$ computable
 factors. The six factors combine into the reported Trust Score by a
-weighted average over whichever factors are available:
+weighted average over whichever factors are available. Writing $A$ for the
+available subset, the weights are first restricted to $A$ and renormalised to
+sum to one:
 
 \begin{equation}
-S = 100 \cdot \frac{\sum_{i} w_i f_i}{\sum_i w_i}
+w'_i =
+\begin{cases}
+w_6 & i = 6,\ 6 \in A,\ A \neq \{6\} \\[4pt]
+(1 - w_6)\,\dfrac{w_i}{\sum_{j \in A \setminus \{6\}} w_j}
+  & i \in A \setminus \{6\},\ 6 \in A \\[8pt]
+\dfrac{w_i}{\sum_{j \in A} w_j} & i \in A,\ 6 \notin A
+\end{cases}
+\label{eq:renorm}
+\end{equation}
+
+\begin{equation}
+S = 100 \cdot \sum_{i \in A} w'_i f_i
 \label{eq:aggregate}
 \end{equation}
+
+\noindent The first case is what separates Eq.~\ref{eq:renorm} from a plain
+proportional renormalisation, and it is there for a reason. Evidence
+Sufficiency holds its rubric share of 0.12 whatever else survives, and only
+the entropy-weighted factors divide the remaining 0.88. Renormalising all six
+proportionally would instead raise $w_6$ every time a factor dropped: to
+16.0\% when $f_4$ is unavailable and 19.3\% when a second factor goes with it,
+with a median of 16.0\% and a maximum of 24.0\% across the 333 scored
+products. That reintroduces through the renormalisation path the
+review-counter degeneracy that pinning $w_6$ exists to prevent
+(Section~\ref{sub:spec}), and it would do so quietly, since a factor drops for
+261 of those 333 products and the drift is invisible in the reported weights.
+When $f_6$ itself is unavailable the third case applies and the
+renormalisation is the ordinary proportional one.
 
 Because two of the six factors ($f_1$, $f_4$) consume model
 \emph{probabilities} rather than discrete labels, the bootstrapped
@@ -816,7 +843,7 @@ request time.
 \ENDIF
 \STATE $F \gets \{\}$
 \FOR{$i \in \{1,\ldots,6\}$}
-  \STATE $f_i \gets$ ComputeFactor($i$, $U$, $C$) \COMMENT{Eqs.~3--5, 12--18}
+  \STATE $f_i \gets$ ComputeFactor($i$, $U$, $C$) \COMMENT{Section~\ref{sub:factors}}
   \IF{$f_i \neq$ \texttt{None}}
     \STATE $F \gets F \cup \{(f_i, w_i)\}$
   \ENDIF
@@ -824,7 +851,8 @@ request time.
 \IF{$|F| < F_{\min}$}
   \RETURN \textsc{Refuse}(reason = ``too few computable factors'')
 \ENDIF
-\STATE $S \gets 100 \cdot \sum_{(f_i,w_i)\in F} w_i f_i \big/ \sum_{(f_i,w_i)\in F} w_i$
+\STATE $w' \gets$ Renormalise($w$, $F$) \COMMENT{Eq.~\ref{eq:renorm}; $w_6$ pinned}
+\STATE $S \gets 100 \cdot \sum_{i \in F} w'_i f_i$
 \STATE $[\ell, h] \gets$ StratifiedBootstrapCI($F$, $\sigma_{\text{sent}}$, $B{=}2000$)
 \RETURN $(S, [\ell,h], F)$
 \end{algorithmic}
@@ -1076,20 +1104,26 @@ not only on the observed evaluation set.
 \label{lem:convex}
 For any subset $A \subseteq \{1,\ldots,6\}$ of available factors with
 weights $w_i \ge 0$ not all zero, the renormalised weighted average
-$\sum_{i\in A} w_i f_i \big/ \sum_{i\in A} w_i$ is a convex combination of
-$\{f_i\}_{i\in A}$.
+$\sum_{i\in A} w'_i f_i$, with $w'$ as defined in Eq.~\ref{eq:renorm}, is a
+convex combination of $\{f_i\}_{i\in A}$.
 \end{lemma}
 \begin{proof}
-Let $w'_i = w_i / \sum_{j\in A} w_j$ for $i \in A$. Each $w'_i \ge 0$ since
-$w_i \ge 0$ and the denominator is positive by assumption, and
-$\sum_{i\in A} w'_i = \sum_{i\in A} w_i / \sum_{j\in A} w_j = 1$. A
-nonnegative combination summing to 1 is by definition a convex combination.
+Nonnegativity holds in each of the three cases of Eq.~\ref{eq:renorm}: $w_6 =
+0.12 > 0$; the products $(1-w_6)w_i / \sum_{j \in A\setminus\{6\}} w_j$ are
+nonnegative since $w_6 < 1$, each $w_i \ge 0$ and the denominator is positive
+by assumption; and $w_i / \sum_{j\in A} w_j$ likewise. Summation to one holds
+case by case. Where $6 \notin A$ the weights sum to $\sum_{i\in A} w_i /
+\sum_{j\in A} w_j = 1$. Where $6 \in A$ and $A \neq \{6\}$ they sum to $w_6 +
+(1-w_6)\sum_{i \in A\setminus\{6\}} w_i \big/ \sum_{j\in A\setminus\{6\}} w_j
+= w_6 + (1-w_6) = 1$. Where $A = \{6\}$ the single weight is 1 by
+construction. A nonnegative combination summing to 1 is by definition a convex
+combination.
 \end{proof}
 
 \begin{theorem}[Boundedness under renormalisation]
 \label{thm:bounded}
 For any nonempty available factor subset $A$, the Trust Score
-$S = 100\cdot\sum_{i\in A} w_i f_i / \sum_{i\in A} w_i$ satisfies
+$S = 100\cdot\sum_{i\in A} w'_i f_i$ of Eq.~\ref{eq:aggregate} satisfies
 $S \in [0,100]$.
 \end{theorem}
 \begin{proof}
