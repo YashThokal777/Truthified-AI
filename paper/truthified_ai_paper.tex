@@ -516,8 +516,9 @@ Reddit & 0.30 & 0.90 & 1.00 & 1.000 \\
 \end{center}
 \end{table}
 
-\subsection{Opinion units and the credible subset}
-\label{sub:units}
+\subsection{Mathematical model}
+\label{sub:factors}
+\subsubsection*{Opinion units and the credible subset}
 Each review, top-level comment, or per-video transcript becomes one
 \texttt{OpinionUnit}, carrying text, source, timestamp, a hashed author
 identifier, and source-specific fields. Every unit is scored by a
@@ -527,9 +528,9 @@ that factors $f_2$ through $f_6$ are computed over, while $f_1$ itself is
 computed over \emph{all} units, since measuring the fabricated share of an
 already-filtered population would trivially inflate every product's
 authenticity score.
+\label{sub:units}
 
-\subsection{The six trust factors}
-\label{sub:factors}
+\subsubsection*{The six factors}
 Table~\ref{tab:factors} defines the six factors this system reports.
 
 \begin{table}[htbp]
@@ -637,114 +638,104 @@ per-unit noise as independent, which was found to understate true
 uncertainty by averaging away a systematic bias that does not average away
 across units.
 
-\subsection{Statistical validation protocol}
-\label{sub:validation}
-All human-validation and baseline-comparison claims in Section~\ref{sec:results} follow a
-pre-registered discipline: success and failure criteria are stated before a
-result is computed, agreement is checked before validity is reported, and a
-difference between two correlations is only declared when their bootstrap
-confidence intervals do not overlap — a higher point estimate alone is not
-treated as a result. Inter-annotator agreement uses Krippendorff's ordinal
-$\alpha$ \cite{krippendorff2018content} against a pre-registered floor of
-0.60; correlation with human
-judgement uses Spearman's $\rho$ with a percentile bootstrap interval;
-weight-refit generalisation uses leave-one-out cross-validation, and, for a
-continuous model, \emph{nested} leave-one-out cross-validation so that
-regularisation-strength selection does not leak held-out information.
+\subsubsection*{Full specification of the remaining factors}
+\label{sub:spec}
+The remaining factor and refit mathematics referenced
+above and in Section~\ref{sec:results} are given here in full.
 
-\textbf{What $n$ denotes.} Throughout Section~\ref{sec:results}, $n$ is the number of
-\emph{products} entering a given correlation, never the number of opinion
-units, reviews or annotator ratings. A product enters only if both quantities
-being correlated exist for it, so $n$ varies by row according to what is
-defined, and the reason in each case is a property of the data rather than a
-selection made after seeing results:
+\noindent\emph{Reviewer credibility}, shrunk toward a neutral prior with
+pseudocount $K$:
+\begin{equation}
+c(u) = \frac{n(u)\cdot c_{\text{raw}}(u) + K\cdot c_0}{n(u) + K}, \quad K=5,\ c_0=0.5
+\label{eq:shrink}
+\end{equation}
+aggregated per author with a per-author weight cap $\Omega$ (five times the
+median per-unit weight, so no single author can dominate):
+\begin{equation}
+\omega_a = \min\!\Big(\sum_{u:\,\text{author}(u)=a}\omega(u),\ \Omega\Big)
+\label{eq:omegacap}
+\end{equation}
+\begin{equation}
+f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
+\label{eq:f2}
+\end{equation}
 
-\begin{itemize}
-\item $n=60$ is the full annotated set: every product all three annotators
-  rated. Baselines computable from raw evidence alone, such as review count
-  and positive-sentiment share, reach all 60.
-\item $n=58$ is that set minus the two products the refusal gate declined.
-  A refused product has no Trust Score to correlate against, so it cannot
-  enter any correlation involving the composite or its factors. These are
-  not discarded outliers; they are excluded by the system's own published
-  threshold.
-\item $n=48$ applies to the star-rating baseline, which is undefined for the
-  12 products carrying no platform rating.
-\item $n=46$ is the intersection: the products on which \emph{every} baseline
-  in Table~\ref{tab:e6} is simultaneously defined.
-\item Per-factor rows in Table~\ref{tab:perfactor} fall below 58 where a
-  factor is itself uncomputable --- $f_4$ needs at least two sources
-  ($n=41$) and $f_3$ needs YouTube evidence ($n=20$).
-\end{itemize}
+\noindent\emph{Cross-Platform Agreement}, in full: each source's two-bin
+(positive/negative; neutral mass abstains) sentiment share is
+\begin{equation}
+Q_s = \Big(\textstyle\sum_u \omega(u)\,P_u(\text{pos}),\ \sum_u \omega(u)\,P_u(\text{neg})\Big),\ \text{normalised}
+\label{eq:qs}
+\end{equation}
+\noindent with $d_{\text{raw}}(a,b)$ the Jensen--Shannon \emph{distance},
+the square root of the divergence and a true metric \cite{endres2003metric}.
+\begin{equation}
+d_{\text{excess}}(a,b) = \max\!\big(0,\ d_{\text{raw}}(a,b) - \mathrm{baseline}(a,b)\big)
+\label{eq:dexcess}
+\end{equation}
+\begin{equation}
+\bar d = \mathrm{mean}_{(a,b)}\, d_{\text{excess}}(a,b)
+\label{eq:dbar}
+\end{equation}
 
-\noindent Because a correlation measured on one set of products is not
-directly comparable with one measured on another, Table~\ref{tab:e6} reports
-both each baseline's own support and the common subsample, and treats the
-latter as the comparison of record.
+\noindent\emph{Evidence Sufficiency} saturates with $N_{\text{eff}}$, the
+Kish effective sample size \cite{kish1965survey} of the credible,
+per-unit-weighted set, which discounts a large but unevenly weighted
+evidence base toward the smaller count it behaves like.
 
-\begin{figure*}[htbp]
-\centerline{\includegraphics[width=0.97\textwidth]{figures/fig_workflow.png}}
-\caption{End-to-end scoring pipeline, from live collection to a
-scored or refused response.}
-\label{fig:pipeline}
-\end{figure*}
+\noindent\emph{Temporal Consistency}, computed per source and combined,
+using the finite-size-corrected burstiness statistic of Kim and Jo on
+inter-arrival gaps ($r=$ sd/mean of gaps, $n$ gaps) — the broader literature
+on temporal activity-pattern analysis in social platforms this statistic
+sits within includes interaction models for nodal activity detection in
+temporal social networks \cite{chung2019temporal}:
+\noindent using the finite-size burstiness coefficient $B_n$ of Goh and
+Barab\'{a}si \cite{goh2008burstiness}, computed on inter-arrival times and
+combined with a busiest-window spike-excess term $\sigma \in [0,1]$ into a
+per-source penalty, then averaged across sources by weight:
+\begin{equation}
+\mathrm{penalty}_s = \mathrm{clip}\big(0.6\max(0,B_n) + 0.4\,\sigma,\ 0,\ 1\big)
+\label{eq:penalty}
+\end{equation}
+\begin{equation}
+f_5 = 1 - \frac{\sum_s W_s\cdot \mathrm{penalty}_s}{\sum_s W_s}
+\label{eq:f5}
+\end{equation}
 
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[
-  node distance=4mm and 3mm,
-  box/.style={draw, rounded corners, align=center, minimum height=0.8cm, font=\scriptsize, fill=black!4},
-  every path/.style={-{Latex}}
-]
-\node[box] (qa) {$Q_{\text{amazon}}$};
-\node[box, right=of qa] (qb) {$Q_{\text{reddit/youtube}}$};
-\node[box, below=8mm of qa, xshift=1.55cm] (draw) {$d_{\text{raw}}=\sqrt{\mathrm{JSD}(Q_a,Q_b)}$};
-\node[box, below=of draw, fill=black!10] (dex) {$d_{\text{excess}}=\max(0,\,d_{\text{raw}}-\text{baseline})$};
-\node[box, below=of dex, fill=black!10] (f4) {$f_4=\exp(-\bar d/D_0)$};
-\draw (qa) -- (draw);
-\draw (qb) -- (draw);
-\draw (draw) -- (dex);
-\draw (dex) -- (f4);
-\end{tikzpicture}
-\caption{Cross-Platform Agreement ($f_4$) computation flow, including the
-measured baseline-calibration correction.}
-\label{fig:f4flow}
-\end{figure}
+\noindent\emph{The refusal gate}, as an explicit predicate:
+\begin{equation}
+\textsc{Refuse} \iff |C| < N_{\min} \ \lor\ |\{i : f_i \neq \texttt{None}\}| < F_{\min}
+\label{eq:refuse}
+\end{equation}
 
-\section{Proposed System}
-\label{sec:system}
+\noindent\emph{Entropy-derived weighting} (used for the shipped,
+synthetic-data-fit \texttt{DEFAULT\_WEIGHTS}, restricted to $f_1$--$f_5$
+with $f_6$ fixed by rubric to avoid an evidence-volume degeneracy):
+\noindent by the entropy weight method \cite{hwang1981mcdm}, which assigns
+each factor a share proportional to its dispersion across products, so a
+factor that varies little earns little weight.
 
-\subsection{Architecture}
-\label{sub:arch}
-Fig.~\ref{fig:pipeline} (Section~\ref{sec:method}) gives the pipeline at the level
-relevant to the factor formulas; Fig.~\ref{fig:architecture} elaborates it
-to the level of concrete models and modules, and to the two consumer-facing
-surfaces (dashboard and retrieval-augmented assistant) that share the same
-underlying score and evidence trail.
+\noindent\emph{The grid-search weight-refit objective}:
+\begin{equation}
+w^{*} = \arg\max_{w \in \Delta^5,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big)
+\label{eq:gridobj}
+\end{equation}
+evaluated out-of-fold by leave-one-out cross-validation, each product
+scored by the allocation fitted with that product withheld.
 
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[
-  node distance=3.5mm and 3.5mm,
-  box/.style={draw, rounded corners, align=center, minimum height=0.78cm, font=\tiny, fill=black!4},
-  every path/.style={-{Latex}}
-]
-\node[box, minimum width=2.3cm] (collect) {Live collection\\(Amazon, Reddit, YouTube)};
-\node[box, below=of collect, minimum width=2.3cm] (models) {Sentiment (RoBERTa) $\cdot$\\ABSA (clause-level) $\cdot$\\Fabrication (heuristic max /\\Dawid--Skene) $\cdot$ Credibility $\cdot$\\Sponsorship $\cdot$ Relevance filter};
-\node[box, below=of models, minimum width=2.3cm] (factors) {$f_1,\ldots,f_6$};
-\node[box, below=of factors, minimum width=2.3cm, fill=black!10] (agg) {Aggregation + bootstrap CI\\+ refusal gate (Alg.~\ref{alg:score})};
-\node[box, below left=6mm and -4mm of agg, minimum width=2.0cm] (dash) {Dashboard\\(score, CI, drill-through)};
-\node[box, below right=6mm and -4mm of agg, minimum width=2.0cm] (rag) {RAG assistant\\(hard metadata pre-filter)};
-\draw (collect) -- (models);
-\draw (models) -- (factors);
-\draw (factors) -- (agg);
-\draw (agg) -- (dash);
-\draw (agg) -- (rag);
-\end{tikzpicture}
-\caption{System architecture: models, factors, aggregation, and the two
-consumer-facing outputs.}
-\label{fig:architecture}
-\end{figure}
+\noindent\emph{Ridge regression}, a genuinely different model
+family evaluated by \emph{nested} leave-one-out CV so regularisation
+strength never sees held-out data:
+\noindent by ridge regression \cite{hoerl1970ridge} of the human ratings on
+the factor matrix.
+
+\noindent\emph{Coarse discrimination}, via the Mann--Whitney $U$
+statistic between human-rated top-third ($X$) and bottom-third ($Y$)
+products' Trust Scores:
+\noindent by the Mann--Whitney $U$ test \cite{mann1947test}.
+
+\noindent Every correlation reported in Section~\ref{sec:results} carries a percentile
+bootstrap interval \cite{efron1993bootstrap} taken as the 2.5th and 97.5th
+percentiles of $B=2000$ resampled estimates.
 
 \subsection{Algorithms}
 \label{sub:algos}
@@ -822,7 +813,66 @@ product (297 Amazon and 69 YouTube units), not an illustration.}
 \end{algorithmic}
 \end{algorithm}
 
-\subsection{Output specification}
+\subsection{Technical workflow}
+\label{sub:arch}
+Fig.~\ref{fig:pipeline} (Section~\ref{sec:method}) gives the pipeline at the level
+relevant to the factor formulas; Fig.~\ref{fig:architecture} elaborates it
+to the level of concrete models and modules, and to the two consumer-facing
+surfaces (dashboard and retrieval-augmented assistant) that share the same
+underlying score and evidence trail.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=3.5mm and 3.5mm,
+  box/.style={draw, rounded corners, align=center, minimum height=0.78cm, font=\tiny, fill=black!4},
+  every path/.style={-{Latex}}
+]
+\node[box, minimum width=2.3cm] (collect) {Live collection\\(Amazon, Reddit, YouTube)};
+\node[box, below=of collect, minimum width=2.3cm] (models) {Sentiment (RoBERTa) $\cdot$\\ABSA (clause-level) $\cdot$\\Fabrication (heuristic max /\\Dawid--Skene) $\cdot$ Credibility $\cdot$\\Sponsorship $\cdot$ Relevance filter};
+\node[box, below=of models, minimum width=2.3cm] (factors) {$f_1,\ldots,f_6$};
+\node[box, below=of factors, minimum width=2.3cm, fill=black!10] (agg) {Aggregation + bootstrap CI\\+ refusal gate (Alg.~\ref{alg:score})};
+\node[box, below left=6mm and -4mm of agg, minimum width=2.0cm] (dash) {Dashboard\\(score, CI, drill-through)};
+\node[box, below right=6mm and -4mm of agg, minimum width=2.0cm] (rag) {RAG assistant\\(hard metadata pre-filter)};
+\draw (collect) -- (models);
+\draw (models) -- (factors);
+\draw (factors) -- (agg);
+\draw (agg) -- (dash);
+\draw (agg) -- (rag);
+\end{tikzpicture}
+\caption{System architecture: models, factors, aggregation, and the two
+consumer-facing outputs.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Implementation}
+\label{sub:models}
+Table~\ref{tab:models} lists the model or algorithm behind each pipeline
+stage, including opt-in alternatives that were built and measured but are
+not the shipped default.
+
+\begin{table}[htbp]
+\caption{Underlying models per pipeline stage}
+\label{tab:models}
+\begin{center}
+\begin{tabular}{@{}p{2.1cm}p{5.2cm}@{}}
+\toprule
+\textbf{Stage} & \textbf{Model / algorithm} \\
+\midrule
+Sentiment & RoBERTa (\texttt{cardiffnlp/twitter-roberta-base-sentiment-latest}) \\
+ABSA & Clause-level baseline reusing the sentiment model; opt-in fine-tuned variant \\
+Fabrication & 5 label-free heuristics combined by \texttt{max()}; opt-in Dawid--Skene label model \\
+Credibility & Shrinkage estimator toward a neutral prior \\
+Sponsorship & Platform-declared flag; transcript spoken-disclosure detector \\
+Weight fitting (research) & Exhaustive simplex grid search; ridge regression (opt-in analysis) \\
+Retrieval & Hashed TF--IDF vectors (512-d, L2-normalised), indexed in ChromaDB with a hard metadata pre-filter and lexical-overlap corroboration; deliberately not dense sentence embeddings \\
+Answer generation & Template-assembled from the factor breakdown and retrieved units by default; Gemini over the \emph{same} pre-filtered passages when a key is configured \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsubsection*{Output specification}
 \label{sub:output}
 The system returns exactly one of two shapes: a \emph{scored} response
 $(S, [\ell,h], F, \text{evidence trail})$ where $F$ names each computed
@@ -849,32 +899,82 @@ precise than "never generates without support": no unsupported text is ever
 presented \emph{as} retrieved evidence, and no evidence excluded by the hard
 pre-filter can enter a grounded answer.
 
-\subsection{Underlying models}
-\label{sub:models}
-Table~\ref{tab:models} lists the model or algorithm behind each pipeline
-stage, including opt-in alternatives that were built and measured but are
-not the shipped default.
+\subsection{Statistical validation protocol}
+\label{sub:validation}
+All human-validation and baseline-comparison claims in Section~\ref{sec:results} follow a
+pre-registered discipline: success and failure criteria are stated before a
+result is computed, agreement is checked before validity is reported, and a
+difference between two correlations is only declared when their bootstrap
+confidence intervals do not overlap — a higher point estimate alone is not
+treated as a result. Inter-annotator agreement uses Krippendorff's ordinal
+$\alpha$ \cite{krippendorff2018content} against a pre-registered floor of
+0.60; correlation with human
+judgement uses Spearman's $\rho$ with a percentile bootstrap interval;
+weight-refit generalisation uses leave-one-out cross-validation, and, for a
+continuous model, \emph{nested} leave-one-out cross-validation so that
+regularisation-strength selection does not leak held-out information.
 
-\begin{table}[htbp]
-\caption{Underlying models per pipeline stage}
-\label{tab:models}
-\begin{center}
-\begin{tabular}{@{}p{2.1cm}p{5.2cm}@{}}
-\toprule
-\textbf{Stage} & \textbf{Model / algorithm} \\
-\midrule
-Sentiment & RoBERTa (\texttt{cardiffnlp/twitter-roberta-base-sentiment-latest}) \\
-ABSA & Clause-level baseline reusing the sentiment model; opt-in fine-tuned variant \\
-Fabrication & 5 label-free heuristics combined by \texttt{max()}; opt-in Dawid--Skene label model \\
-Credibility & Shrinkage estimator toward a neutral prior \\
-Sponsorship & Platform-declared flag; transcript spoken-disclosure detector \\
-Weight fitting (research) & Exhaustive simplex grid search; ridge regression (opt-in analysis) \\
-Retrieval & Hashed TF--IDF vectors (512-d, L2-normalised), indexed in ChromaDB with a hard metadata pre-filter and lexical-overlap corroboration; deliberately not dense sentence embeddings \\
-Answer generation & Template-assembled from the factor breakdown and retrieved units by default; Gemini over the \emph{same} pre-filtered passages when a key is configured \\
-\bottomrule
-\end{tabular}
-\end{center}
-\end{table}
+\textbf{What $n$ denotes.} Throughout Section~\ref{sec:results}, $n$ is the number of
+\emph{products} entering a given correlation, never the number of opinion
+units, reviews or annotator ratings. A product enters only if both quantities
+being correlated exist for it, so $n$ varies by row according to what is
+defined, and the reason in each case is a property of the data rather than a
+selection made after seeing results:
+
+\begin{itemize}
+\item $n=60$ is the full annotated set: every product all three annotators
+  rated. Baselines computable from raw evidence alone, such as review count
+  and positive-sentiment share, reach all 60.
+\item $n=58$ is that set minus the two products the refusal gate declined.
+  A refused product has no Trust Score to correlate against, so it cannot
+  enter any correlation involving the composite or its factors. These are
+  not discarded outliers; they are excluded by the system's own published
+  threshold.
+\item $n=48$ applies to the star-rating baseline, which is undefined for the
+  12 products carrying no platform rating.
+\item $n=46$ is the intersection: the products on which \emph{every} baseline
+  in Table~\ref{tab:e6} is simultaneously defined.
+\item Per-factor rows in Table~\ref{tab:perfactor} fall below 58 where a
+  factor is itself uncomputable --- $f_4$ needs at least two sources
+  ($n=41$) and $f_3$ needs YouTube evidence ($n=20$).
+\end{itemize}
+
+\noindent Because a correlation measured on one set of products is not
+directly comparable with one measured on another, Table~\ref{tab:e6} reports
+both each baseline's own support and the common subsample, and treats the
+latter as the comparison of record.
+
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=0.97\textwidth]{figures/fig_workflow.png}}
+\caption{End-to-end scoring pipeline, from live collection to a
+scored or refused response.}
+\label{fig:pipeline}
+\end{figure*}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 3mm,
+  box/.style={draw, rounded corners, align=center, minimum height=0.8cm, font=\scriptsize, fill=black!4},
+  every path/.style={-{Latex}}
+]
+\node[box] (qa) {$Q_{\text{amazon}}$};
+\node[box, right=of qa] (qb) {$Q_{\text{reddit/youtube}}$};
+\node[box, below=8mm of qa, xshift=1.55cm] (draw) {$d_{\text{raw}}=\sqrt{\mathrm{JSD}(Q_a,Q_b)}$};
+\node[box, below=of draw, fill=black!10] (dex) {$d_{\text{excess}}=\max(0,\,d_{\text{raw}}-\text{baseline})$};
+\node[box, below=of dex, fill=black!10] (f4) {$f_4=\exp(-\bar d/D_0)$};
+\draw (qa) -- (draw);
+\draw (qb) -- (draw);
+\draw (draw) -- (dex);
+\draw (dex) -- (f4);
+\end{tikzpicture}
+\caption{Cross-Platform Agreement ($f_4$) computation flow, including the
+measured baseline-calibration correction.}
+\label{fig:f4flow}
+\end{figure}
+
+\section{Explainability and Formal Guarantees}
+\label{sec:system}
 
 \subsection{What kind of explainability, and where it binds}
 \label{sec:xai}
@@ -1041,105 +1141,6 @@ resistant to a specific gaming strategy: a manipulator cannot raise $f_4$ by
 inducing more platforms to disagree, only by inducing less measured
 disagreement, in which case the correction is real.
 
-\subsection{Complete formal specification}
-\label{sub:spec}
-For completeness, the remaining factor and refit mathematics referenced
-above and in Section~\ref{sec:results} are given here in full.
-
-\noindent\emph{Reviewer credibility}, shrunk toward a neutral prior with
-pseudocount $K$:
-\begin{equation}
-c(u) = \frac{n(u)\cdot c_{\text{raw}}(u) + K\cdot c_0}{n(u) + K}, \quad K=5,\ c_0=0.5
-\label{eq:shrink}
-\end{equation}
-aggregated per author with a per-author weight cap $\Omega$ (five times the
-median per-unit weight, so no single author can dominate):
-\begin{equation}
-\omega_a = \min\!\Big(\sum_{u:\,\text{author}(u)=a}\omega(u),\ \Omega\Big)
-\label{eq:omegacap}
-\end{equation}
-\begin{equation}
-f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
-\label{eq:f2}
-\end{equation}
-
-\noindent\emph{Cross-Platform Agreement}, in full: each source's two-bin
-(positive/negative; neutral mass abstains) sentiment share is
-\begin{equation}
-Q_s = \Big(\textstyle\sum_u \omega(u)\,P_u(\text{pos}),\ \sum_u \omega(u)\,P_u(\text{neg})\Big),\ \text{normalised}
-\label{eq:qs}
-\end{equation}
-\noindent with $d_{\text{raw}}(a,b)$ the Jensen--Shannon \emph{distance},
-the square root of the divergence and a true metric \cite{endres2003metric}.
-\begin{equation}
-d_{\text{excess}}(a,b) = \max\!\big(0,\ d_{\text{raw}}(a,b) - \mathrm{baseline}(a,b)\big)
-\label{eq:dexcess}
-\end{equation}
-\begin{equation}
-\bar d = \mathrm{mean}_{(a,b)}\, d_{\text{excess}}(a,b)
-\label{eq:dbar}
-\end{equation}
-
-\noindent\emph{Evidence Sufficiency} saturates with $N_{\text{eff}}$, the
-Kish effective sample size \cite{kish1965survey} of the credible,
-per-unit-weighted set, which discounts a large but unevenly weighted
-evidence base toward the smaller count it behaves like.
-
-\noindent\emph{Temporal Consistency}, computed per source and combined,
-using the finite-size-corrected burstiness statistic of Kim and Jo on
-inter-arrival gaps ($r=$ sd/mean of gaps, $n$ gaps) — the broader literature
-on temporal activity-pattern analysis in social platforms this statistic
-sits within includes interaction models for nodal activity detection in
-temporal social networks \cite{chung2019temporal}:
-\noindent using the finite-size burstiness coefficient $B_n$ of Goh and
-Barab\'{a}si \cite{goh2008burstiness}, computed on inter-arrival times and
-combined with a busiest-window spike-excess term $\sigma \in [0,1]$ into a
-per-source penalty, then averaged across sources by weight:
-\begin{equation}
-\mathrm{penalty}_s = \mathrm{clip}\big(0.6\max(0,B_n) + 0.4\,\sigma,\ 0,\ 1\big)
-\label{eq:penalty}
-\end{equation}
-\begin{equation}
-f_5 = 1 - \frac{\sum_s W_s\cdot \mathrm{penalty}_s}{\sum_s W_s}
-\label{eq:f5}
-\end{equation}
-
-\noindent\emph{The refusal gate}, as an explicit predicate:
-\begin{equation}
-\textsc{Refuse} \iff |C| < N_{\min} \ \lor\ |\{i : f_i \neq \texttt{None}\}| < F_{\min}
-\label{eq:refuse}
-\end{equation}
-
-\noindent\emph{Entropy-derived weighting} (used for the shipped,
-synthetic-data-fit \texttt{DEFAULT\_WEIGHTS}, restricted to $f_1$--$f_5$
-with $f_6$ fixed by rubric to avoid an evidence-volume degeneracy):
-\noindent by the entropy weight method \cite{hwang1981mcdm}, which assigns
-each factor a share proportional to its dispersion across products, so a
-factor that varies little earns little weight.
-
-\noindent\emph{The grid-search weight-refit objective}:
-\begin{equation}
-w^{*} = \arg\max_{w \in \Delta^5,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big)
-\label{eq:gridobj}
-\end{equation}
-evaluated out-of-fold by leave-one-out cross-validation, each product
-scored by the allocation fitted with that product withheld.
-
-\noindent\emph{Ridge regression}, a genuinely different model
-family evaluated by \emph{nested} leave-one-out CV so regularisation
-strength never sees held-out data:
-\noindent by ridge regression \cite{hoerl1970ridge} of the human ratings on
-the factor matrix.
-
-\noindent\emph{Coarse discrimination}, via the Mann--Whitney $U$
-statistic between human-rated top-third ($X$) and bottom-third ($Y$)
-products' Trust Scores:
-\noindent by the Mann--Whitney $U$ test \cite{mann1947test}.
-
-\noindent Every correlation reported in Section~\ref{sec:results} carries a percentile
-bootstrap interval \cite{efron1993bootstrap} taken as the 2.5th and 97.5th
-percentiles of $B=2000$ resampled estimates.
-
 \section{Results and Discussion}
 \label{sec:results}
 
@@ -1255,8 +1256,6 @@ number of high-volume products. The honest reading is that $f_1$ as
 currently defined is partly a proxy for inverse evidence volume, and that
 decoupling it from volume, by normalising per unit rather than per product,
 is the specific follow-up this result calls for.
-
-
 
 \begin{table}[htbp]
 \caption{Per-factor validity against human judgement}
