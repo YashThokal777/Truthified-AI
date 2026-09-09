@@ -462,7 +462,7 @@ not a property of the product.
 score = 100 × ( Σ_i w_i · f_i ) / ( Σ_i w_i ),   over available factors only
 ```
 
-`DEFAULT_WEIGHTS` (f1 0.1215, f2 0.25, f3 0.1215, f4 0.25, f5 0.137, f6
+`DEFAULT_WEIGHTS` (f1 0.1267, f2 0.1267, f3 0.1267, f4 0.25, f5 0.25, f6
 0.12) were fitted on a **synthetic** 300-product corpus, explicitly to
 demonstrate the mechanism and expose an entropy-weighting failure mode (a
 "f6 trap") — never claimed as a result on real data. Whether a real-data
