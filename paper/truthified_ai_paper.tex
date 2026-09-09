@@ -407,15 +407,20 @@ guarantee than a prompt instruction to "ignore unreliable sources."
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[
-  node distance=6mm and 6mm,
-  box/.style={draw, rounded corners, align=center, minimum width=2.55cm, minimum height=0.9cm, font=\scriptsize},
-  cbox/.style={draw, rounded corners, fill=black!8, align=center, minimum width=2.9cm, minimum height=1.0cm, font=\scriptsize}
+  node distance=5mm and 5mm,
+  box/.style={draw, rounded corners, align=center, minimum width=3.5cm,
+              minimum height=0.85cm, font=\scriptsize},
+  cbox/.style={draw, rounded corners, fill=black!8, align=center,
+               minimum width=7.5cm, minimum height=0.95cm, font=\scriptsize}
 ]
-\node[box] (fake) {Fake-review\\classification};
-\node[box, below=of fake] (absa) {Aspect-based\\sentiment analysis};
-\node[box, below=of absa] (xai) {Explainable /\\interval trust scoring};
-\node[box, below=of xai] (rag) {Retrieval-augmented\\generation};
-\node[cbox, right=14mm of absa, yshift=-4mm] (this) {\textbf{This research}:\\evidence-base trust,\\not per-review verdict\\+ calibrated cross-\\platform disagreement\\as signal};
+\node[box] (fake) {Fake-review classification};
+\node[box, right=of fake] (absa) {Aspect-based sentiment analysis};
+\node[box, below=of fake] (xai) {Explainable / interval trust scoring};
+\node[box, below=of absa] (rag) {Retrieval-augmented generation};
+\node[cbox, below=7mm of xai, xshift=1.75cm] (this)
+  {\textbf{This research}: trust at the level of the evidence base rather than
+   a per-review verdict,\\with calibrated cross-platform disagreement treated
+   as signal};
 \draw[-{Latex}] (fake) -- (this);
 \draw[-{Latex}] (absa) -- (this);
 \draw[-{Latex}] (xai) -- (this);
