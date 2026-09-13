@@ -250,3 +250,105 @@ class TestCombinerSelection:
             n = HF.apply_heuristic_fabrication([pre_scored])
             assert n == 0
             assert pre_scored.fabrication_prob == 0.01
+
+
+class TestExaminedAndClearedScoresZero:
+    """
+    REGRESSION, 2026-09-06. The max() combiner used to write a
+    fabrication_prob ONLY when a signal fired, so a unit every signal had
+    examined and cleared was left at None and dropped from f1's average
+    entirely -- making f1 the mean phi of the FLAGGED units alone, not of
+    the examined set Eq. 5 (and docs/methodology.md 3.1) specify. Measured
+    consequence on the real corpus: f1 never exceeded 0.416 on any product.
+
+    The distinction that must survive: cleared (phi = 0.0) is not the same
+    as unexamined (phi stays None).
+    """
+
+    @pytest.fixture(autouse=True)
+    def _restore_combiner(self):
+        prior = HF.HEURISTIC_COMBINER
+        HF.HEURISTIC_COMBINER = "max"
+        yield
+        HF.HEURISTIC_COMBINER = prior
+
+    def test_a_cleared_unit_scores_zero_not_none(self):
+        u = unit(GROUNDED, author_hash="solo", rating=4.0,
+                 sentiment_label="positive")
+        votes = HF._collect_votes([u])[0][1]
+        assert VOTE_FIRED not in votes, "fixture must not trip any signal"
+        assert VOTE_CLEAN in votes, "at least one signal must actually examine it"
+
+        n = HF.apply_heuristic_fabrication([u])
+        assert n == 1
+        assert u.fabrication_prob == 0.0
+
+    def test_a_unit_no_signal_could_examine_stays_none(self):
+        """
+        Absence of evidence is still not evidence of authenticity, so the
+        phi = 0.0 branch must not reach a unit nothing looked at.
+
+        The only such unit is one with no text: signal (a) never abstains
+        (it clusters the whole batch unconditionally), so any unit carrying
+        text is examined by at least one signal by construction. A
+        text-less unit never enters `todo` at all and keeps phi = None,
+        which keeps it out of f1's average.
+        """
+        u = unit("", author_hash="solo", rating=4.0, sentiment_label="positive")
+        n = HF.apply_heuristic_fabrication([u])
+        assert n == 0
+        assert u.fabrication_prob is None
+
+    def test_every_unit_carrying_text_is_examined_by_at_least_one_signal(self):
+        """States the property the test above depends on, so that a future
+        change making signal (a) abstain fails HERE with a clear reason
+        rather than silently turning phi = 0.0 into an assumption."""
+        for u in (unit(SHORT, author_hash="s1"),
+                  unit(GROUNDED, author_hash="s2"),
+                  unit(GENERIC, author_hash="s3")):
+            votes = HF._collect_votes([u])[0][1]
+            assert any(v is not ABSTAIN for v in votes)
+
+    def test_f1_reaches_one_when_every_unit_is_cleared(self):
+        """The end-to-end point of the fix: a product whose evidence no
+        signal objects to must be able to report full authenticity. Before
+        this change f1 returned None here."""
+        from src.trust.factors import f1_authenticity
+
+        # Texts must be genuinely DISSIMILAR: near-identical strings across
+        # accounts are exactly what signal (a) exists to catch, and a
+        # templated fixture would fire it (measured: dup score 0.961).
+        texts = [
+            "battery still holds a full day after three weeks of daily use",
+            "the hinge creaks a little when opening but nothing has loosened",
+            "screen is dimmer outdoors than I hoped, fine indoors though",
+            "shipped in two days, packaging was dented but contents were okay",
+            "paired with my old headset on the first try, no driver needed",
+            "fan noise picks up under load, quiet the rest of the time",
+            "keyboard travel feels shallow compared to the model it replaced",
+            "ran a week of video calls on it without a single dropout",
+            "the finish picks up fingerprints, a cloth sorts it out",
+            "weight is noticeable in a backpack on a long commute",
+            "setup took about ten minutes including the account step",
+            "port placement on the left edge is awkward for my desk layout",
+        ]
+        units = [unit(t, author_hash=f"a{i}", ts=BASE + timedelta(days=3 * i),
+                      rating=4.0, sentiment_label="positive")
+                 for i, t in enumerate(texts)]
+        HF.apply_heuristic_fabrication(units)
+        assert all(u.fabrication_prob == 0.0 for u in units)
+        assert f1_authenticity(units) == 1.0
+
+    def test_a_fired_unit_still_wins_over_a_cleared_one(self):
+        """phi = 0.0 must not mask real suspicion: the flagged unit keeps
+        its score and f1 falls below 1.0."""
+        from src.trust.factors import f1_authenticity
+
+        units = [unit(GROUNDED, author_hash=f"a{i}", rating=4.0,
+                      sentiment_label="positive") for i in range(6)]
+        units.append(unit(GENERIC, author_hash="spam", rating=5.0,
+                          sentiment_label="positive"))
+        HF.apply_heuristic_fabrication(units)
+        assert units[-1].fabrication_prob > 0.0
+        f1 = f1_authenticity(units)
+        assert f1 is not None and 0.0 < f1 < 1.0
