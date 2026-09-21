@@ -44,7 +44,7 @@ failures hide behind an identical 4.6★: a genuinely well-reviewed product,
 and one whose reviews are fabricated, promotional, or arrived in a
 coordinated burst.
 
-**What this paper claims, precisely.** Truthified AI is an **explainable
+**What this research work claims, precisely.** Truthified AI (TRF AI) is an **explainable
 review-evidence assessment system**: it decomposes review evidence into six
 independently-interpretable, independently-measurable dimensions (§3) —
 authenticity, reviewer credibility, sponsorship independence, cross-platform
@@ -120,13 +120,27 @@ one. Both are the direct next steps (§7).
 | YouTube (transcripts) | `youtube-transcript-api` against the public timedtext endpoint (added 2026-09-01 — see §2.2a) | The creator's own spoken review, collected as primary evidence, separately from the audience comments beneath it |
 | Flipkart | Historical research corpus only (`flipkart_opencli.py`), not live | Held out as a planned control condition — see §2.4 for why it could not be used as one |
 
-Every assessment collects **live, on demand** — there is no product catalogue
-and no database in the deployed system. This is a deliberate architectural
-choice (`src/api/main.py`'s own module docstring): a single collection path
-means the CLI, the API, and any future consumer cannot silently compute a
-different answer for the same product, which is exactly the failure mode
-that produced a real divergence bug (50.7 vs. 49.3 for the same product,
-traced to a stale database column) earlier in the project.
+Every assessment collects **live, on demand** — there is no product
+catalogue. This is a deliberate architectural choice (`src/api/main.py`'s own
+module docstring): a single collection path means the CLI, the API, and any
+future consumer cannot silently compute a different answer for the same
+product, which is exactly the failure mode that produced a real divergence
+bug (50.7 vs. 49.3 for the same product, traced to a stale database column)
+earlier in the project.
+
+> **CORRECTION, 2026-09-06.** This paragraph previously read "there is no
+> product catalogue **and no database** in the deployed system." The second
+> half stopped being true on 2026-09-05, when the 24-hour persistent
+> collection cache shipped (`src/db/collection_cache.py`): live-collected
+> units are now written to Postgres (`opinion_units`) and a repeat view of
+> the same product within `LIVE_CACHE_TTL_S` is served from that table
+> instead of re-collecting. `demo.py` carried a dated correction for the
+> equivalent claim at the time; this line was missed and is corrected here.
+> What has **not** changed is the property the paragraph is actually about:
+> there is still exactly one collection-and-scoring path, shared by the CLI,
+> the API and the dashboard — the cache sits inside it
+> (`collection_cache.get_or_refresh`), not beside it, and fails soft to
+> live collection if Postgres is unreachable.
 
 ### 2.2 What counts as an opinion unit
 
@@ -307,10 +321,32 @@ accounts are exempted from signals 2/3/5 (the false-positive-prone ones) but
 **never** from 1 or 4, since both are independently gameable by a resourced
 campaign that specifically relies on nobody checking there.
 
-**A learned alternative, built and measured, not yet deployed.** max()
-cannot use a *clean* vote as evidence — a unit five signals examined and
-cleared scores identically to a unit no signal could examine at all
-(`None`). A Dawid–Skene label model (`label_model.py`) was implemented to
+> **CORRECTION, 2026-09-06 — f1 was averaging over flagged units only.**
+> Until this date `apply_heuristic_fabrication` wrote a `fabrication_prob`
+> **only when a signal fired**. A unit every signal had examined and cleared
+> was left at `None`, and `f1_authenticity` drops `None` units — so f1 was
+> the weighted mean φ of the *flagged* units alone, not of the examined set
+> that §3.1 and the paper's Eq. 5 both specify. It could therefore never
+> approach 1.0 however clean a product was: across the 65-product corpus,
+> **every product where f1 existed at all scored between 0.184 and 0.416**
+> (median 0.252), and f1 was `None` for 39 of 65 products because nothing
+> had fired on them at all. This is the most likely explanation for f1's
+> counter-intuitive **negative** correlation with human judgement
+> (ρ = −0.398, §5.4) — a product only had an f1 when something looked
+> wrong with it.
+>
+> Fixed: a unit at least one signal **examined and cleared** now scores
+> φ = 0.0 and enters the average; a unit no signal could observe still
+> stays `None` and stays out, since absence of evidence of fabrication is
+> not evidence of authenticity. Only the max() path changed — the
+> Dawid–Skene combiner already drew this distinction. Regression tests:
+> `tests/test_heuristic_fabrication.py::TestExaminedAndClearedScoresZero`.
+> Every f1-dependent number below was re-measured after this change.
+
+**A learned alternative, built and measured, not yet deployed.** max() uses
+a clean vote only as a hard zero: any signal clearing a unit sets φ = 0.0
+(see the correction above), which cannot distinguish "one signal cleared it
+and four abstained" from "all five examined it and cleared it". A Dawid–Skene label model (`label_model.py`) was implemented to
 model each signal as a fallible judge with its own learned reliability,
 recovering both a fabrication probability and each signal's reliability
 **without labels**. On synthetic data with known ground truth: **AUC 0.904
@@ -426,7 +462,7 @@ not a property of the product.
 score = 100 × ( Σ_i w_i · f_i ) / ( Σ_i w_i ),   over available factors only
 ```
 
-`DEFAULT_WEIGHTS` (f1 0.1215, f2 0.25, f3 0.1215, f4 0.25, f5 0.137, f6
+`DEFAULT_WEIGHTS` (f1 0.1267, f2 0.1267, f3 0.1267, f4 0.25, f5 0.25, f6
 0.12) were fitted on a **synthetic** 300-product corpus, explicitly to
 demonstrate the mechanism and expose an entropy-weighting failure mode (a
 "f6 trap") — never claimed as a result on real data. Whether a real-data

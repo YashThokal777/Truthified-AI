@@ -1,10 +1,42 @@
 """
-Thin, shared wrapper around the Gemini REST API (generateContent).
+Shared JSON-generation client for every AI-generated feature in this
+project (the review summary, the spec/compatibility fallback, RAG chat
+generation, and the chatbot) -- a system prompt, a user prompt, a JSON
+object back. Lives here once rather than being reimplemented per feature
+and drifting on retries, timeouts, or the JSON-mode config.
 
-Both llm_summary.py (the AI review summary card) and src/rag/retrieve.py
-(chat generation) need the same thing -- a system prompt, a user prompt, and
-a JSON object back -- so it lives here once rather than being reimplemented
-twice and drifting on retries, timeouts, or the JSON-mode config.
+ADDED 2026-09-15: a FALLBACK CHAIN across four providers, requested
+directly after Gemini's free-tier daily quota ran out mid-demo and every
+AI feature silently degraded to its template/no-AI behaviour at once.
+`generate_json` now tries, in order, Gemini -> Groq -> Claude Haiku 4.5 ->
+OpenAI, and returns the first one that produces a valid JSON object. Only
+one needs to be configured for AI features to work at all; more configured
+keys just means more headroom before every feature falls back to its own
+non-AI behaviour (a template answer, a plain review-count summary, the
+listing/review-excerpt fallback in chat, ...) -- see each feature's own
+"NEVER RAISES" contract for what that degraded behaviour looks like.
+
+This module keeps the name `gemini.py` (not `llm.py` or `providers.py`)
+because renaming it would touch every caller's `from src.intelligence.gemini
+import ...` and every test that patches `src.intelligence.<caller>.api_key`/
+`generate_json` (those names are RE-EXPORTED via that import, so tests patch
+them at the CALLER's module, not here) -- purely cosmetic churn for zero
+behaviour change. `api_key()` / `MODEL_NAME` keep their original, narrower
+meaning (Gemini's own key/model) for exactly that reason: nothing outside
+this file needs to change to get the fallback chain, including every
+existing test that mocks `generate_json` wholesale (those tests exercise
+the CALLER's handling of a success/failure, never this module's internals,
+so they are unaffected by what happens inside `generate_json`).
+
+KNOWN LIMITATION: a caller that answered via a backup provider still labels
+its response with Gemini's `MODEL_NAME` (llm_summary.py, product_specs.py,
+rag/chat.py each build that field independently, once, at their own
+call site -- not from anything this module returns). Fixing that requires
+threading provenance out of `generate_json` without breaking its
+"returns exactly the model's parsed JSON, nothing added" contract (pinned
+by tests/test_gemini.py), which is real work than this pass didn't
+attempt. Worth knowing if a review ever traces an "AI review summary --
+gemini-3.5-flash-lite" card back to a run where Gemini actually failed.
 
 `load_env` is reused from src.collect.youtube_loader rather than
 reimplemented: python-dotenv is a declared dependency but nothing calls
@@ -12,17 +44,20 @@ load_dotenv() by default (see that module's docstring, which names
 DATABASE_URL as having "the same problem") -- so a correctly-filled .env
 still produces "key not configured" unless something calls it first.
 
-Raises on failure rather than swallowing it: callers already have their own
-never-crash boundary (the same one every external call in this project uses
--- opencli, the YouTube Data API, the old anthropic client) and want the
-real exception text to report as their own `reason` field.
+Each provider's own call function RAISES on failure rather than swallowing
+it -- callers already have their own never-crash boundary (the same one
+every external call in this project uses -- opencli, the YouTube Data API,
+the old anthropic client) and want the real exception text to report as
+their own `reason` field. `generate_json` itself raises only once every
+provider in the chain has failed, aggregating each one's reason.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from typing import Optional
+import re
+from typing import Callable, Optional
 
 from src.collect.youtube_loader import load_env
 
@@ -41,15 +76,22 @@ _ENDPOINT = (
 # Verified live: a real call to this model normally completes in 1-2s.
 # 30s meant one momentary Gemini-side hiccup could make a single chat
 # message hang for up to half a minute before silently degrading to the
-# template answer -- reproduced live as a 503 that resolved on its own
-# within seconds. 12s is generous headroom over the real success case
-# without making a transient failure that expensive to wait out.
+# template answer, before this module tried anything else -- reproduced
+# live as a 503 that resolved on its own within seconds. 12s is generous
+# headroom over the real success case without making a transient failure
+# that expensive to wait out. The three backup providers below share this
+# same timeout/retry shape -- one HTTP round trip, one retry on a 5xx or a
+# timeout, none on anything else -- for the same reason, not because any of
+# them were separately measured this slow.
 _TIMEOUT_S = 12
 # ONE retry, and only for failures that are plausibly transient (a 5xx from
-# Gemini's own servers, or the request timing out outright) -- never for a
-# 4xx: 429 (quota) won't be fixed by an immediate retry, and retrying a 401/
-# 400 just doubles the wasted time on an error that will recur identically.
+# the provider's own servers, or the request timing out outright) -- never
+# for a 4xx: 429 (quota) won't be fixed by an immediate retry, and retrying
+# a 401/400 just doubles the wasted time on an error that will recur
+# identically -- it should instead fall through to the next provider below.
 _RETRY_DELAY_S = 1.0
+
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 def api_key() -> Optional[str]:
@@ -57,34 +99,41 @@ def api_key() -> Optional[str]:
     return os.environ.get("GEMINI_API_KEY") or None
 
 
-def generate_json(system_prompt: str, user_prompt: str) -> dict:
-    """POST to Gemini, asking for a JSON object back. Raises on any failure
-    (no key, network error, non-2xx, malformed JSON) -- see module docstring
-    for why that's the caller's job to catch, not this function's.
+def _groq_api_key() -> Optional[str]:
+    load_env()
+    return os.environ.get("GROQ_API_KEY") or None
 
-    Retries ONCE, after _RETRY_DELAY_S, on a request timeout or a 5xx
-    response -- see _TIMEOUT_S's own comment for the live 503 this is a
-    direct response to. A 4xx (bad key, quota) is raised immediately: it
-    describes something an instant retry cannot fix.
-    """
+
+def _anthropic_api_key() -> Optional[str]:
+    load_env()
+    return os.environ.get("ANTHROPIC_API_KEY") or None
+
+
+def _openai_api_key() -> Optional[str]:
+    load_env()
+    return os.environ.get("OPENAI_API_KEY") or None
+
+
+def _strip_code_fence(text: str) -> str:
+    """Some models wrap JSON in a ```json ... ``` fence despite being asked
+    not to (seen live from Claude, never from Gemini's JSON mode) -- stripped
+    defensively rather than trusted away by prompt wording alone."""
+    return _CODE_FENCE_RE.sub("", text.strip()).strip()
+
+
+def _post_json_with_retry(url: str, headers: dict, payload: dict) -> dict:
+    """POST -> parsed JSON body, shared by every raw-HTTP provider below
+    (Gemini, Groq, OpenAI -- Claude goes through the `anthropic` SDK
+    instead, which has its own retry handling). One retry, after
+    _RETRY_DELAY_S, on a request timeout or a 5xx response; a 4xx raises
+    immediately -- see _RETRY_DELAY_S's own comment for why."""
     import time
 
     import requests
 
-    key = api_key()
-    if not key:
-        raise RuntimeError("GEMINI_API_KEY is not configured.")
-    payload = {
-        "contents": [{"parts": [{"text": user_prompt}]}],
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
-    headers = {"Content-Type": "application/json", "X-goog-api-key": key}
-
     for attempt in (1, 2):
         try:
-            resp = requests.post(_ENDPOINT, headers=headers, json=payload,
-                                  timeout=_TIMEOUT_S)
+            resp = requests.post(url, headers=headers, json=payload, timeout=_TIMEOUT_S)
         except requests.exceptions.Timeout:
             if attempt == 1:
                 time.sleep(_RETRY_DELAY_S)
@@ -94,5 +143,153 @@ def generate_json(system_prompt: str, user_prompt: str) -> dict:
             time.sleep(_RETRY_DELAY_S)
             continue
         resp.raise_for_status()
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(text)
+        return resp.json()
+    raise AssertionError("unreachable: the loop above always returns or raises")
+
+
+def _call_gemini(system_prompt: str, user_prompt: str) -> dict:
+    """The original, single-provider Gemini call -- unchanged behaviour,
+    just factored out so `generate_json` can try it as one link in the
+    chain. Raises RuntimeError immediately if GEMINI_API_KEY is unset,
+    without any network call (tests/test_gemini.py pins this)."""
+    key = api_key()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+    payload = {
+        "contents": [{"parts": [{"text": user_prompt}]}],
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    headers = {"Content-Type": "application/json", "X-goog-api-key": key}
+    body = _post_json_with_retry(_ENDPOINT, headers, payload)
+    text = body["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(text)
+
+
+# Groq's Chat Completions endpoint is OpenAI-compatible, so no dedicated SDK
+# is needed -- same "talk to the REST API directly" choice this module
+# already made for Gemini. json_object mode is supported by every current
+# Groq-hosted instruct model; llama-3.3-70b-versatile is used for its JSON
+# reliability on a structured-extraction task like this one, not for
+# conversational quality. Verify in Groq's console (console.groq.com) that
+# this model id is still live before relying on it -- hosted model
+# lineups on Groq change on their own schedule, not this project's.
+GROQ_MODEL = "llama-3.3-70b-versatile"
+_GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+
+
+def _call_groq(system_prompt: str, user_prompt: str) -> dict:
+    key = _groq_api_key()
+    if not key:
+        raise RuntimeError("GROQ_API_KEY is not configured.")
+    payload = {
+        "model": GROQ_MODEL,
+        "messages": [{"role": "system", "content": system_prompt},
+                     {"role": "user", "content": user_prompt}],
+        "response_format": {"type": "json_object"},
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    body = _post_json_with_retry(_GROQ_ENDPOINT, headers, payload)
+    text = body["choices"][0]["message"]["content"]
+    return json.loads(_strip_code_fence(text))
+
+
+# Pinned per this session's own environment guidance on the current Haiku
+# id (2026-09-15) -- Claude Haiku 4.5 is the cheapest current Claude model
+# with strong JSON-following behaviour, and `anthropic` is already an
+# installed dependency (see requirements.txt). Uses the plain
+# `client.messages.create` call shape stable across SDK versions, not any
+# newer beta feature (adaptive thinking, structured outputs, effort) --
+# this project's installed SDK version may predate those.
+CLAUDE_MODEL = "claude-haiku-4-5-20251001"
+_CLAUDE_MAX_TOKENS = 2048
+
+
+def _claude_client(key: str):
+    """Its own function so tests can monkeypatch the client instead of
+    reaching into the `anthropic` package -- one fresh client per call,
+    since this is a rarely-used fallback path, not a hot one."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=key)
+
+
+def _call_claude(system_prompt: str, user_prompt: str) -> dict:
+    key = _anthropic_api_key()
+    if not key:
+        raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
+    client = _claude_client(key)
+    response = client.messages.create(
+        model=CLAUDE_MODEL, max_tokens=_CLAUDE_MAX_TOKENS,
+        system=system_prompt + "\n\nRespond with the JSON object only -- no "
+                               "markdown code fence, no text before or after it.",
+        messages=[{"role": "user", "content": user_prompt}],
+    )
+    text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
+    if not text:
+        raise RuntimeError("Claude returned no text content.")
+    return json.loads(_strip_code_fence(text))
+
+
+# Same "no dedicated SDK, plain REST" choice as Groq -- an `openai` package
+# dependency would exist for this one fallback call alone. Verify in
+# platform.openai.com/docs/models that this is still the cheapest current
+# small model before relying on it; OpenAI's small-model lineup has moved
+# on its own schedule independent of this project (this project's own
+# training data predates 2026-09).
+OPENAI_MODEL = "gpt-4o-mini"
+_OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+
+
+def _call_openai(system_prompt: str, user_prompt: str) -> dict:
+    key = _openai_api_key()
+    if not key:
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+    payload = {
+        "model": OPENAI_MODEL,
+        "messages": [{"role": "system", "content": system_prompt},
+                     {"role": "user", "content": user_prompt}],
+        "response_format": {"type": "json_object"},
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    body = _post_json_with_retry(_OPENAI_ENDPOINT, headers, payload)
+    text = body["choices"][0]["message"]["content"]
+    return json.loads(_strip_code_fence(text))
+
+
+# Try order: Gemini first (this project's original, still-free provider),
+# then Groq (also has a meaningful free tier, so a quota-exhausted Gemini
+# doesn't necessarily start costing money), then Claude Haiku (cheap, and
+# the SDK is already installed), then OpenAI last. Reorder this tuple to
+# change the chain -- nothing else references the order.
+_PROVIDERS: tuple[tuple[str, Callable[[str, str], dict]], ...] = (
+    ("Gemini", _call_gemini),
+    ("Groq", _call_groq),
+    ("Claude", _call_claude),
+    ("OpenAI", _call_openai),
+)
+
+
+def generate_json(system_prompt: str, user_prompt: str) -> dict:
+    """
+    Try each provider in `_PROVIDERS`, in order; return the first one that
+    returns a valid JSON object. Every caller's contract is unchanged: the
+    return value IS the model's parsed JSON, nothing added -- so a caller
+    written before this fallback chain existed (checking `parsed.get("x")`
+    directly) needs no changes to benefit from it.
+
+    Raises RuntimeError only once EVERY provider has failed (not configured,
+    or a real call failure) -- its message names each provider and its own
+    reason, so a caller's `except Exception as e: reason = str(e)` still
+    surfaces something a person can act on ("add a GROQ_API_KEY", not just
+    "something went wrong"). A provider that isn't configured costs nothing
+    but the time to check its own env var -- no network call is made for it.
+    """
+    reasons = []
+    for name, call in _PROVIDERS:
+        try:
+            return call(system_prompt, user_prompt)
+        except Exception as e:  # noqa: BLE001 -- try the next provider
+            reasons.append(f"{name}: {type(e).__name__}: {e}")
+    raise RuntimeError("Every AI provider failed or is unconfigured -- "
+                       + " | ".join(reasons))

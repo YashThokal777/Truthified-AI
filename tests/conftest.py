@@ -113,21 +113,62 @@ def _no_live_collection_cache_in_tests():
     collection_cache.get_or_refresh = original
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_web_specs_in_tests(tmp_path_factory):
+    """
+    src/collect/web_specs.py searches Google and opens pages through the
+    OpenCLI browser bridge -- never in tests. Both network entry points
+    return nothing, so the spec chain falls through exactly as a real miss
+    would, and the cache points at a throwaway file, never the real
+    data/web_specs_cache.jsonl. tests/test_web_specs.py monkeypatches these
+    per test to exercise the chain itself.
+    """
+    from src.collect import web_specs
+
+    originals = (web_specs.google_search, web_specs._fetch_page, web_specs.CACHE_PATH)
+    web_specs.google_search = lambda *a, **k: []
+    web_specs._fetch_page = lambda *a, **k: ""
+    web_specs.CACHE_PATH = tmp_path_factory.mktemp("web_specs") / "cache.jsonl"
+    yield
+    web_specs.google_search, web_specs._fetch_page, web_specs.CACHE_PATH = originals
+
+
+@pytest.fixture(autouse=True)
+def _no_persistent_identity_cache_in_tests(tmp_path):
+    """
+    src/resolve/identity_cache.py persists to data/product_identity_cache.jsonl
+    so a later, differently-phrased query can find an earlier mint -- never
+    the real file in tests: this suite mints many ephemeral products with
+    generic, similar-sounding titles ("Test Earbuds", "Test Wireless
+    Earbuds", "Some Product", ...) across many files, and confident
+    fuzzy-matches between UNRELATED tests would make mint_ephemeral_product
+    silently return a stale product_id from a previous test instead of a
+    fresh one -- exactly the kind of cross-contamination every other
+    autouse fixture in this file exists to prevent for its own cache.
+    """
+    from src.resolve import identity_cache
+
+    original = identity_cache.CACHE_PATH
+    identity_cache.CACHE_PATH = tmp_path / "product_identity_cache.jsonl"
+    yield
+    identity_cache.CACHE_PATH = original
+
+
 @pytest.fixture(autouse=True)
 def _clear_assess_cache():
     """
-    src/api/main.py's _ASSESS_CACHE is process-wide (see its own docstring --
-    it exists so one page view's several HTTP requests collect live only
+    src/api/services.py's _ASSESS_CACHE is process-wide (see its own docstring
+    -- it exists so one page view's several HTTP requests collect live only
     once) and this suite runs many tests against the same product_id/title
     pairs with a different monkeypatched collector each time. Without this,
     a later test would silently get an earlier test's canned units back out
     of the cache instead of the ones it just patched in.
     """
     try:
-        from src.api import main as api_main
+        from src.api import services as api_services
     except ImportError:
         yield
         return
-    api_main._ASSESS_CACHE.clear()
+    api_services._ASSESS_CACHE.clear()
     yield
-    api_main._ASSESS_CACHE.clear()
+    api_services._ASSESS_CACHE.clear()

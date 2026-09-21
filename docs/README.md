@@ -2,7 +2,7 @@
 
 Working design docs for the final-year project. The full prose version (problem
 statement, concept explanations, evaluation protocol, SRS) lives in Notion:
-**Truthified AI — Technical Design & Requirements (v1.0)**.
+**Truthified AI (TRF AI) — Technical Design & Requirements (v1.0)**.
 
 These files are the working reference kept in the repo, version-controlled, so the
 maths and the data contracts travel with the code.

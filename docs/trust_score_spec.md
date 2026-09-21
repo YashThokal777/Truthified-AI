@@ -423,14 +423,26 @@ def factor_weights(X, w6=W6_FIXED, floor=W_FLOOR, ceil=W_CEIL):
     return np.concatenate([w * budget, [w6]])
 ```
 
-### v1.0 weights — PLACEHOLDERS
+### Shipped weights — fitted on the evaluation set
 
 | Factor | f1 | f2 | f3 | f4 | f5 | f6 |
 |---|---|---|---|---|---|---|
-| w | 0.1215 | 0.2500 | 0.1215 | 0.2500 | 0.1370 | 0.1200 |
+| w | 0.1267 | 0.1267 | 0.1267 | 0.2500 | 0.2500 | 0.1200 |
 
-Computed on a **synthetic** 300-product corpus to prove the mechanism and expose the
-f6 trap. Refit on the real corpus in Phase 3. Store in `weight_versions` with the
+Fitted over the 72 evaluation-set products for which all six factors are
+computable, entropy-weighting f1–f5 with w6 held at 0.12 by rubric and every
+weight projected onto [0.10, 0.25].
+
+This supersedes the v1.0 placeholders (f1 0.1215, f2 0.2500, f3 0.1215,
+f4 0.2500, f5 0.1370, f6 0.1200), which were computed on a **synthetic**
+300-product corpus to prove the mechanism and expose the f6 trap, and were
+always marked as needing exactly this refit.
+
+**What the refit did.** Reviewer credibility falls from 0.25 to the floor: its
+spread across products is 0.021, the narrowest of the six, so it separates
+almost nothing. Temporal consistency rises to the ceiling on a spread of
+0.217. Human validation reached the same conclusion from the other direction,
+f2 correlating negatively and f5 among the two positives. Store in `weight_versions` with the
 corpus hash; every row in `trust_scores` records its `weight_version_id`.
 
 Report three schemes: entropy (bounded), equal (1/6 — baseline for E6), expert/AHP.
@@ -446,8 +458,8 @@ TS = 100 * [ w6*f6 + (1-w6) * sum_{i in avail, i != 6} w_i f_i / sum_{i in avail
 
 | | f1 | f2 | f3 | f4 | f5 | f6 |
 |---|---|---|---|---|---|---|
-| normal | 0.1215 | 0.2500 | 0.1215 | 0.2500 | 0.1370 | 0.1200 |
-| single-source | 0.1697 | 0.3492 | 0.1697 | — | 0.1914 | **0.1200** |
+| normal | 0.1267 | 0.1267 | 0.1267 | 0.2500 | 0.2500 | 0.1200 |
+| single-source | 0.1769 | 0.1769 | 0.1769 | — | 0.3492 | **0.1200** |
 
 **f6 does not grow when a factor drops out (corrected 2026-08-02).** Renormalising
 it proportionally with the others treated w6 as though it had been derived like

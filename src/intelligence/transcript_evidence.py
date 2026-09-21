@@ -351,9 +351,10 @@ def _author_hash(video_meta: Optional[dict], video_id: str) -> str:
     A creator who reviews six products is one author, and f2's per-author
     shrinkage should see them that way; hashing the video id instead would
     make every video a first-time reviewer. Falls back to the video id only
-    when the video is absent from the metadata cache (387 of 452 videos have
-    a record), which is honest -- an unknown channel is not the same author
-    as another unknown channel.
+    when the video is absent from the metadata cache, which is honest -- an
+    unknown channel is not the same author as another unknown channel. The
+    fallback no longer fires on the evaluation set: all 452 known review
+    videos have a metadata record as of the 2026-09-09 fetch, up from 387.
     """
     channel = (video_meta or {}).get("channel_title")
     basis = f"channel:{channel}" if channel else f"video:{video_id}"

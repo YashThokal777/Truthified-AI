@@ -1,4 +1,4 @@
-# Truthified AI
+# Truthified AI (TRF AI)
 
 Cross-platform review intelligence: an Explainable Trust Score, reported
 with a confidence interval and a per-factor breakdown, computed from Amazon,
@@ -179,11 +179,17 @@ python -m pytest -q          # 1135 tests
   built.
 - **No scheduled/background refresh** — a "Could"-priority requirement,
   descoped.
-- **`SIGMA_CAL` (0.68) and `DEFAULT_WEIGHTS` are fitted, but on a synthetic
-  corpus**, not this project's real data — disclosed as such deliberately,
-  to demonstrate the mechanism and expose an entropy-weighting failure mode
-  (unconstrained fitting allocates 44% of the score to evidence volume
-  alone) rather than as a claimed result. A pre-registered attempt to
+- **`DEFAULT_WEIGHTS` are now fitted on the real evaluation set**, over the
+  72 products for which all six factors are computable. They supersede the
+  v1.0 placeholders, which were fitted on a synthetic corpus to demonstrate
+  the mechanism and expose an entropy-weighting failure mode (unconstrained
+  fitting allocates 44% of the score to evidence volume alone) rather than as
+  a claimed result. The refit drops Reviewer Credibility to the weight floor,
+  its spread across products being 0.021, and lifts Temporal Consistency to
+  the ceiling on 0.217.
+- **`SIGMA_CAL` (0.68) is still a fitted, not validated, basis** — measured on
+  out-of-fold Ott residuals and applied to electronics reviews, the same
+  untested transfer f1 itself carries. A pre-registered attempt to
   refit them on real data (E15, `docs/methodology.md` §6.3) was re-run on
   2026-09-02 against an independently-verified annotation set and
   **passed**: a grid-searched allocation beats the shipped weights under

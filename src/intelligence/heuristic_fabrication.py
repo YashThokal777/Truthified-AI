@@ -578,10 +578,35 @@ def apply_heuristic_fabrication(units: Sequence) -> int:
             return n
 
     n = 0
-    for u, _, scores in rows:
-        clean_scores = [s for s in scores if s is not None]
-        if clean_scores:
-            u.fabrication_prob = max(clean_scores)
+    for u, votes, scores in rows:
+        fired = [s for s in scores if s is not None]
+        if fired:
+            u.fabrication_prob = max(fired)
+            n += 1
+        elif any(v == VOTE_CLEAN for v in votes):
+            # EXAMINED AND CLEARED -> phi = 0.0, not None. FIXED 2026-09-06.
+            #
+            # Until now this branch only ran when a signal FIRED, so a unit
+            # every signal had looked at and cleared was left at None and
+            # dropped from f1's average entirely. f1 therefore averaged phi
+            # over the flagged units ALONE, which is not what it is specified
+            # to compute: Eq. 5 of the paper (and this project's own
+            # docs/methodology.md 3.1) define f1 over the whole examined unit
+            # set. Measured effect of the old behaviour: across the 65-product
+            # corpus, every product where f1 existed at all scored between
+            # 0.184 and 0.416 -- no product could ever look authentic, because
+            # the clean evidence was never in the denominator. That is very
+            # likely what produced f1's counter-intuitive negative correlation
+            # with human judgement (rho = -0.398, Table VI).
+            #
+            # A cleared unit is genuinely different from an unexamined one,
+            # which is why only VOTE_CLEAN qualifies here: if every signal
+            # ABSTAINED, phi stays None and the unit stays out of f1, since
+            # "no signal could look at this" is still not evidence of
+            # authenticity. That is the same distinction _collect_votes
+            # already draws, now actually honoured by the max() combiner --
+            # the "dawid_skene" branch above has always honoured it.
+            u.fabrication_prob = 0.0
             n += 1
     return n
 

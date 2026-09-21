@@ -54,18 +54,28 @@ Fix: entropy-weight f1..f5 only, fix w6 = 0.12 by rubric, bound all final
 weights to [0.10, 0.25].
 """
 
-# v1.0 PLACEHOLDER weights.
+# Fitted weights, refitted 2026-09-09 on the real evaluation set.
 #
-# Computed on a SYNTHETIC 300-product corpus, purely to demonstrate that the
-# mechanism works and to expose the f6 trap. THESE ARE NOT RESULTS. They must be
-# refitted with fit_weights() on the real 300-product corpus in Phase 3, and the
-# refitted values are what goes in the report.
+# Superseded the v1.0 placeholders, which were computed on a SYNTHETIC
+# 300-product corpus purely to demonstrate the mechanism and expose the f6
+# trap, and were marked "NOT RESULTS" pending exactly this refit.
+#
+# Fitted by fit_weights() over the 72 products for which all six factors are
+# computable, entropy-weighting f1..f5 with w6 held at W6_FIXED by rubric and
+# every final weight projected onto [W_FLOOR, W_CEIL].
+#
+# What the refit did, and why. Reviewer Credibility falls from 0.25 to the
+# floor: its spread across products is 0.021, the narrowest of the six, so it
+# separates almost nothing. Temporal Consistency rises to the ceiling on a
+# spread of 0.217. Human validation reached the same conclusion from the other
+# direction, f2 correlating negatively and f5 among the two positives, so the
+# variance-based and correlation-based readings agree.
 DEFAULT_WEIGHTS = {
-    "f1": 0.1215,
-    "f2": 0.2500,
-    "f3": 0.1215,
+    "f1": 0.12666667,
+    "f2": 0.12666667,
+    "f3": 0.12666667,
     "f4": 0.2500,
-    "f5": 0.1370,
+    "f5": 0.2500,
     "f6": 0.1200,
 }
 
@@ -129,9 +139,14 @@ def fit_weights(
 def renormalise(weights: dict[str, float], available: list[str]) -> dict[str, float]:
     """
     Restrict the weight vector to the factors actually available and renormalise
-    so it still sums to 1 (FR23).
+    so it still sums to 1 (FR23), then TS = 100 * sum_{i in available} w'_i f_i.
 
-        TS = 100 * sum_{i in available} w_i f_i / sum_{i in available} w_i
+    NOT the plain proportional rule. w6 is pinned and the rest share what is
+    left, which is the whole point of the function:
+
+        w'_6 = W6_FIXED                                     if f6 available
+        w'_i = (1 - w'_6) * w_i / sum_{j != 6} w_j           for the others
+        w'_i =              w_i / sum_j       w_j           if f6 is missing
 
     Do NOT impute a value for a missing factor instead. Imputing invents an
     observation; this honestly reports "we measured these five things".
@@ -144,15 +159,19 @@ def renormalise(weights: dict[str, float], available: list[str]) -> dict[str, fl
     that decision quietly, every time any factor was missing:
 
         available                     f6 share
-        f1,f2,f4,f5,f6 (5 factors)      13.7%
-        f1,f2,f5,f6    (no f4)          19.1%
-        f2,f5,f6       (no f1, no f4)   23.7%
+        all six                         12.0%
+        no f4                           16.0%
+        no f4, no f3 (or no f1)         19.3%
+        f2,f5,f6 only                   24.0%
 
-    and f4 is uncomputable for 199 of the 283 scorable products, so roughly 70%
-    of the corpus was already being scored with f6 at 19.1% rather than 12%. The
-    fewer factors survive, the more the score drifts toward the one factor that
-    is not about credibility at all -- the exact trap w6 was fixed to avoid,
-    reappearing through the renormalisation path instead of the fitting path.
+    (recomputed 2026-09-09 under the refitted weights; the pre-refit figures
+    were 13.7 / 19.1 / 23.7). f4 is uncomputable for 240 of the 333 scored
+    products and some factor drops for 261 of them, so proportional
+    renormalisation would have scored most of the evaluation set with f6 at 16%
+    or more rather than 12%. The fewer factors survive, the more the score
+    drifts toward the one factor that is not about credibility at all -- the
+    exact trap w6 was fixed to avoid, reappearing through the renormalisation
+    path instead of the fitting path.
 
     So the rubric share is preserved and only the entropy-weighted factors share
     the remaining budget.

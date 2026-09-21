@@ -10,7 +10,7 @@ A recurring theme you'll see everywhere: **this system is honest about what it d
 
 You're about to buy something. Amazon shows 4.6 stars. A YouTube review is glowing (and undisclosed-sponsored). A Reddit thread says the battery is garbage after two months. These three "opinions" are not equally trustworthy, and a single averaged star rating hides that entirely.
 
-Truthified AI collects real opinions about a product from **Amazon.in, Reddit, and YouTube (comments *and* video transcripts)** at the moment you ask, runs them through a pipeline that screens out noise and weighs evidence by how hard it would be to fake, and produces a **Trust Score** — a number that describes *how much you should believe the evidence*, not whether the product is good. If there isn't enough credible evidence, it refuses to give you a number rather than making one up.
+Truthified AI (TRF AI) collects real opinions about a product from **Amazon.in, Reddit, and YouTube (comments *and* video transcripts)** at the moment you ask, runs them through a pipeline that screens out noise and weighs evidence by how hard it would be to fake, and produces a **Trust Score** — a number that describes *how much you should believe the evidence*, not whether the product is good. If there isn't enough credible evidence, it refuses to give you a number rather than making one up.
 
 ---
 

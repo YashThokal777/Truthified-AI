@@ -29,9 +29,15 @@ scikit-learn                     # TF-IDF, isotonic calibration
 pandas                           # Salminen CSV
 
 # --- AI review summary & RAG chat generation ---------------------------------
-# src/intelligence/gemini.py (shared client, called from llm_summary.py and
-# src/rag/retrieve.py) talks to the Gemini REST API directly over `requests`
-# rather than a dedicated SDK; needs GEMINI_API_KEY in .env (not committed).
+# src/intelligence/gemini.py (shared client, called from llm_summary.py,
+# product_specs.py, src/rag/retrieve.py and src/rag/chat.py) is a fallback
+# chain across four providers -- Gemini and two more (Groq, OpenAI) talk to
+# their REST APIs directly over `requests`, no dedicated SDK needed; only
+# Claude Haiku needs one. Only one provider needs a key configured in .env
+# (not committed) for AI features to work: GEMINI_API_KEY, GROQ_API_KEY,
+# ANTHROPIC_API_KEY, OPENAI_API_KEY -- see that module's own docstring for
+# the try order.
+anthropic==0.40.0                # src/intelligence/gemini.py's Claude Haiku fallback
 
 # --- next phase (uncomment as each component lands) -------------------------
 # sentence-transformers==3.3.1   # product identity resolution, RAG embeddings

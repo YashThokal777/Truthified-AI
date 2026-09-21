@@ -38,19 +38,29 @@ from src.trust.score import compute_trust_score, explain
 
 def mint_ephemeral_product(query: str) -> tuple[str, str]:
     """
-    (product_id, title) for a query, in memory only -- never touches disk.
-
-    A pure function of the string: the same query always mints the same id
-    within one process, but two different phrasings of the same product
-    ("sony wh1000xm5" vs "sony wh-1000xm5") mint two different ids. That is
-    an accepted limitation, the same category of imprecision matcher.py's
-    own docstring discusses about fuzzy identity -- except there is no
-    catalogue left to fuzzy-match a second phrasing against at all now, so
-    it is a plain limitation rather than one resolve_query partially covers.
+    (product_id, title) for a query. A pure function of the string ONLY
+    when src.resolve.identity_cache has no confident match for it -- see
+    that module's own docstring for why a second, differently-phrased
+    query for the same product ("Xiaomi poco x5 pro" after "poco x5 pro")
+    now reuses the FIRST query's id instead of minting a second, unrelated
+    one (confirmed live to otherwise land on much worse evidence, not just
+    a redundant re-collection). Below that module's confidence bar, or on
+    any lookup failure, this still mints fresh exactly as before -- e.g.
+    "sony wh1000xm5" vs "sony wh-1000xm5" can still mint two ids if they
+    don't happen to clear it against whatever title is on record.
     """
+    from src.resolve import identity_cache
+
+    existing = identity_cache.find_existing(query)
+    if existing:
+        identity_cache.remember(*existing)  # refresh: keep it eligible while it's in active use
+        return existing
+
     slug = _slugify(query)
     product_id = f"LIVE-{slug[:40]}" if slug else "LIVE-unknown"
-    return product_id, query.strip()
+    title = query.strip()
+    identity_cache.remember(product_id, title)
+    return product_id, title
 
 
 def collect_live_units(product_id: str, title: str, brand: str | None = None

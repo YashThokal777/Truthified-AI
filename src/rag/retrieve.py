@@ -164,6 +164,59 @@ def is_retrievable(unit) -> bool:
 
 EMBED_DIM = 512
 
+# ONE Chroma client for the process, created on first use, and collection
+# deletion DEFERRED until no index is live.
+#
+# THE LEAK. Until 2026-09-09 this module called chromadb.EphemeralClient() per
+# EvidenceIndex and never dropped the collection, and retrieve() builds an
+# EvidenceIndex per question. Collections accumulated for the life of the
+# process: a full evaluation run passed 2.4 GB and slowed as it went, and
+# src/api/main.py reaches the same path once per question asked of the
+# deployed assistant, so it grew with traffic there too.
+#
+# WHY DELETION IS DEFERRED RATHER THAN IMMEDIATE. Deleting a collection while
+# another one is live corrupts chromadb 1.5.9: a later query on the collection
+# that was never touched fails with
+#
+#     InternalError: Error executing plan: Internal error: Error finding id
+#
+# It does not reproduce on two small collections, only once enough of them
+# have been created, which is why an immediate delete looked correct at first.
+# Queueing the name and draining only when the live count is zero means a
+# delete can never run while a query might be in flight. Production is
+# unaffected either way -- retrieve() holds exactly one index, so the count
+# reaches zero at its close() and the collection goes at once.
+_CHROMA_CLIENT = None
+_LIVE_INDEXES = 0
+_PENDING_DROPS: list = []
+
+
+def _client():
+    global _CHROMA_CLIENT
+    if _CHROMA_CLIENT is None:
+        import chromadb
+
+        _CHROMA_CLIENT = chromadb.EphemeralClient()
+    return _CHROMA_CLIENT
+
+
+def _drain_pending() -> None:
+    """
+    Drop every queued collection. Only safe to call with no index live, which
+    is the caller's responsibility and is why this is not called from __del__.
+    """
+    global _PENDING_DROPS
+    if not _PENDING_DROPS or _CHROMA_CLIENT is None:
+        return
+    names, _PENDING_DROPS = _PENDING_DROPS, []
+    for name in names:
+        try:
+            _CHROMA_CLIENT.delete_collection(name)
+        except Exception:  # noqa: BLE001
+            # A collection we cannot drop is a leak, not a failed answer.
+            pass
+
+
 
 class EvidenceIndex:
     """
@@ -189,15 +242,20 @@ class EvidenceIndex:
         n = max(len(self._docs), 1)
         self._idf = {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}
 
+        global _LIVE_INDEXES
         self._col = None
+        self._col_name = None
+        self._closed = False
+        if _LIVE_INDEXES == 0:
+            _drain_pending()
+        _LIVE_INDEXES += 1
         if not self.units:
             return
         try:
-            import chromadb
-
-            client = chromadb.EphemeralClient()
+            client = _client()
+            self._col_name = "evidence_" + uuid.uuid4().hex[:16]
             self._col = client.create_collection(
-                name="evidence_" + uuid.uuid4().hex[:16],
+                name=self._col_name,
                 metadata={"hnsw:space": "cosine"})
             self._col.add(
                 ids=[str(i) for i in range(len(self.units))],
@@ -214,6 +272,56 @@ class EvidenceIndex:
             # Retrieval quality degrading is acceptable; the FILTER degrading is
             # not, and it was already applied above.
             self._col = None
+            self._col_name = None
+
+    def close(self) -> None:
+        """
+        Release this index: queue its collection for deletion and stop using it.
+
+        NOT optional housekeeping. One EvidenceIndex is built per question and
+        a collection left behind keeps its segments alive for the life of the
+        process. See the comment on _PENDING_DROPS for the measurement and for
+        why the actual delete waits until no index is live.
+
+        Safe to call twice, and safe on an index that never got a collection.
+        """
+        global _LIVE_INDEXES
+        if self._closed:
+            return
+        self._closed = True
+        _LIVE_INDEXES = max(0, _LIVE_INDEXES - 1)
+        if self._col_name is not None:
+            _PENDING_DROPS.append(self._col_name)
+        self._col_name = None
+        self._col = None
+        if _LIVE_INDEXES == 0:
+            _drain_pending()
+
+    def __del__(self):
+        # Backstop for a caller that does not use the context manager. It only
+        # ever QUEUES: __del__ runs at arbitrary points, including inside
+        # another chromadb call, and deleting a collection there is exactly the
+        # corruption _PENDING_DROPS exists to avoid. The queue is drained by
+        # the next close() or __init__ that finds nothing live.
+        global _LIVE_INDEXES
+        try:
+            if getattr(self, "_closed", True):
+                return
+            self._closed = True
+            _LIVE_INDEXES = max(0, _LIVE_INDEXES - 1)
+            if getattr(self, "_col_name", None) is not None:
+                _PENDING_DROPS.append(self._col_name)
+            self._col_name = None
+            self._col = None
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
     def _embed(self, doc: Sequence[str]) -> list:
         """Hashed TF-IDF, L2-normalised, so cosine distance is cosine similarity."""
@@ -352,24 +460,24 @@ def retrieve(units: Sequence, question: str, k: int = 5) -> dict:
     real, computed fact about units, but it is not evidence that a unit
     answers an unrelated question.
     """
-    index = EvidenceIndex(units)
-    passages = index.query(question, k=k)
-    if len(passages) < MIN_PASSAGES:
-        words = set(tokenise(question))
-        if words & _NEGATIVE_INTENT_WORDS:
-            passages = index.query_by_sentiment(question, "negative", k=k)
-        elif words & _POSITIVE_INTENT_WORDS:
-            passages = index.query_by_sentiment(question, "positive", k=k)
-    if len(passages) < MIN_PASSAGES:
-        return {"abstained": True,
-                "reason": "No unit in the credible evidence base is close enough "
-                          "to this question to answer it.",
-                "passages": [], "n_searched": len(index.units),
+    with EvidenceIndex(units) as index:
+        passages = index.query(question, k=k)
+        if len(passages) < MIN_PASSAGES:
+            words = set(tokenise(question))
+            if words & _NEGATIVE_INTENT_WORDS:
+                passages = index.query_by_sentiment(question, "negative", k=k)
+            elif words & _POSITIVE_INTENT_WORDS:
+                passages = index.query_by_sentiment(question, "positive", k=k)
+        if len(passages) < MIN_PASSAGES:
+            return {"abstained": True,
+                    "reason": "No unit in the credible evidence base is close enough "
+                              "to this question to answer it.",
+                    "passages": [], "n_searched": len(index.units),
+                    "n_excluded_by_filter": index.n_excluded}
+        return {"abstained": False, "reason": None,
+                "passages": [p.__dict__ for p in passages],
+                "n_searched": len(index.units),
                 "n_excluded_by_filter": index.n_excluded}
-    return {"abstained": False, "reason": None,
-            "passages": [p.__dict__ for p in passages],
-            "n_searched": len(index.units),
-            "n_excluded_by_filter": index.n_excluded}
 
 
 # What each factor is actually saying, in the second person. Used to build the
@@ -564,9 +672,11 @@ def answer(units: Sequence, question: str, assessment: dict, k: int = 4) -> dict
             "n_excluded_by_filter": found["n_excluded_by_filter"],
             "generated": generated is not None,
             "note": (
-                "Generated by Gemini from the quotes cited below -- every quote it "
-                "saw already passed the authenticity filter, and it was instructed "
-                "never to comment on product quality."
+                "Generated by an AI model from the quotes cited below -- every "
+                "quote it saw already passed the authenticity filter, and it was "
+                "instructed never to comment on product quality. (Not necessarily "
+                "Gemini: src/intelligence/gemini.py falls back to other providers "
+                "when Gemini is unavailable.)"
                 if generated_prose else
                 "Retrieval-grounded, not generated: no language model is "
                 "configured. Every sentence above is a number from the "

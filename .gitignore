@@ -25,3 +25,7 @@ models/
 
 # npm workspaces: the frontend has its own .gitignore, this covers the root
 node_modules/
+
+# verification render from generate_concept_figure.py; the shipped figure
+# is paper/figures/fig_concept.png, which is hand-designed
+paper/figures/fig_concept_generated.png

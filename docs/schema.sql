@@ -1,4 +1,4 @@
--- Truthified AI — PostgreSQL schema v1.0
+-- Truthified AI (TRF AI) — PostgreSQL schema v1.0
 -- Principle: raw evidence is immutable; analysis is a separate, versioned,
 -- replaceable layer. Re-running a model must never touch opinion_units.
 

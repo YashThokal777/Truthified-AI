@@ -1,17 +1,16 @@
-// Brutalist mark: a hard-edged shield built from straight facets (no soft
-// strokes, no gradients) with a solid acid-yellow checkmark cut through it --
-// replaces the hand-drawn ink-stroke shield now that the whole UI reads as
-// high-contrast kinetic typography rather than pencil-on-paper.
+// The Truthified mark: a white shield with a check, cut into a near-black
+// rounded square -- app-icon shaped, so it reads the same at 20px in the
+// top bar as it would on a home screen. No gradients, no accent colour:
+// the one accent (system blue) is reserved for things you can press.
 export function ShieldLogo({ size = 28 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 400 400" fill="none"
+    <svg width={size} height={size} viewBox="0 0 28 28" fill="none"
          xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <path d="M200 30L340 90V190C340 280 280 350 200 380C120 350 60 280 60 190V90L200 30Z"
-            fill="#FAFAFA" />
-      <path d="M200 30L340 90V190C340 280 280 350 200 380V30Z"
-            fill="#3F3F46" />
-      <path d="M115 205L175 260L290 130" fill="none" stroke="#DFE104"
-            strokeWidth="34" strokeLinecap="square" strokeLinejoin="miter" />
+      <rect width="28" height="28" rx="7" fill="#1D1D1F" />
+      <path d="M14 5.8L20.2 8.3V13.2C20.2 17.2 17.6 20.4 14 21.6C10.4 20.4 7.8 17.2 7.8 13.2V8.3L14 5.8Z"
+            fill="#FFFFFF" />
+      <path d="M11 13.6L13.1 15.7L17 11.6" stroke="#1D1D1F" strokeWidth="1.9"
+            strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
