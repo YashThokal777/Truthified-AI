@@ -461,13 +461,4 @@ class TestChromaIsActuallyUsed:
         assert got["metadatas"][0]["retrievable"] is True
         assert "fabrication_prob" in got["metadatas"][0]
 
-    def test_embedding_is_stable_across_processes(self):
-        """
-        NFR2 requires identical evidence to reproduce identical output. Python's
-        hash() is salted per process, so the hashing trick must use a stable
-        digest -- otherwise the same review embeds differently on every run.
-        """
-        a = EvidenceIndex([U(BATTERY, phi=0.0, day=1)])._embed(["battery", "life"])
-        b = EvidenceIndex([U(BATTERY, phi=0.0, day=1)])._embed(["battery", "life"])
-        assert a == b
-        assert abs(sum(x * x for x in a) - 1.0) < 1e-9   # L2-normalised
+

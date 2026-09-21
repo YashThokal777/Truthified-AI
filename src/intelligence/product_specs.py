@@ -113,3 +113,96 @@ def generate_spec_answer(product_title: str, brand: Optional[str], question: str
     except Exception as e:  # noqa: BLE001 -- must degrade, never break /ask
         return {"available": False, "reason": f"{type(e).__name__}: {e}",
                 "answer": None, "confidence": None, "model": None}
+
+
+# --------------------------------------------------------------- full spec sheet
+#
+# ADDED 2026-09-14, for the Details tab (src.api.services._product_specs),
+# NOT for /ask -- that route stays evidence-only by design (see
+# src/rag/retrieve.py's own docstring). Details is a separate, always-
+# attempted view: live from the matched Amazon.in listing's own spec table
+# when one exists (src.collect.amazon_in_opencli.fetch_product_details),
+# this function otherwise -- same "labelled, never confused with the
+# evidence-grounded answer" discipline as generate_spec_answer above, just
+# producing a whole grouped sheet instead of one Q&A answer.
+
+_FULL_SPEC_SYSTEM_PROMPT = (
+    "You produce a general spec sheet for a product, using your general "
+    "knowledge only -- you have no live review data and no manufacturer "
+    "datasheet for this specific listing. "
+    "Rules, all mandatory: "
+    "(1) Group specs under short category names appropriate to the product "
+    "(e.g. Display, Battery, Connectivity, Build) -- only categories that "
+    "actually apply to this kind of product. "
+    "(2) Never state an exact numeric spec (battery capacity, weight, port "
+    "count, dimensions) with confidence unless it is extremely well-known "
+    "and stable across the product line -- hedge with 'typically' or "
+    "'this model generally has' otherwise. "
+    "(3) Never comment on whether the product is good value or worth "
+    "buying -- that is not this task. "
+    "(4) If you do not have enough general knowledge of this specific "
+    "product to say anything useful, return an empty groups list rather "
+    "than inventing categories with vague filler. "
+    "Respond with a JSON object and nothing else, with exactly these keys: "
+    '"groups" (a list of {"name": "...", "items": [{"label": "...", '
+    '"value": "..."}]}), "confidence" (one of "high", "medium", "low" -- '
+    "your own honest confidence in the sheet as a whole)."
+)
+
+
+def _build_full_spec_prompt(product_title: str, brand: Optional[str]) -> str:
+    lines = [f"Product: {product_title}"]
+    if brand:
+        lines.append(f"Brand: {brand}")
+    return "\n".join(lines)
+
+
+def _clean_spec_groups(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for g in raw:
+        if not isinstance(g, dict):
+            continue
+        name = g.get("name")
+        items = g.get("items")
+        if not (isinstance(name, str) and name.strip() and isinstance(items, list)):
+            continue
+        clean_items = [
+            {"label": it["label"].strip(), "value": it["value"].strip()}
+            for it in items
+            if isinstance(it, dict) and isinstance(it.get("label"), str)
+            and isinstance(it.get("value"), str)
+            and it["label"].strip() and it["value"].strip()
+        ]
+        if clean_items:
+            out.append({"name": name.strip(), "items": clean_items})
+    return out
+
+
+def generate_full_specs(product_title: str, brand: Optional[str]) -> dict:
+    """
+    Calls Gemini once for a whole grouped spec sheet. Returns {"available",
+    "reason", "groups", "confidence", "model"} -- same one-shape-for-every-
+    outcome contract as generate_spec_answer, and NEVER raises (a missing
+    key, a network failure, or a malformed reply all degrade to
+    {"available": False, ...}).
+    """
+    if not api_key():
+        return {"available": False,
+                "reason": "GEMINI_API_KEY is not configured.",
+                "groups": [], "confidence": None, "model": None}
+
+    prompt = _build_full_spec_prompt(product_title, brand)
+    try:
+        parsed = generate_json(_FULL_SPEC_SYSTEM_PROMPT, prompt)
+        groups = _clean_spec_groups(parsed.get("groups"))
+        confidence = parsed.get("confidence")
+        if confidence not in _VALID_CONFIDENCE:
+            confidence = "low"
+        return {"available": bool(groups),
+                "reason": None if groups else "Model returned no usable specs.",
+                "groups": groups, "confidence": confidence, "model": MODEL_NAME}
+    except Exception as e:  # noqa: BLE001 -- must degrade, never break Details
+        return {"available": False, "reason": f"{type(e).__name__}: {e}",
+                "groups": [], "confidence": None, "model": None}

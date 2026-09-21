@@ -171,33 +171,51 @@ def clause_for(text: str, start: int, end: int) -> str:
     return text
 
 
-def aspects_in(text: str) -> set[str]:
+def _resolve_patterns(patterns: Optional[dict[str, str]]) -> dict[str, re.Pattern]:
+    """The module's default compiled taxonomy when `patterns` is None (the
+    fast path every existing caller still takes), or a freshly compiled
+    dict when a category-specific one is given -- see
+    src.intelligence.aspect_taxonomy, the only place that passes one.
+    Python's own `re` module memoises identical pattern strings, so
+    recompiling the same category's patterns across many units in one
+    apply_absa call costs nothing extra in practice."""
+    if patterns is None:
+        return _ASPECT_RE
+    return {k: re.compile(v, re.I) for k, v in patterns.items()}
+
+
+def aspects_in(text: str, patterns: Optional[dict[str, str]] = None) -> set[str]:
     """Which taxonomy aspects this text mentions at all."""
-    return {a for a, rx in _ASPECT_RE.items() if rx.search(text or "")}
+    rx = _resolve_patterns(patterns)
+    return {a for a, r in rx.items() if r.search(text or "")}
 
 
-def aspect_spans(text: str) -> list[tuple[str, int, int]]:
+def aspect_spans(text: str, patterns: Optional[dict[str, str]] = None) -> list[tuple[str, int, int]]:
     """(aspect, start, end) for every taxonomy match, for clause extraction."""
+    rx = _resolve_patterns(patterns)
     out = []
-    for a, rx in _ASPECT_RE.items():
-        for m in rx.finditer(text or ""):
+    for a, r in rx.items():
+        for m in r.finditer(text or ""):
             out.append((a, m.start(), m.end()))
     return sorted(out, key=lambda t: t[1])
 
 
-def polarities_for_unit(text: str, analyse) -> dict[str, str]:
+def polarities_for_unit(text: str, analyse, patterns: Optional[dict[str, str]] = None) -> dict[str, str]:
     """
     {aspect: polarity} for one unit, using `analyse(list[str]) -> list[dict]`.
 
     `analyse` is injected rather than imported so this is testable without
     loading a transformer, and so the baseline and any trained replacement are
-    interchangeable at the call site.
+    interchangeable at the call site. `patterns` (aspect key -> regex string)
+    picks the taxonomy this text is scored against -- the module's own
+    ASPECT_PATTERNS by default, or a category-specific one from
+    src.intelligence.aspect_taxonomy.
 
     Where an aspect matches several times, the clauses are scored separately and
     the STRONGEST non-neutral verdict wins -- a review that says "battery is
     fine" and later "battery died in a week" is not neutral about the battery.
     """
-    spans = aspect_spans(text)
+    spans = aspect_spans(text, patterns)
     if not spans:
         return {}
     clauses = [clause_for(text, s, e) for _, s, e in spans]
@@ -252,7 +270,8 @@ def _default_analyse(batch: int):
     return analyse
 
 
-def apply_absa(units: Sequence, analyse=None, batch: int = 64) -> int:
+def apply_absa(units: Sequence, analyse=None, batch: int = 64,
+               patterns: Optional[dict[str, str]] = None) -> int:
     """
     Fill `aspect_polarities` on units that do not have one.
 
@@ -262,6 +281,10 @@ def apply_absa(units: Sequence, analyse=None, batch: int = 64) -> int:
 
     `analyse` injected explicitly (tests, absa_model.py's own evaluation)
     always wins; with none given, ABSA_MODEL picks baseline or finetuned.
+    `patterns` picks the aspect taxonomy every unit in this call is scored
+    against (see polarities_for_unit) -- callers score a whole product's
+    units in one apply_absa call, so this is set ONCE per call, from that
+    product's own detected category, not per unit.
     """
     if analyse is None:
         analyse = _default_analyse(batch)
@@ -273,7 +296,7 @@ def apply_absa(units: Sequence, analyse=None, batch: int = 64) -> int:
         text = getattr(u, "text", None)
         if not text:
             continue
-        pol = polarities_for_unit(text, analyse)
+        pol = polarities_for_unit(text, analyse, patterns)
         if not pol:
             continue
         try:

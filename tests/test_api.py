@@ -24,10 +24,11 @@ from unittest.mock import patch
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
-pytest.importorskip("httpx2")
+pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from src.api.main import FACTOR_INFO, VALIDATION, _verdict_for_band, build_app  # noqa: E402
+from src.api.main import build_app  # noqa: E402
+from src.api.services import FACTOR_INFO, VALIDATION, _verdict_for_band  # noqa: E402
 from tests.conftest import fake_units  # noqa: E402
 
 
@@ -309,6 +310,22 @@ class TestProduct:
     PID = "LIVE-test-wireless-earbuds"
     TITLE = "Test Wireless Earbuds"
 
+    def test_the_payload_carries_the_sponsorship_panel(self, client):
+        """
+        The panel is derived, not collected, so it must ship on every
+        assessment -- including one whose units carry no sponsorship signal
+        at all, where its own honest answer is a status rather than silence.
+        See services._sponsorship_transparency for the gating rules.
+        """
+        r = client.get(f"/api/product/{self.PID}", params={"title": self.TITLE})
+        assert r.status_code == 200
+        s = r.json()["sponsorship"]
+        assert s["status"] in {"ok", "below_gate", "no_youtube"}
+        assert isinstance(s["items"], list)
+        # Rates are the factor's to withhold; the block never invents one.
+        if s["status"] != "ok":
+            assert s["matrix"] is None
+
     def test_contributions_sum_to_the_score(self, client):
         """
         FR28. If this drifts, the breakdown shown to an examiner does not add
@@ -446,24 +463,24 @@ class TestAgreementLabel:
     disagreement), not invented separately."""
 
     def test_none_is_not_available(self):
-        from src.api.main import _agreement_label
+        from src.api.services import _agreement_label
 
         assert _agreement_label(None) == "Not available"
 
     def test_at_or_above_mild_disagreement_threshold_is_strong(self):
-        from src.api.main import _agreement_label
+        from src.api.services import _agreement_label
 
         assert _agreement_label(0.66) == "Strong"
         assert _agreement_label(1.0) == "Strong"
 
     def test_between_moderate_and_mild_is_moderate(self):
-        from src.api.main import _agreement_label
+        from src.api.services import _agreement_label
 
         assert _agreement_label(0.46) == "Moderate"
         assert _agreement_label(0.60) == "Moderate"
 
     def test_below_moderate_threshold_is_weak(self):
-        from src.api.main import _agreement_label
+        from src.api.services import _agreement_label
 
         assert _agreement_label(0.45) == "Weak"
         assert _agreement_label(0.0) == "Weak"
@@ -599,13 +616,31 @@ class TestSearch:
         assert body["title"] == "some brand new gadget"
 
     def test_the_same_query_mints_the_same_id(self):
-        """Idempotent within a process, per demo.mint_ephemeral_product's own
-        docstring -- no disk write left to make it idempotent across ones."""
+        """An exact repeat always mints the same id -- trivially true via
+        the slug fallback even before identity_cache's fuzzy match runs."""
         import demo as D
 
         first = D.mint_ephemeral_product("repeat query")
         second = D.mint_ephemeral_product("repeat query")
         assert first == second
+
+    def test_a_differently_phrased_repeat_reuses_the_first_id(self):
+        """The real case this was built for (2026-09-16): a second, more
+        specific search for the same product must not mint a second,
+        unrelated id -- see src.resolve.identity_cache's own docstring for
+        the live-measured similarity numbers behind the 0.82 bar."""
+        import demo as D
+
+        first = D.mint_ephemeral_product("poco x5 pro")
+        second = D.mint_ephemeral_product("X5 Pro 5G (Horizon Blue, 256 GB) (8 GB RAM)")
+        assert second == first
+
+    def test_an_unrelated_query_still_mints_its_own_id(self):
+        import demo as D
+
+        first = D.mint_ephemeral_product("poco x5 pro")
+        other = D.mint_ephemeral_product("Sony WH-1000XM5")
+        assert other[0] != first[0]
 
 
 class TestAiSummary:

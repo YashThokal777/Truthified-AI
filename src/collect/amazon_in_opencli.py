@@ -16,28 +16,44 @@ WHY NO DEDICATED `amazon` ADAPTER
     adapter is hardcoded to `Domain: amazon.com`, with no marketplace/region
     flag to point it at amazon.in.
 
-SEARCH uses generic `opencli web read`; REVIEWS use `opencli browser open`/
-`extract` instead -- TWO DIFFERENT FETCH MECHANISMS, AND HERE IS WHY
-    `web read` works cleanly on amazon.in's SEARCH results page (confirmed
-    live 2026-08-20: a full, clean Markdown dump of a real "boat rockerz 255
-    pro" search). It does NOT work on an individual product or
-    /product-reviews/ page -- confirmed live, same session, same day:
-    `opencli web read --url https://www.amazon.in/product-reviews/B0CKRC958Z
-    --stdout true` fails outright with "Cannot read properties of undefined
-    (reading 'parentNode')", an internal error in opencli's own readability-
-    style extraction, not a real navigation or access problem -- the exact
-    same URL opens and renders completely normally
-    (title "Amazon.in:Customer reviews: boAt Rockerz 255 Pro+...") via the
-    session-based `opencli browser <session> open <url>` +
-    `opencli browser <session> extract` pair used below by
-    `_fetch_reviews_page`. Likely cause: these are large, script-heavy pages
-    (the product page alone is 127K+ characters) that trip up whatever
-    single-pass DOM-to-Markdown heuristic `web read` uses internally; `extract`
-    does not have this problem and returns the full page's Markdown
-    (`--chunk-size 60000` was enough to capture all ~23K chars of a real
-    10-review first page in one call, confirmed live). Search stays on
-    `web read` because it demonstrably works there and is one subprocess
-    call instead of three (open/extract/close).
+EVERYTHING USES `opencli browser open`/`extract` -- `web read` WAS TRIED AND
+DROPPED FOR SEARCH TOO
+    `web read` never worked on an individual product or /product-reviews/
+    page -- confirmed live 2026-08-20: `opencli web read --url
+    https://www.amazon.in/product-reviews/B0CKRC958Z --stdout true` fails
+    outright with "Cannot read properties of undefined (reading
+    'parentNode')", an internal error in opencli's own readability-style
+    extraction, not a real navigation or access problem -- the exact same URL
+    opens and renders completely normally (title "Amazon.in:Customer
+    reviews: boAt Rockerz 255 Pro+...") via the session-based `opencli
+    browser <session> open <url>` + `opencli browser <session> extract` pair
+    used below by `_fetch_reviews_page`.
+
+    Search itself used `web read` for exactly this reason at first --
+    confirmed live 2026-08-20 to return a full, clean Markdown dump of a real
+    "boat rockerz 255 pro" search, one subprocess call instead of three. That
+    stopped being reliable: confirmed live 2026-09-16 against "iphone 17",
+    `web read` on the SAME search URL that still worked fine for other
+    queries came back as the account's own shopping-cart mini-widget (a
+    completely unrelated "Subtotal ... 4 items" panel, none of them phones)
+    with the real result grid left unrendered behind a
+    "来自 iframe: https://www.amazon.in/s?k=iphone+17" marker -- reproduced
+    twice in a row, not a one-off flake. `_fetch_reviews_page`'s session-based
+    open/extract against the identical URL returned the real result grid
+    (iPhone 17, ASIN B0FQFYXCC4, confirmed against the live listing) both
+    times. Likely cause: `web read`'s single-pass extraction is content this
+    account's client-side cart/promo overlays can occasionally win a race
+    against, the same class of DOM-timing problem that broke it for
+    script-heavy product pages a month earlier; the session-based
+    open/extract pair waits for the real page instead of racing it. Search
+    now goes through `_fetch_reviews_page` like everything else in this
+    module -- `_read_page` (the `web read` wrapper) was removed rather than
+    left as unused, dead-but-tempting code for a future caller to reach for.
+
+    One consequence worth knowing: the session-extracted search page's
+    product links are amazon.in-RELATIVE (`/iPhone-17-.../dp/B0FQFYXCC4/...`),
+    not the absolute `https://www.amazon.in/...` links `web read` returned --
+    see _LINK_RE below.
 
 THIS IS A DOCUMENTED ToS DEPARTURE, SAME CATEGORY AS THE OTHER THREE
     OpenCLI (github.com/jackwener/opencli) reaches amazon.in through the
@@ -170,35 +186,6 @@ def _require_opencli() -> None:
         )
 
 
-def _read_page(url: str) -> str:
-    """`opencli web read --url <url> --stdout true` -> the page's raw
-    Markdown, printed directly to stdout. Verified live to work for
-    amazon.in's SEARCH page -- see module docstring for why individual
-    product/review pages use `_fetch_reviews_page` instead."""
-    if _UNSAFE_URL_CHARS.search(url):
-        raise OpenCliError(
-            f"refusing to pass a URL containing a shell metacharacter to "
-            f"opencli (see _UNSAFE_URL_CHARS): {url!r}"
-        )
-    _require_opencli()
-    cmd = [_OPENCLI, "web", "read", "--url", url, "--stdout", "true"]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
-            encoding="utf-8", errors="replace",
-        )
-    except FileNotFoundError as e:
-        raise OpenCliError(f"could not execute {_OPENCLI!r}: {e}")
-    except subprocess.TimeoutExpired:
-        raise OpenCliError(f"opencli timed out after {CLI_TIMEOUT}s: web read {url}")
-    finally:
-        time.sleep(REQUEST_SLEEP)
-
-    if proc.returncode != 0:
-        raise OpenCliError(f"opencli failed (web read {url}): {proc.stderr.strip()[:400]}")
-    return proc.stdout
-
-
 def _browser_cmd(*args: str) -> dict:
     """Run `opencli browser <_SESSION> <args...>` and parse its JSON stdout
     -- unlike `web read`, these subcommands print JSON by default, no
@@ -253,16 +240,23 @@ def _fetch_reviews_page(url: str) -> str:
 
 # --------------------------------------------------------------------- search
 
-# Amazon search-result cards render as `[TITLE](https://www.amazon.in/.../dp/
-# ASIN/...)`, confirmed live -- the ASIN is pulled from the href itself
-# (_asin_from_url) rather than from the card body, since the URL is the one
-# part of a product link every plausible Markdown rendering preserves intact.
+# Amazon search-result cards render as `[TITLE](.../dp/ASIN/...)`, confirmed
+# live -- the ASIN is pulled from the href itself (_asin_from_url) rather
+# than from the card body, since the URL is the one part of a product link
+# every plausible Markdown rendering preserves intact. The href itself is
+# amazon.in-RELATIVE from _fetch_reviews_page's session-based extraction
+# (`/iPhone-17-.../dp/B0FQFYXCC4/...`), unlike the absolute
+# `https://www.amazon.in/...` links the now-removed `web read` path used to
+# return -- see module docstring's 2026-09-16 finding -- so this matches
+# either an absolute amazon.in link or a bare leading-slash path; _ASIN_RE's
+# own `/dp/` or `/gp/product/` requirement is what actually scopes it to a
+# real product link either way.
 # Sponsored cards' links are Amazon's own `/sspa/click?...&url=%2F...%2Fdp%2F
 # ASIN%2F...` redirect wrapper -- URL-ENCODED, so `%2Fdp%2F` never matches
 # _ASIN_RE's literal `/dp/` and sponsored results are skipped as a side
 # effect of that, not a deliberate sponsored-flag check (there is none here,
 # unlike amazon_opencli.py's structured `is_sponsored` field).
-_LINK_RE = re.compile(r"\[([^\]]*)\]\((https://www\.amazon\.in/[^)\s]+)\)")
+_LINK_RE = re.compile(r"\[([^\]]*)\]\(((?:https://www\.amazon\.in)?/[^)\s]+)\)")
 _ASIN_RE = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})(?:[/?]|$)")
 # Search-result titles are Markdown H2 headings ("## boAt Rockerz ..."),
 # confirmed live -- stripped so the relevance gate scores the title text
@@ -281,7 +275,7 @@ def search_amazon_in(query: str) -> list[tuple[str, str]]:
     _LINK_RE in principle, though in practice the image link's alt text
     itself contains a `]` and never matches -- see _LINK_RE's own comment)."""
     url = "https://www.amazon.in/s?k=" + urllib.parse.quote(query)
-    text = _read_page(url)
+    text = _fetch_reviews_page(url)
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
     for label, href in _LINK_RE.findall(text):
@@ -542,6 +536,189 @@ def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], O
         if unit is not None:
             units.append(unit)
     return units, None
+
+
+# ----------------------------------------------------------------- product specs
+#
+# A SEPARATE page from reviews -- Amazon.in's spec table ("Product
+# information") lives only on the listing page itself (/dp/<asin>), never
+# on /product-reviews/<asin>. Added 2026-09-14 so the dashboard's Details
+# tab can show real specs instead of leaving a category the review
+# evidence never mentions (battery mAh, connectivity, ...) with nothing --
+# see src.api.services._product_specs for the fallback this feeds.
+
+def _product_url(asin: str) -> str:
+    return f"https://www.amazon.in/dp/{asin}"
+
+
+# The table renders as repeating (label paragraph, value paragraph) pairs,
+# with a "[GroupName](javascript:void(0))" marker paragraph introducing each
+# sub-group (Item details, Style, Controls, Audio, Connectivity, Design,
+# Measurements, Battery, ...) -- confirmed live 2026-09-14 against a real
+# listing (boAt Airdopes 141, B0F8BVSK21).
+_SPEC_START_RE = re.compile(r"^#\s*Product information\s*$", re.MULTILINE)
+_SPEC_GROUP_RE = re.compile(r"^\[([^\]]{1,40})\]\(javascript:void")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# How far past "# Product information" to scan for pairs -- a character
+# CAP, not the primary stop condition, because a REAL heading ("### Feedback")
+# sits IN BETWEEN the two disconnected regions the spec table actually
+# renders in on this exact page (a "report a lower price" form and a Rufus
+# AI widget interleave with it, a DOM-layout artefact of Amazon's
+# two-column page, not a bug in this extraction) -- stopping at the FIRST
+# heading would silently drop Audio/Connectivity/Design/Measurements/
+# Battery. _SPEC_STOP_HEADINGS below is the real stop condition: headings
+# confirmed live to appear only AFTER every spec group, never between two
+# of them. This window is only the backstop for a listing where none of
+# those headings show up at all.
+_SPEC_WINDOW_CHARS = 10000
+_SPEC_STOP_HEADINGS = re.compile(
+    r"^#{1,6}\s*(what is in the box\??|product videos|compare with similar "
+    r"items|frequently bought together|customer questions|customer reviews|"
+    r"important information|warranty (&|and) support)\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_SPEC_MAX_ITEMS = 60
+_SPEC_EXCLUDE_LABELS = frozenset({"asin"})
+# Paragraphs from the "report a lower price" form that sits between the two
+# spec regions -- rejected as label candidates so the pairing walk isn't
+# thrown off by them (see _SPEC_STOP_HEADINGS above for why the walk must
+# pass through this form rather than stopping before it).
+_SPEC_LABEL_JUNK = (
+    "asterisk", "required", "sign in", "provide feedback", "lower price",
+    "price incl", "price availability", "shipping cost", "date of the price",
+    "store name", "town/city", "state:", "url \\*", "website (online)",
+    "store (offline)",
+)
+
+_ABOUT_START_RE = re.compile(r"^##\s*About this item\s*$", re.MULTILINE)
+_HEADING_RE = re.compile(r"^#{1,6}\s")
+_BULLET_RE = re.compile(r"^-\s+(.*)$")
+_ABOUT_MAX = 6
+
+
+def _clean_spec_value(raw: str) -> str:
+    text = _MD_LINK_RE.sub(r"\1", raw)
+    return " ".join(text.split())
+
+
+def _looks_like_spec_label(para: str) -> bool:
+    if not para or len(para) > 60:
+        return False
+    if para.startswith("#") or para.startswith("["):
+        return False
+    if "javascript:void" in para:
+        return False
+    if not any(c.isalnum() for c in para):
+        # Punctuation-only paragraphs ("* * *", a bare "/" from a date-of-
+        # purchase form field) are never a real spec label.
+        return False
+    low = para.lower()
+    return not any(j in low for j in _SPEC_LABEL_JUNK)
+
+
+def _parse_product_specs(text: str) -> list[dict]:
+    """[{"name": group, "items": [{"label", "value"}, ...]}, ...], in the
+    order groups first appeared. Empty list when the page has no
+    recognisable "Product information" table at all (a listing type this
+    parser has not been verified against) -- the caller treats that as
+    `available: False`, never as zero real groups."""
+    m = _SPEC_START_RE.search(text)
+    if not m:
+        return []
+    window = text[m.end():m.end() + _SPEC_WINDOW_CHARS]
+    stop = _SPEC_STOP_HEADINGS.search(window)
+    if stop:
+        window = window[:stop.start()]
+    paras = [p.strip() for p in re.split(r"\n{2,}", window) if p.strip()]
+
+    groups: dict[str, list[dict]] = {}
+    order: list[str] = []
+    current = "General"
+    n_items = 0
+    i = 0
+    while i < len(paras) and n_items < _SPEC_MAX_ITEMS:
+        para = paras[i]
+        gm = _SPEC_GROUP_RE.match(para)
+        if gm:
+            current = gm.group(1).strip()
+            i += 1
+            continue
+        if not _looks_like_spec_label(para):
+            i += 1
+            continue
+        if i + 1 >= len(paras):
+            break
+        value_para = paras[i + 1]
+        if (not value_para or _SPEC_GROUP_RE.match(value_para)
+                or "javascript:void" in value_para):
+            # No real value follows -- an orphan label (or two labels in a
+            # row), not a pair. Advance one paragraph only, so value_para is
+            # reconsidered as the next potential label/group marker rather
+            # than silently consumed as this one's value.
+            i += 1
+            continue
+        if para.lower() not in _SPEC_EXCLUDE_LABELS:
+            value = _clean_spec_value(value_para)
+            if value:
+                groups.setdefault(current, [])
+                if current not in order:
+                    order.append(current)
+                groups[current].append({"label": para, "value": value})
+                n_items += 1
+        i += 2
+
+    return [{"name": name, "items": groups[name]} for name in order if groups[name]]
+
+
+def _parse_about_bullets(text: str) -> list[str]:
+    """Up to _ABOUT_MAX bullet points from Amazon's own "About this item"
+    list -- short, reviewer-independent highlights, useful even when the
+    full spec table below doesn't parse for this listing type."""
+    m = _ABOUT_START_RE.search(text)
+    if not m:
+        return []
+    window = text[m.end():m.end() + 3000]
+    end = _HEADING_RE.search(window[1:])
+    if end:
+        window = window[:end.start() + 1]
+    bullets = []
+    for line in window.splitlines():
+        bm = _BULLET_RE.match(line.strip())
+        if bm:
+            bullets.append(_clean_spec_value(bm.group(1)))
+    return bullets[:_ABOUT_MAX]
+
+
+def fetch_product_details(asin: str) -> dict:
+    """
+    Live spec sheet for one ASIN's Amazon.in listing page.
+
+    Reuses `_fetch_reviews_page`'s open/extract/close mechanism (it only
+    ever cared about the URL it was given, never specifically about
+    reviews) against /dp/<asin> instead of /product-reviews/<asin> -- the
+    spec table lives only on the listing page itself.
+
+    Never raises: {"available": False, "reason": ...} on any OpenCLI
+    failure or on a page with no parseable spec table, matching every
+    other external-call contract in this project (see product_specs.py,
+    llm_summary.py).
+    """
+    url = _product_url(asin)
+    try:
+        text = _fetch_reviews_page(url)
+    except OpenCliError as e:
+        return {"available": False, "reason": str(e), "groups": [], "about": [],
+                "asin": asin, "source_url": url}
+    if not text:
+        return {"available": False, "reason": "Empty page.", "groups": [], "about": [],
+                "asin": asin, "source_url": url}
+    groups = _parse_product_specs(text)
+    about = _parse_about_bullets(text)
+    if not groups and not about:
+        return {"available": False, "reason": "No parseable spec table on this listing.",
+                "groups": [], "about": [], "asin": asin, "source_url": url}
+    return {"available": True, "reason": None, "groups": groups, "about": about,
+            "asin": asin, "source_url": url}
 
 
 # --------------------------------------------------------------------- progress / provenance
