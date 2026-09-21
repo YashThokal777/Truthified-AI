@@ -21,7 +21,7 @@ them — see `docs/methodology.md` §2.2a; 71 of 452 known review videos have
 been fetched so far (rate-limit-bounded), so this is not yet reflected
 in the historical corpus's own numbers. All six factors, the FastAPI
 backend, the React dashboard, and a retrieval-augmented evidence assistant.
-**1135 tests pass.**
+**1293 tests pass.**
 
 **⚠ RETRACTED, 2026-08-29, then genuinely REPEATED, 2026-09-02.** The
 original human-validation numbers below (α = 0.648, the refusal-gate
@@ -106,6 +106,10 @@ Tables are created automatically the first time you run `src/db/load.py`.
 DATABASE_URL     = Postgres connection string, as above
 YOUTUBE_API_KEY  = Google Cloud Console -> YouTube Data API v3 (instant, free)
 APIFY_TOKEN      = only needed to rebuild the standalone reddit_apify.py corpus
+GEMINI_API_KEY   = AI summary, evidence chat and the spec fallback. Optional and
+                   one of a fallback chain: GROQ_API_KEY, ANTHROPIC_API_KEY or
+                   OPENAI_API_KEY also work (src/intelligence/gemini.py). With none
+                   set the score still works; the AI text features say so.
 REDDIT_*         = not needed for the live path (see below); the sanctioned
                    Reddit API's read-only script access has no same-day
                    approval path (see reddit_research_proposal.md)
@@ -151,6 +155,13 @@ python -m uvicorn src.api.main:app --port 8000   # terminal 1
 npm run dev                                      # terminal 2, from project root
 ```
 
+What the dashboard shows for a product, all from real collected evidence:
+score with confidence interval and factor breakdown; sentiment by feature;
+where sources disagree; an arrival timeline and burst statistics (each source
+on its own row, never pooled); who paid for YouTube reviews (YouTube's flag vs
+what creators said); how fresh the collection is; phone specs from GSMArena;
+and a chat grounded in the collected reviews.
+
 See [`RUN_DASHBOARD.md`](RUN_DASHBOARD.md) for the fallback path if the
 frontend fails mid-demo (the API alone is a complete demonstration) and for
 which products best show off which factors.
@@ -158,7 +169,7 @@ which products best show off which factors.
 ### Tests
 
 ```bash
-python -m pytest -q          # 1135 tests
+python -m pytest -q          # 1293 tests
 ```
 
 ## What's out of scope, and why
