@@ -172,3 +172,71 @@ class TestApplyCredibility:
         units = [_unit(source="youtube")]
         credibility.apply_credibility(units)
         assert units[0].author_credibility == pytest.approx(CRED_PRIOR)
+
+
+DETAILED = "Battery lasted about 9 hours after 2 weeks of daily use, better than my old pair."
+
+
+@pytest.fixture
+def v2(monkeypatch):
+    monkeypatch.setattr(credibility, "CREDIBILITY_MODEL", "v2")
+
+
+class TestV2:
+    """Opt-in v2: unshrunk value, confidence-weighted vote (E21)."""
+
+    def test_v1_is_still_the_default(self):
+        # The frozen held-out protocol (data/annotation_heldout) forbids any
+        # factor change until E19 runs -- v2 must stay opt-in until then.
+        assert credibility.CREDIBILITY_MODEL == "v1"
+
+    def test_no_signal_means_no_vote_not_a_prior(self, v2):
+        u = _unit(source="youtube_transcript", text="")
+        credibility.apply_credibility([u])
+        assert u.author_credibility is None
+        assert u.author_credibility_confidence is None
+
+    def test_blind_authors_do_not_move_f2(self, v2):
+        from src.trust import factors as F
+        known = [_unit(author_hash=f"k{i}", verified_purchase=True, helpful_vote=i,
+                       text=DETAILED) for i in range(3)]
+        blind = [_unit(author_hash=f"z{i}", source="youtube_transcript", text="")
+                 for i in range(5)]
+        credibility.apply_credibility(known)
+        alone = F.f2_reviewer_credibility(known)
+        mixed = known + blind
+        credibility.apply_credibility(mixed)
+        assert F.f2_reviewer_credibility(mixed) == pytest.approx(alone)
+        credibility.apply_credibility(blind)
+        assert F.f2_reviewer_credibility(blind) is None
+
+    def test_confidence_scales_the_vote(self, v2):
+        assert credibility.confidence(0) == 0.0
+        assert credibility.confidence(2) == pytest.approx(0.5)
+        assert credibility.confidence(3) > credibility.confidence(1)
+
+    def test_every_platform_can_reach_the_top(self, v2):
+        for source in ("flipkart", "reddit"):
+            u = _unit(source=source, text=DETAILED)
+            credibility.apply_credibility([u])
+            assert u.author_credibility == pytest.approx(1.0)
+
+    def test_value_is_not_shrunk(self, v2):
+        u = _unit(source="flipkart", text=DETAILED)
+        credibility.apply_credibility([u])
+        # v1 would pull a one-signal author most of the way back to 0.5
+        assert u.author_credibility == pytest.approx(1.0)
+        assert u.author_credibility_confidence == pytest.approx(1 / 3)
+
+    def test_tied_zero_helpful_votes_sit_mid_scale(self):
+        zero = credibility.ecdf_mid("amazon_helpful_vote", 0)
+        assert 0.2 < zero < 0.6  # the typical case, not evidence against
+        assert credibility.ecdf_mid("amazon_helpful_vote", 5) > zero
+
+    def test_switching_back_to_v1_clears_confidence(self, monkeypatch):
+        u = _unit(verified_purchase=True, rating=4.0, text=DETAILED)
+        monkeypatch.setattr(credibility, "CREDIBILITY_MODEL", "v2")
+        credibility.apply_credibility([u])
+        monkeypatch.setattr(credibility, "CREDIBILITY_MODEL", "v1")
+        credibility.apply_credibility([u])
+        assert u.author_credibility_confidence is None

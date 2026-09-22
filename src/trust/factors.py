@@ -203,9 +203,17 @@ def f2_reviewer_credibility(credible: Sequence) -> Optional[float]:
 
         omega_a = min(sum_{u: author(u)=a} omega(u), cap)
         f2      = sum_a omega_a * c_a / sum_a omega_a
+
+    Under credibility.py's opt-in v2, c_a is NOT shrunk toward the prior;
+    instead each author's vote is scaled by a confidence k_a = n/(n+M), so an
+    author we know little about has little voting power rather than a score
+    dragged to 0.5:
+
+        f2 = sum_a k_a * omega_a * c_a / sum_a k_a * omega_a
     """
     by_author: dict[str, float] = defaultdict(float)
     cred: dict[str, float] = {}
+    conf: dict[str, float] = {}
     unit_weights: list[float] = []
     for u in credible:
         c = getattr(u, "author_credibility", None)
@@ -215,6 +223,9 @@ def f2_reviewer_credibility(credible: Sequence) -> Optional[float]:
         by_author[u.author_hash] += w
         unit_weights.append(w)
         cred[u.author_hash] = c
+        k = getattr(u, "author_credibility_confidence", None)
+        if k is not None:
+            conf[u.author_hash] = k
     if not by_author:
         return None
 
@@ -227,6 +238,8 @@ def f2_reviewer_credibility(credible: Sequence) -> Optional[float]:
     # Reads as: no single author may count for more than 5 typical units.
     cap = OMEGA_CAP_MULTIPLE * statistics.median(unit_weights)
     capped = {a: min(w, cap) for a, w in by_author.items()}
+    if conf:
+        capped = {a: w * conf.get(a, 0.0) for a, w in capped.items()}
     total = sum(capped.values())
     if total == 0:
         return None

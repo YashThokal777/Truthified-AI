@@ -127,6 +127,9 @@ class OpinionUnit:
     # only promo_prob is wired to credible_subset. None = never established.
     video_sponsored: Optional[bool] = None
     author_credibility: Optional[float] = None  # c(u), after shrinkage
+    # credibility.py v2 only: how much voting power c(u) gets in f2, in place
+    # of shrinking c(u) itself. None under v1 -- f2 then pools exactly as before.
+    author_credibility_confidence: Optional[float] = None
     shap_top: Optional[list] = None  # top-5 attributions for the phi judgement
 
     # --- source == "youtube_transcript" only ---------------------------------
