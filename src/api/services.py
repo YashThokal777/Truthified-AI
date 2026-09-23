@@ -141,15 +141,16 @@ FACTOR_INFO = {
 # dict here that could drift from it. Nothing else imported the old
 # standalone ASPECT_LABELS (confirmed before the move).
 
-# absa.py's own measured ceiling (see that module's docstring): the baseline
-# clause-level model scores 0.506 accuracy on mixed-polarity SemEval
-# sentences -- barely above the 3-class chance rate of 0.33. Attached to
-# every aspect the UI shows, not left as a fact only this file's authors know.
+# The ABSA model's measured accuracy (absa.py's ABSA_MODEL comment; E22,
+# src/eval/e22_absa_deberta.py, official SemEval-2014 laptop test gold).
+# Attached to every aspect the UI shows, not left as a fact only this file's
+# authors know. If ABSA_MODEL is switched back to "baseline", this text is
+# wrong -- the baseline's figures are 0.784 overall / 0.510 mixed.
 ASPECT_CAVEAT = (
-    "Clause-level baseline, not a trained aspect model: 0.506 accuracy on "
-    "mixed-polarity sentences (SemEval, in-domain). This describes what the "
-    "EVIDENCE says about an aspect, not a verdict on the product's quality "
-    "in that aspect."
+    "Aspect model (DeBERTa-v3 ABSA): 0.818 accuracy overall and 0.680 on "
+    "mixed-polarity sentences (SemEval-2014 laptop test set). This describes "
+    "what the EVIDENCE says about an aspect, not a verdict on the product's "
+    "quality in that aspect."
 )
 
 # Same fact as ASPECT_CAVEAT, minus the accuracy figure and "SemEval" --

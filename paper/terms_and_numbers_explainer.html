@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TRF AI — Glossary of Terms and Numbers</title>
+<style>
+  @page { size: A4; margin: 20mm 18mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1c1c1e;
+    line-height: 1.55;
+    font-size: 13.5px;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 26px;
+    margin: 0 0 2px 0;
+    color: #111;
+  }
+  .subtitle {
+    color: #6b6b70;
+    font-size: 14px;
+    margin: 0 0 22px 0;
+  }
+  h2 {
+    font-size: 17px;
+    margin: 28px 0 10px 0;
+    padding-bottom: 6px;
+    border-bottom: 2px solid #2b6cb0;
+    color: #111;
+  }
+  h3 {
+    font-size: 14.5px;
+    margin: 18px 0 8px 0;
+    color: #1a1a1a;
+  }
+  p { margin: 8px 0; }
+  .intro {
+    background: #f4f7fb;
+    border-left: 4px solid #2b6cb0;
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0 18px 0;
+    font-size: 12.5px;
+  }
+  th {
+    text-align: left;
+    background: #eef2f7;
+    color: #2b2b2f;
+    padding: 7px 10px;
+    border-bottom: 2px solid #c9d3de;
+    font-weight: 600;
+  }
+  td {
+    padding: 7px 10px;
+    border-bottom: 1px solid #e6e9ee;
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: 1px solid #c9d3de; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .term-list { padding-left: 0; list-style: none; margin: 10px 0; }
+  .term-list li {
+    margin-bottom: 10px;
+    padding-left: 14px;
+    border-left: 3px solid #dbe2ea;
+  }
+  .term-list b { color: #111; }
+  .note {
+    background: #fff8ec;
+    border-left: 4px solid #d69e2e;
+    padding: 10px 14px;
+    border-radius: 4px;
+    font-size: 13px;
+    margin: 8px 0 18px 0;
+  }
+  .good { color: #1a7f37; font-weight: 600; }
+  .bad { color: #cf222e; font-weight: 600; }
+  .neutral { color: #6b6b70; }
+  .section-num { color: #2b6cb0; }
+  footer {
+    margin-top: 30px;
+    padding-top: 12px;
+    border-top: 1px solid #e2e6ea;
+    color: #8a8a90;
+    font-size: 11px;
+  }
+  .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>TRF AI — Glossary of Terms and Numbers</h1>
+<p class="subtitle">A plain-English companion to the research paper</p>
+
+<div class="intro">
+This is a reading aid for <em>"TRF AI: A Cross-Platform, Explainable Review
+Trust-Assessment System."</em> It explains every technical term and every
+number that appears in the paper, in plain language, without changing what
+the paper claims. Where a result is weak or unresolved, this document says
+so plainly — the same way the paper does.
+</div>
+
+<h2>1. What TRF AI actually does</h2>
+<p>TRF AI looks at reviews for one product across several platforms (Amazon,
+Reddit, YouTube, and — in the historical dataset only — Flipkart) and turns
+them into a single <b>Trust Score</b> from 0–100, together with a confidence
+interval and a breakdown showing exactly which of six factors drove the
+number. Instead of just averaging star ratings, it tries to answer a harder
+question: <em>how much should you actually trust this evidence?</em></p>
+
+<h2>2. Glossary of terms</h2>
+
+<h3>The six trust factors</h3>
+<p>Every Trust Score is built from six independent 0–1 scores. If a factor
+can't be computed for a product (not enough evidence of that type), it is
+simply left out and the rest are re-weighted — never guessed.</p>
+<table class="avoid-break">
+<tr><th style="width:8%">Factor</th><th style="width:22%">Plain name</th><th>What it actually measures</th></tr>
+<tr><td>f₁</td><td><b>Authenticity</b></td><td>How much of the evidence is believed genuine (not fabricated/fake). Computed by a fabrication-suspicion detector on every review.</td></tr>
+<tr><td>f₂</td><td><b>Reviewer Credibility</b></td><td>How reliable the people behind the reviews are, weighted per author so no single reviewer can dominate the score.</td></tr>
+<tr><td>f₃</td><td><b>Sponsorship Independence</b></td><td>Whether the evidence is free of paid promotion. Only usable on YouTube, since sponsorship there is self-declared by the creator.</td></tr>
+<tr><td>f₄</td><td><b>Cross-Platform Agreement (CPA)</b></td><td>Whether independent platforms (e.g. Amazon vs. Reddit) actually agree about the product, after correcting for the fact that different platforms attract different kinds of reviewers to begin with.</td></tr>
+<tr><td>f₅</td><td><b>Temporal Consistency</b></td><td>Whether reviews arrived naturally over time, or in suspicious bursts that suggest a coordinated campaign.</td></tr>
+<tr><td>f₆</td><td><b>Evidence Sufficiency</b></td><td>Whether there is simply <em>enough</em> credible evidence to trust the score at all.</td></tr>
+</table>
+
+<h3>Core mechanics</h3>
+<ul class="term-list">
+<li><b>Trust Score (TS)</b> — The final 0–100 number: a weighted average of whichever of the six factors could be computed, scaled by 100.</li>
+<li><b>Credible subset</b> — The reviews left after fabricated-looking ones are filtered out. Factors f₂–f₆ are computed only on this subset; f₁ (Authenticity) is deliberately computed on <em>everything</em>, since filtering fakes before measuring fakes would rig the answer.</li>
+<li><b>Refusal gate</b> — A hard rule: if there are fewer than 20 credible reviews, or fewer than 3 of the six factors can even be computed, TRF AI refuses to issue a score at all rather than show an unreliable one. In the evaluation set this fired for 7 of 340 products.</li>
+<li><b>Renormalisation</b> — When a factor is missing, its weight is redistributed proportionally among the remaining factors (with f₆ handled specially), so the score always stays mathematically between 0 and 100 no matter how many factors are missing.</li>
+<li><b>Entropy weighting</b> — The method used to decide how much each of the six factors should count toward the final score, based on how much each factor actually varies across real products.</li>
+<li><b>Jensen–Shannon distance</b> — A mathematical way of measuring how different two probability distributions are (here: how differently two platforms feel about the same product). Used to build Cross-Platform Agreement.</li>
+<li><b>Expected Calibration Error (ECE)</b> — How well a model's confidence matches its actual accuracy. Lower is better; 0 would mean perfectly honest confidence.</li>
+</ul>
+
+<h3>Evaluation and statistics terms</h3>
+<ul class="term-list">
+<li><b>Spearman correlation (ρ)</b> — A number from −1 to +1 measuring whether two rankings move together. +1 = perfect agreement, 0 = no relationship, −1 = perfectly opposite. This is the paper's main yardstick for "does this score track what humans actually think?"</li>
+<li><b>95% confidence interval (CI)</b> — A range expected to contain the true correlation 95% of the time, given the sample size available. A <em>wide</em> interval means the sample was small and the number is uncertain, not that the method is wrong.</li>
+<li><b>Bootstrap interval</b> — A CI built by resampling the same data thousands of times (B=2,000 here) and seeing how much the answer moves around, rather than assuming a textbook formula applies.</li>
+<li><b>Excludes zero</b> — Shorthand for "the whole confidence interval is on one side of zero," i.e. the result is statistically real, not just noise. A CI that <em>includes</em> zero means the result could plausibly be nothing at all.</li>
+<li><b>Inter-annotator agreement (α)</b> — How much three independent human raters agreed with each other before their ratings were trusted as "ground truth." The paper's floor for accepting this at all was 0.60; it measured 0.892.</li>
+<li><b>Ablation</b> — Removing or isolating one piece of a system to see how much it alone contributes, used here to test each of the six factors individually.</li>
+<li><b>Leave-one-out cross-validation (LOO-CV)</b> — A way of testing a fitted model by leaving one data point out, training on everything else, and checking the model still predicts the left-out point well — repeated for every point. Used to check the fitted factor weights aren't just memorising the sample.</li>
+<li><b>Ridge regression</b> — A regression method that shrinks its coefficients to avoid overfitting a small dataset, used here as an alternative way of finding factor weights.</li>
+<li><b>Nonparametric rank-sum test</b> — A statistical test that checks whether one group of products (top-rated by humans) really does score differently from another group (bottom-rated), without assuming the data follows a bell curve.</li>
+<li><b>AUC (Area Under the Curve)</b> — A 0–1 score for how well a classifier tells two classes apart. 0.5 = random guessing, 1.0 = perfect.</li>
+</ul>
+
+<h2>3. Key numbers explained</h2>
+
+<h3>The shipped factor weights</h3>
+<table class="avoid-break">
+<tr><th></th><th>f₁</th><th>f₂</th><th>f₃</th><th>f₄</th><th>f₅</th><th>f₆</th></tr>
+<tr><td>Weight</td><td>0.1267</td><td>0.1267</td><td>0.1267</td><td>0.2500</td><td>0.2500</td><td>0.1200</td></tr>
+</table>
+<p><em>Meaning:</em> Cross-Platform Agreement and Temporal Consistency each carry the most weight (25% apiece); Evidence Sufficiency is deliberately capped at 12% so a product can't score well purely by having a lot of reviews.</p>
+
+<h3>Headline validation result</h3>
+<table class="avoid-break">
+<tr><th>Number</th><th>Value</th></tr>
+<tr><td>Trust Score vs. human judgement (ρ)</td><td class="num good">+0.422</td></tr>
+<tr><td>95% CI</td><td class="num">[+0.178, +0.619]</td></tr>
+<tr><td>Sample size</td><td class="num">n = 58 products</td></tr>
+</table>
+<p>This is the paper's central, honestly-reported result: the Trust Score does
+track human judgement of trustworthiness, but the relationship is moderate
+and the interval is wide because only 58–60 products were independently
+rated by humans.</p>
+
+<h3>Trust Score vs. simpler alternatives</h3>
+<table class="avoid-break">
+<tr><th>Approach</th><th class="num">n</th><th class="num">ρ</th><th>95% CI</th></tr>
+<tr><td><b>Trust Score</b></td><td class="num">58</td><td class="num good">+0.422</td><td>[+0.178, +0.619]</td></tr>
+<tr><td>Average star rating</td><td class="num">48</td><td class="num neutral">+0.169</td><td>[−0.149, +0.478]</td></tr>
+<tr><td>Review count alone</td><td class="num">58</td><td class="num">+0.615</td><td>[+0.418, +0.772]</td></tr>
+<tr><td>Evidence Sufficiency (f₆) alone</td><td class="num">58</td><td class="num">+0.713</td><td>[+0.558, +0.832]</td></tr>
+</table>
+<div class="note"><b>Plain-English reading:</b> the Trust Score is not shown
+to beat the star rating (their intervals overlap), and two much simpler
+measures — just counting reviews, or using f₆ alone — actually score
+<em>higher</em> in this sample. The paper reports this as its least
+flattering finding, at equal prominence to the positive results, rather
+than hiding it. Its argument for the composite score rests on
+explainability and the refusal gate, not on beating these baselines
+outright.</div>
+
+<h3>Per-factor validity (does each factor track human judgement?)</h3>
+<table class="avoid-break">
+<tr><th>Factor</th><th class="num">n</th><th class="num">ρ</th><th>95% CI</th></tr>
+<tr><td>f₆ Evidence Sufficiency</td><td class="num">58</td><td class="num good">+0.713</td><td>[+0.558,+0.832] excludes zero</td></tr>
+<tr><td>f₅ Temporal Consistency</td><td class="num">58</td><td class="num good">+0.476</td><td>[+0.244,+0.671] excludes zero</td></tr>
+<tr><td>f₃ Sponsorship Independence</td><td class="num">27</td><td class="num neutral">+0.102</td><td>[−0.013,+0.278] borderline</td></tr>
+<tr><td>f₄ Cross-Platform Agreement</td><td class="num">41</td><td class="num neutral">+0.043</td><td>[−0.241,+0.307] includes zero</td></tr>
+<tr><td>f₂ Reviewer Credibility</td><td class="num neutral">58</td><td class="num neutral">−0.227</td><td>[−0.485,+0.064] includes zero</td></tr>
+<tr><td>f₁ Authenticity</td><td class="num">58</td><td class="num bad">−0.421</td><td>[−0.620,−0.183] excludes zero</td></tr>
+</table>
+<div class="note"><b>Plain-English reading:</b> three factors (f₆, f₅, f₁)
+show a statistically real relationship with human judgement. Two of those
+three are positive, as expected. But f₁ (Authenticity) is <em>negative</em>
+— products flagged as having more authentic-looking reviews were rated
+<em>less</em> trustworthy by humans in this sample. This is reported as a
+genuine, full-coverage finding worth investigating, not swept under the
+rug. f₄ (Cross-Platform Agreement, the paper's central methodological
+idea) shows no measurable relationship at this sample size, and is
+honestly labelled unresolved rather than validated.</div>
+
+<h3>Reading the confidence-interval brackets, factor by factor</h3>
+<p>Each bracket <code>[low, high]</code> in the table above is the <b>95%
+confidence interval</b> around that factor's correlation with human
+judgement — the range the true number probably falls in, given that only
+27–58 products were tested. <b>"Excludes zero"</b> means both ends of the
+range have the same sign, i.e. a real effect. <b>"Includes zero"</b> means
+the range crosses zero, i.e. the result could plausibly be nothing at all.</p>
+<table class="avoid-break">
+<tr><th style="width:20%">Interval</th><th style="width:16%">Verdict</th><th>What it means</th></tr>
+<tr><td>[+0.558, +0.832]</td><td class="good">excludes zero</td><td><b>f₆ Evidence Sufficiency.</b> Even in the worst case, this factor is solidly positive. Strongest, most trustworthy result.</td></tr>
+<tr><td>[+0.244, +0.671]</td><td class="good">excludes zero</td><td><b>f₅ Temporal Consistency.</b> Also genuinely positive, though the range is wider — less precise, still real.</td></tr>
+<tr><td>[−0.013, +0.278]</td><td class="neutral">borderline</td><td><b>f₃ Sponsorship Independence.</b> The range almost touches zero on the low end. Leans positive but can't be called definitive — could be a weak real effect or could be noise.</td></tr>
+<tr><td>[−0.241, +0.307]</td><td class="neutral">includes zero</td><td><b>f₄ Cross-Platform Agreement.</b> Straddles zero substantially. This factor shows no proven relationship to human trust yet — could be positive, negative, or nothing.</td></tr>
+<tr><td>[−0.485, +0.064]</td><td class="neutral">includes zero</td><td><b>f₂ Reviewer Credibility.</b> Also straddles zero, leaning negative but not confirmed either way.</td></tr>
+<tr><td>[−0.620, −0.183]</td><td class="bad">excludes zero</td><td><b>f₁ Authenticity.</b> Solidly on the negative side — this is the one flagged as a real, surprising finding: products with "more authentic-looking" reviews were rated less trustworthy by humans.</td></tr>
+</table>
+<div class="note"><b>In one line:</b> only f₆, f₅, and f₁ are statistically
+proven effects (their intervals don't cross zero) — f₆ and f₅ in the
+expected direction, f₁ unexpectedly backwards. f₄, f₂, and f₃ are
+unresolved; the data so far can't rule out "no effect at all" for them.</div>
+
+<h3>Significance tests on the factor weights</h3>
+<table class="avoid-break">
+<tr><th style="width:26%">Test</th><th style="width:26%">Result</th><th>What it checks</th></tr>
+<tr><td>Exhaustive grid search</td><td>out-of-fold ρ=+0.762 vs. +0.477 baseline</td><td>Is there a better weight allocation than the one shipped? Yes — and the same allocation wins on every leave-one-out fold, an unusually clean result.</td></tr>
+<tr><td>Nested ridge regression</td><td>out-of-fold ρ=+0.726 vs. +0.528 baseline</td><td>A second, independent method for finding better weights, cross-checked so it can't just be memorising the data.</td></tr>
+<tr><td>Rank-sum tercile test</td><td>p=0.0001</td><td>Are human-rated top-third and bottom-third products actually distinguishable by their Trust Scores? Yes, decisively.</td></tr>
+</table>
+<p>All three agree a better weight allocation than the one currently shipped
+exists in the data. The paper is explicit that <em>finding</em> this is
+separate from <em>deploying</em> it — that remains a future decision.</p>
+
+<h3>Other headline parameters</h3>
+<table class="avoid-break">
+<tr><th>Parameter</th><th class="num">Value</th><th>Meaning</th></tr>
+<tr><td>Sentiment classifier accuracy</td><td class="num">0.9402</td><td>measured on 17,466 labelled examples</td></tr>
+<tr><td>Sentiment ECE</td><td class="num">0.0117</td><td>very well-calibrated confidence (lower is better)</td></tr>
+<tr><td>Fabrication AUC, in-domain</td><td class="num">0.905</td><td>works well on the dataset it was trained for</td></tr>
+<tr><td>Fabrication AUC, cross-domain</td><td class="num bad">0.508</td><td>≈ random guessing on this project's own data — why the fabrication classifier is disabled in production</td></tr>
+<tr><td>Aspect-based sentiment accuracy</td><td class="num">0.818</td><td>DeBERTa-v3, official SemEval-2014 laptop test set; 0.680 on mixed-opinion sentences (was 0.510)</td></tr>
+<tr><td>Inter-annotator agreement (α)</td><td class="num good">0.892</td><td>vs. a pre-registered floor of 0.60</td></tr>
+</table>
+
+<h3>Cross-Platform Agreement calibration</h3>
+<table class="avoid-break">
+<tr><td>Median f₄ before baseline correction</td><td class="num">0.684</td></tr>
+<tr><td>Median f₄ after baseline correction</td><td class="num">0.895</td></tr>
+<tr><td>Rank-order preserved</td><td class="num">ρ = 0.98</td></tr>
+</table>
+<p><em>Meaning:</em> correcting for the fact that different platforms
+naturally attract more positive or negative posters (not just genuine
+disagreement) shifts every product's score up, while barely reordering
+products relative to each other. This is a real, working calibration
+effect — even though, per the table above, f₄ itself doesn't yet show a
+measurable link to human judgement at this sample size.</p>
+
+<h3>Scale of the data</h3>
+<table class="avoid-break">
+<tr><th>Pool</th><th>Size</th><th>Note</th></tr>
+<tr><td>Static historical evaluation set</td><td>340 products, 72,720 opinion units</td><td>backs every offline result in the paper</td></tr>
+<tr><td>&nbsp;&nbsp;Amazon</td><td>51,760 units, 272 products</td><td>bulk of the evaluation set</td></tr>
+<tr><td>&nbsp;&nbsp;YouTube comments</td><td>10,727 units, 251 products</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;Reddit</td><td>2,989 units, 50 products</td><td>overlaps Amazon on 41 products</td></tr>
+<tr><td>&nbsp;&nbsp;Flipkart</td><td>7,209 units, 13 products</td><td>no product overlap with Amazon, so unusable for CPA</td></tr>
+<tr><td>&nbsp;&nbsp;YouTube transcripts</td><td>35 units, 34 products</td><td></td></tr>
+<tr><td>Human-validation study</td><td>58–60 products, 3 annotators</td><td>the source of every ρ figure above</td></tr>
+</table>
+
+<h3>Retrieval-augmented evidence assistant (chatbot)</h3>
+<table class="avoid-break">
+<tr><td>Units excluded by the hard pre-filter</td><td class="num">3,740 of 72,720 (5.1%)</td></tr>
+<tr><td>Excluded units reaching an answer (filter on)</td><td class="num good">0 of 6,496 questions</td></tr>
+<tr><td>Excluded units reaching an answer (filter off)</td><td class="num">7.3% of questions — proves the filter matters</td></tr>
+<tr><td>False-abstention rate</td><td class="num">1.1%</td></tr>
+<tr><td>Correct abstention on unanswerable questions</td><td class="num">34.7%</td></tr>
+</table>
+
+<h2>4. What the results mean, in one paragraph</h2>
+<div class="intro">
+TRF AI's Trust Score is a real, working, explainable system whose bottom
+line is <em>honestly mixed</em>: it correlates with human trust judgement
+in a way unlikely to be chance (ρ=+0.422, CI excludes zero), but it has not
+yet been shown to outperform far simpler baselines like raw review counts,
+its central Cross-Platform Agreement idea has no measured effect yet, and
+one factor (Authenticity) works in the opposite direction from what was
+expected. Three independent statistical tests agree a better weighting of
+the same six factors already exists in the data. None of this is hidden —
+the paper reports every one of these numbers at the same level of
+prominence as its positive results.
+</div>
+
+<footer>TRF AI — companion glossary, generated from the current research paper draft.</footer>
+
+</body>
+</html>

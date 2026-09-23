@@ -45,8 +45,8 @@ sanctioned Data API — see `docs/methodology.md` §2.3 for why); and YouTube, i
 two distinct forms — audience comments, and, since 2026-09-01, the creator's
 own spoken review transcript, collected as primary evidence and weighted
 separately from the comments beneath it. Each unit is analysed by sentiment
-analysis, **aspect-based sentiment analysis** yielding clause-level
-attribute polarity, a label-free fabrication-suspicion detector, reviewer
+analysis, **aspect-based sentiment analysis** yielding per-aspect
+polarity from an aspect-conditioned DeBERTa-v3 model, a label-free fabrication-suspicion detector, reviewer
 credibility assessment, and sponsorship detection scoped to YouTube (Amazon's
 incentivised-review population having been removed by platform policy in
 2016) — compared against both the platform's own paid-promotion flag and,
@@ -94,13 +94,18 @@ containing chance — and was **permanently disabled** as a result, replaced
 by five label-free heuristic signals
 combined by `max()`, with a Dawid–Skene label-model alternative built and
 measured (AUC 0.904 vs. 0.700 on synthetic ground truth with known labels)
-but not yet the default. Aspect-based sentiment, evaluated against
-SemEval-2014's published laptop-review data (not this project's own labels),
-scores 0.7586 overall / 0.5385 on the hard mixed-polarity case with the
-existing document-sentiment model reused clause-by-clause; a fine-tuning
-attempt reached 0.7770 / 0.6026 but the improvement over the baseline did not
-clear a pre-registered significance test (paired sign test, p = 0.227) and
-ships as an opt-in, not the default. The f4 platform-baseline calibration is
+but not yet the default. Aspect-based sentiment uses an aspect-conditioned
+DeBERTa-v3 model (`yangheng/deberta-v3-base-absa-v1.1`) that reads each
+(sentence, aspect) pair, replacing the earlier clause-level baseline (the
+document-sentiment model applied to a regex-cut clause). On the official
+SemEval-2014 laptop test set (638 aspect terms from electronics reviews,
+unseen in training by every model compared; not this project's own labels) it
+scores **0.818 accuracy** against the baseline's 0.784, and **0.680 against
+0.510** on the hard mixed-polarity case, a gain that clears a paired exact
+sign test (31 vs. 14 wins, p = 0.016). The overall gain does not (p = 0.078).
+Macro-F1 is 0.768, below the 0.81 target, and the neutral class is the weak
+point (F1 0.600). A fine-tuned RoBERTa variant (0.781 / 0.570) was also measured
+and not adopted. The f4 platform-baseline calibration is
 shown to remove a measured ~0.10 mean gap between platforms while leaving
 real product-level correlation intact (Pearson 0.365 before calibration,
 Spearman ρ = 0.98 between calibrated and uncalibrated rankings). **Whether
@@ -174,8 +179,9 @@ Sentiment classification achieves 0.9402 accuracy at 0.0117 calibration
 error. The original supervised fake-review classifier failed cross-domain
 transfer, replicated on 100 human-labelled units (ROC-AUC 0.508, CI
 containing chance), and was permanently disabled
-in favour of label-free heuristics. ABSA is benchmarked against published
-SemEval-2014 data. The f4 cross-platform baseline gap (~0.10) is measured and
+in favour of label-free heuristics. ABSA (DeBERTa-v3) reaches 0.818 accuracy
+on the official SemEval-2014 laptop test set, and 0.680 on mixed-polarity
+sentences against a clause-level baseline's 0.510 (p = 0.016). The f4 cross-platform baseline gap (~0.10) is measured and
 calibrated out while preserving real product-level signal. An earlier
 60-product, 3-annotator validation was retracted on 2026-08-29 for
 unverifiable annotator independence (identical justifications across all
@@ -387,7 +393,8 @@ classification
 target (n = 17,466), calibration being the binding constraint because downstream
 factors consume probabilities rather than labels; fake-review detection targets
 F1 ≥ 0.93 in-domain, with cross-domain degradation on human-authored deception
-measured and reported rather than concealed; aspect extraction targets F1 ≥ 0.81 and
+measured and reported rather than concealed; aspect-level sentiment targets F1 ≥ 0.81
+(measured: 0.818 accuracy, 0.768 macro-F1 on the SemEval-2014 laptop test set) and
 product identity resolution precision ≥ 0.85. Composite validity is the headline result:
 Trust Scores are compared against blind trustworthiness ratings from three
 independent annotators across 60 deliberately varied products, targeting

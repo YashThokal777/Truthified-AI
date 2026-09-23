@@ -62,7 +62,7 @@ original retraction — see there for its own current status).
 | f5 Temporal Consistency | Live — per-source basis, corrected zero point |
 | f6 Evidence Sufficiency | Live |
 | Sentiment | Measured: 0.9402 accuracy, 0.0117 ECE (n=17,466) |
-| ABSA | Built and wired; clause-level baseline (0.5385 on mixed-polarity sentences, in production). A fine-tuned alternative (`src/intelligence/absa_model.py`) was trained and measured on the same held-out split — 0.603 point estimate, but a paired sign test over the 11 disagreements does not clear p<0.05 (p=0.227) at this n. Left as an opt-in (`ABSA_MODEL`), not the default: a favourable point estimate on a comparison that doesn't clear significance is not a win, the same rule E6 applies to the Trust Score itself |
+| ABSA | Aspect-conditioned DeBERTa-v3 (`yangheng/deberta-v3-base-absa-v1.1`, `src/intelligence/absa_deberta.py`), the default. Official SemEval-2014 laptop test set (638 aspects): **0.818 accuracy**, 0.768 macro-F1, **0.680 on mixed-polarity sentences** vs. 0.510 for the old clause-level baseline (paired sign test p=0.016; overall gain p=0.078, not significant). Neutral is the weak class (F1 0.600). Weights live in `data/models/deberta_absa/` (not in git); if missing, it falls back to the clause baseline. See E22, `src/eval/e22_absa_deberta.py` |
 | Identity resolution | Built (`src/resolve/`) — drives name lookup in the demo and API |
 | Evidence assistant (RAG) | Built — ChromaDB + hard metadata pre-filter + abstention, `src/rag/` |
 | Dashboard | Built — FastAPI (`src/api/`) + React/Vite (`frontend/`) |

@@ -9,6 +9,8 @@ huggingface_hub==0.27.0
 # instead (that module documents the block observed at ~40 consecutive fetches).
 youtube-transcript-api==1.2.4
 transformers==4.47.1
+sentencepiece==0.2.2   # DeBERTa-v3 ABSA tokenizer (src/intelligence/absa_deberta.py)
+protobuf==7.35.1
 torch==2.6.0
 
 # --- numerics (trust score, entropy weighting, bootstrap) -------------------

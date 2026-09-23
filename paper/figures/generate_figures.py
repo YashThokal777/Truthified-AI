@@ -252,20 +252,75 @@ def fig_sentiment_fabrication():
 
 
 def fig_absa_finetuning():
-    """ABSA baseline vs. fine-tuned, benchmarked on SemEval-2014, §3.8."""
-    labels = ["Overall\n(baseline)", "Overall\n(fine-tuned)",
-              "Mixed-polarity\n(baseline)", "Mixed-polarity\n(fine-tuned)"]
-    values = [0.7586, 0.7770, 0.5385, 0.6026]
-    colors = ["#4C72B0", "#C44E52", "#4C72B0", "#C44E52"]
-    fig, ax = plt.subplots(figsize=(4.6, 3.2))
-    bars = ax.bar(labels, values, color=colors)
-    ax.set_ylabel("Accuracy (SemEval-2014 laptop clauses)")
+    """ABSA models on the official SemEval-2014 laptop test set (E22,
+    data/eval/e22_absa_deberta.json): clause-level baseline, fine-tuned
+    RoBERTa, and the aspect-conditioned DeBERTa-v3 now shipped."""
+    import numpy as np
+
+    groups = ["Overall", "Mixed-polarity"]
+    models = [("Baseline (clause)", [0.7837, 0.5100], "#4C72B0"),
+              ("Fine-tuned RoBERTa", [0.7806, 0.5700], "#8172B2"),
+              ("DeBERTa-v3 ABSA", [0.8182, 0.6800], "#C44E52")]
+    x = np.arange(len(groups))
+    w = 0.26
+    fig, ax = plt.subplots(figsize=(4.8, 3.2))
+    for i, (name, vals, col) in enumerate(models):
+        bars = ax.bar(x + (i - 1) * w, vals, w, label=name, color=col)
+        for b, v in zip(bars, vals):
+            ax.text(b.get_x() + b.get_width() / 2, v + 0.015, f"{v:.3f}", ha="center", fontsize=7)
+    ax.set_xticks(x)
+    ax.set_xticklabels(groups)
+    ax.set_ylabel("Accuracy (SemEval-2014 laptop test)")
     ax.set_ylim(0, 1.0)
-    for b, v in zip(bars, values):
-        ax.text(b.get_x() + b.get_width() / 2, v + 0.02, f"{v:.4f}", ha="center", fontsize=8)
-    ax.set_title("ABSA fine-tuning (+6.4 pt mixed-polarity,\nsign test p=0.227 — shipped as opt-in)")
+    ax.legend(frameon=False, fontsize=7, loc="upper right")
+    ax.set_title("ABSA on electronics reviews (n=638; mixed n=100)\n"
+                 "DeBERTa vs baseline, mixed: sign test p=0.016", fontsize=9)
     fig.tight_layout()
     fig.savefig(f"{OUT}/fig7_absa_finetuning.png")
+    plt.close(fig)
+
+
+def fig_eight_parameters():
+    """Six headline evaluation parameters, gathered from across the paper
+    into one comparison. Two panels, split 2026-09-17 on reviewer
+    feedback: Panel A is the five higher-is-better metrics on a shared
+    0-1 scale with a chance/midpoint line at 0.5; Panel B is calibration
+    error (ECE) alone, where LOWER is better, on its own scale with no
+    chance line -- plotting it against the same 0.5 axis as the
+    higher-is-better metrics was misleading. The fabrication-AUC bars
+    were dropped the same day: Authenticity is scored by label-free
+    heuristics, not a trained classifier, so there is no cross-domain AUC
+    to report."""
+    labels_a = ["Sentiment\naccuracy", "ABSA accuracy\n(SemEval-14 laptop)",
+                "Inter-annotator\nagreement ($\\alpha$)",
+                "Trust Score vs.\nhuman judg. ($\\rho$)", "Weight-refit\nout-of-fold ($\\rho$)"]
+    values_a = [0.9402, 0.818, 0.892, 0.422, 0.762]
+    colors_a = ["#55A868", "#4C72B0", "#55A868", "#DD8452", "#DD8452"]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.6),
+                                    gridspec_kw={"width_ratios": [5, 1]})
+    bars = ax1.bar(labels_a, values_a, color=colors_a, width=0.55)
+    ax1.axhline(0.5, color="black", linewidth=0.8, linestyle="--",
+                label="chance / midpoint (0.5)")
+    ax1.set_ylabel("Value (0-1 scale, higher is better)")
+    ax1.set_ylim(0, 1.08)
+    ax1.legend(frameon=False, fontsize=7, loc="upper right")
+    for b, v in zip(bars, values_a):
+        ax1.text(b.get_x() + b.get_width() / 2, v + 0.025, f"{v:.3f}", ha="center", fontsize=7.5)
+    plt.setp(ax1.get_xticklabels(), fontsize=7, rotation=20, ha="right")
+    ax1.set_title("(a) Higher is better")
+
+    ece = 0.0117
+    ax2.bar(["Sentiment\nECE"], [ece], color="#8172B2", width=0.5)
+    ax2.set_ylabel("ECE (lower is better)")
+    ax2.set_ylim(0, max(ece * 3, 0.03))
+    ax2.text(0, ece + ece * 0.15, f"{ece:.4f}", ha="center", fontsize=7.5)
+    plt.setp(ax2.get_xticklabels(), fontsize=7)
+    ax2.set_title("(b) Lower is better")
+
+    fig.suptitle("Six headline evaluation parameters", y=1.02)
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig8_eight_parameters.png", bbox_inches="tight")
     plt.close(fig)
 
 
@@ -277,4 +332,5 @@ if __name__ == "__main__":
     fig_tercile_discrimination()
     fig_sentiment_fabrication()
     fig_absa_finetuning()
+    fig_eight_parameters()
     print("done")

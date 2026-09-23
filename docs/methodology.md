@@ -81,7 +81,7 @@ currently be honestly supported. Five things are now established:
 3. **Component-level validation against independent, external ground
    truth**: the sentiment classifier scores 0.9402 accuracy / 0.0117
    calibration error against weak labels (§3.8's baseline), the ABSA model
-   is benchmarked against SemEval-2014's published laptop-review data (§3.8),
+   is benchmarked against the official SemEval-2014 laptop test set (§3.8),
    and the fabrication classifier's cross-domain transfer was tested against
    Ott et al.'s independently published deception corpus (§3.1) — none of
    these depend on this project's own annotators.
@@ -506,15 +506,46 @@ Evaluated on the identical held-out split:
 
 A real point-estimate improvement (+6.4 points). **A paired exact sign test
 over the 11 disagreements between the two models on those 78 clauses:
-p = 0.227** — does not clear significance. Out-of-domain contrast
-(restaurants, 3,602 clauses, genuinely different domain): baseline 0.7557,
-fine-tuned 0.7599 — no evidence of catastrophic forgetting, but also no
-transfer benefit, which is expected for a model fine-tuned on laptop-specific
-clauses. **The fine-tuned model is shipped as an opt-in
-(`ABSA_MODEL = "finetuned"`), not the default** — a favourable point
+p = 0.227** — does not clear significance. It was kept selectable
+(`ABSA_MODEL = "finetuned"`), not made the default — a favourable point
 estimate on a comparison that does not clear significance is treated as a
 promising direction, not a result, the same standard §6.3 applies to the
 weight refit.
+
+**E22: an aspect-conditioned model, on the official test set (the shipped
+default since 2026-09-23).** Both models above are sentence-level sentiment
+models fed a regex-cut clause; the aspect itself is never an input, so a
+sentence with no contrastive conjunction ("great screen, awful battery") gives
+both aspects one polarity. `yangheng/deberta-v3-base-absa-v1.1` reads the
+(sentence, aspect) pair instead, with no clause cutting
+(`src/intelligence/absa_deberta.py`).
+
+Its model card states it was trained on SemEval-2014 *training* data (test
+sets excluded), so the held-out split above is leakage for it: it scores
+0.949 there, which is not a result. All three models were therefore
+re-scored on the **official SemEval-2014 laptop test gold** (638 aspect terms,
+conflict removed; `Laptops_Test_Gold.xml.seg` from PyABSA's ABSADatasets,
+93.7% sentence overlap with the Phase B test inputs we already held). None of
+the three trained on it, and it is the set published SemEval results use, so
+these numbers **are** comparable to the literature
+(`src/eval/e22_absa_deberta.py`, `data/eval/e22_absa_deberta.json`):
+
+| | Overall | Macro-F1 | Mixed-polarity (n=100) |
+|---|---|---|---|
+| Baseline (clause) | 0.7837 (500/638) | 0.750 | 0.510 (51/100) |
+| Fine-tuned RoBERTa | 0.7806 (498/638) | 0.743 | 0.570 (57/100) |
+| **DeBERTa-v3 ABSA** | **0.8182 (522/638)** | **0.768** | **0.680 (68/100)** |
+
+Paired exact sign tests, DeBERTa vs. baseline: **mixed-polarity 31 vs. 14
+wins, p = 0.016** (clears the bar on the comparison of record); overall 82 vs.
+60, p = 0.078 (does not — a point estimate, not a win). DeBERTa vs.
+fine-tuned, overall: p = 0.025. Per class, neutral is the weak point (F1
+0.600, recall 0.479; 52 of 169 neutral aspects read as negative), which is
+why macro-F1 (0.768) sits below the 0.81 target while accuracy (0.818) is
+above it. **Shipped as the default (`ABSA_MODEL = "deberta"`)**, falling back
+to the clause baseline if the weights are missing. Cost: ~121 ms per unit on
+CPU vs. ~47 ms. Only the laptop (electronics) domain is used; restaurant data
+was removed from the project.
 
 ---
 
@@ -877,7 +908,10 @@ gesture.
 5. **The fine-tuned ABSA model and the Dawid–Skene f1 combiner are both
    measured, positive-point-estimate, non-significant results**, shipped as
    opt-ins rather than defaults, consistent with this project's standard for
-   what counts as a demonstrated improvement.
+   what counts as a demonstrated improvement. The DeBERTa ABSA model (E22,
+   §3.8) is the default because its mixed-polarity gain clears that bar;
+   its overall gain (p = 0.078) does not, and macro-F1 (0.768) is below the
+   0.81 target.
 6. **The composite score (§5.3) and two of six factors (§5.4: f5, f6) now
    have a significant, positive validation result; the refusal gate does
    not, on this sample (§5.2, n=2 refused, too few to test).** This is the
@@ -949,8 +983,8 @@ that invalidated the original attempt before any number was computed.
   time.
 - **Component-level validation against independent, external ground
   truth, not this project's own annotators**: sentiment classification
-  (0.9402 accuracy, 0.0117 ECE), ABSA benchmarked against published
-  SemEval-2014 data (§3.8), and the fabrication classifier's cross-domain
+  (0.9402 accuracy, 0.0117 ECE), ABSA at 0.818 accuracy on the official
+  SemEval-2014 laptop test set (§3.8), and the fabrication classifier's cross-domain
   transfer tested against an independently published deception corpus
   (§3.1).
 - A **reproducible negative result** on cross-domain fake-review detection
