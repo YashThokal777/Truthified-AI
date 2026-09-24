@@ -133,6 +133,85 @@ def _no_live_web_specs_in_tests(tmp_path_factory):
     web_specs.google_search, web_specs._fetch_page, web_specs.CACHE_PATH = originals
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_expert_reviews_in_tests(tmp_path_factory):
+    """
+    src/collect/expert_reviews.py fetches review articles over plain HTTP
+    (its search and browser fallback go through web_specs, already stubbed
+    above) -- never in tests. fetch_html returns nothing and the cache is a
+    throwaway file, never the real data/expert_reviews_cache.jsonl.
+    tests/test_expert_reviews.py passes its own fetch/search functions to
+    exercise the pipeline.
+    """
+    from src.collect import expert_reviews
+
+    originals = (expert_reviews.fetch_html, expert_reviews.CACHE_PATH)
+    expert_reviews.fetch_html = lambda *a, **k: ""
+    expert_reviews.CACHE_PATH = tmp_path_factory.mktemp("expert_reviews") / "cache.jsonl"
+    yield
+    expert_reviews.fetch_html, expert_reviews.CACHE_PATH = originals
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_amazon_listing_in_tests(tmp_path_factory):
+    """
+    The product page's photo gallery (src.api.product_profile.build_images)
+    opens the Amazon.in listing through amazon_in_opencli -- never in tests.
+    Every OpenCLI browser command fails the way it does when OpenCLI isn't
+    connected, so callers take their own degrade path, and the spec/gallery
+    cache is a throwaway file, never the real data/amazon_specs_cache.jsonl.
+    Tests that exercise collection patch _fetch_reviews_page /
+    search_amazon_in themselves, above this layer.
+    """
+    from src.collect import amazon_in_opencli, amazon_specs_cache
+
+    def _refuse(*a, **k):
+        raise amazon_in_opencli.OpenCliError("live OpenCLI is disabled in tests")
+
+    originals = (amazon_in_opencli._browser_cmd, amazon_specs_cache.CACHE_PATH)
+    amazon_in_opencli._browser_cmd = _refuse
+    amazon_specs_cache.CACHE_PATH = tmp_path_factory.mktemp("amazon_specs") / "cache.jsonl"
+    yield
+    amazon_in_opencli._browser_cmd, amazon_specs_cache.CACHE_PATH = originals
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_llm_calls_in_tests():
+    """
+    Nothing in this suite may reach a real LLM provider, ever, regardless of
+    which module calls src.intelligence.gemini.api_key/generate_json --
+    same "block by default, whichever module imports it" rule
+    _no_live_collection_in_tests already applies to the three collectors.
+
+    Added 2026-09-23 alongside /api/resolve's own family-lineup fallback
+    (src.api.services._expand_family_candidates), the first LLM caller a
+    plain, unmocked /api/resolve test can reach without the test itself
+    being about LLM behaviour. That function imports api_key/generate_json
+    freshly from this module INSIDE the function body (same lazy-import
+    style resolve()'s own search_amazon_in/OpenCliError imports use), so
+    patching the attribute here is observed by it. product_specs.py and
+    llm_summary.py instead do `from src.intelligence.gemini import
+    api_key, ...` at their OWN module level, binding their own separate
+    name -- patching gemini.api_key here does NOT reach those; they stay
+    protected exactly as before, by their own test files' explicit
+    per-test `patch("src.intelligence.product_specs.api_key", ...)` calls.
+
+    api_key() forced to None (not a network stub) so any caller's own "not
+    configured" branch runs exactly as it would with no key in the
+    environment. A test that specifically wants to exercise the
+    LLM-configured path for a lazy-import caller overrides this LOCALLY
+    with unittest.mock.patch/monkeypatch, which layers on top of this
+    fixture's patch and is restored back to it (never to a real key) when
+    that test ends.
+    """
+    from src.intelligence import gemini
+
+    original = gemini.api_key
+    gemini.api_key = lambda: None
+    yield
+    gemini.api_key = original
+
+
 @pytest.fixture(autouse=True)
 def _no_persistent_identity_cache_in_tests(tmp_path):
     """

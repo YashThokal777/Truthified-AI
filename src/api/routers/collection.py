@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Query
 from typing import Optional
-from src.api.services import _assess, _product_payload, EVIDENCE_KIND, PRIMARY_SOURCES, TAU_FAB, _ASSESS_CACHE, _ASSESS_CACHE_TTL_S, _KNOWN_BRANDS, _CLARIFY_CATEGORY_CHIPS, _candidate_relevance, _CANDIDATE_MIN_RELEVANCE
+from src.api.services import _assess, _product_payload, EVIDENCE_KIND, PRIMARY_SOURCES, TAU_FAB, _ASSESS_CACHE, _ASSESS_CACHE_TTL_S, _KNOWN_BRANDS, _CLARIFY_CATEGORY_CHIPS, _candidate_relevance, _CANDIDATE_MIN_RELEVANCE, _RESOLVE_SEARCH_DEPTH, _RESOLVE_MAX_CANDIDATES, _candidate_variant_badge, _query_names_a_specific_model, _live_family_clarify, _family_clarify
 
 router = APIRouter()
 
@@ -28,8 +28,7 @@ def resolve(q: str = Query(..., min_length=1)):
     try:
         import traceback
         import demo as D
-        from src.collect.amazon_in_opencli import (
-            MAX_CANDIDATES, OpenCliError, search_amazon_in)
+        from src.collect.amazon_in_opencli import OpenCliError, search_amazon_in
         from src.resolve import link_preview
         
         stripped = q.strip().lower()
@@ -43,25 +42,62 @@ def resolve(q: str = Query(..., min_length=1)):
             }
 
         try:
-            hits = search_amazon_in(q)[:MAX_CANDIDATES]
+            hits = search_amazon_in(q)[:_RESOLVE_SEARCH_DEPTH]
         except OpenCliError:
             hits = []
 
         relevant = [
             (title, asin) for title, asin in hits
             if _candidate_relevance(q, title) >= _CANDIDATE_MIN_RELEVANCE
-        ][:3]
+        ]
+
+        # Phase 2 -- see _live_family_clarify's and _family_clarify's own
+        # docstrings. EVERY bare product-family query ("raspberry pi",
+        # "iphone") clarifies, not only a low-diversity one -- CONFIRMED
+        # LIVE 2026-09-23 (direct panel feedback): a full candidate grid
+        # for "iphone" was still not the wanted UX even though Amazon's own
+        # ranking made it a GOOD grid. Live results are tried first (always
+        # current -- see _live_family_clarify on why a static list can't
+        # keep up with a catalogue that gains an iPhone 18 mid-session);
+        # the curated/LLM lineup is the fallback for a live result too thin
+        # to build a real choice from. Fully fail-soft: both return None
+        # falls straight through to the plain candidate list below,
+        # unchanged.
+        if not _query_names_a_specific_model(q):
+            clarify = _live_family_clarify(q, relevant, _KNOWN_BRANDS) or _family_clarify(q)
+            if clarify:
+                return {"candidates": [], "clarify": clarify}
+
+        relevant = relevant[:_RESOLVE_MAX_CANDIDATES]
 
         candidates = []
         for title, asin in relevant:
-            product_id, mint_title = D.mint_ephemeral_product(title)
+            # check_existing=False: this title is already one specific,
+            # ASIN-backed listing, not an ambiguous phrase to disambiguate --
+            # see mint_ephemeral_product's own docstring for the collapsed-
+            # variant bug this avoids when two candidates in this same list
+            # (e.g. an 8GB and a 4GB board) differ only in a capacity number.
+            product_id, mint_title = D.mint_ephemeral_product(title, check_existing=False)
             source_url = f"https://www.amazon.in/dp/{asin}"
             preview = link_preview.fetch_preview(source_url, title_fallback=title)
             candidates.append({
                 "product_id": product_id,
                 "title": mint_title,
                 "image_url": preview["image_url"],
+                # .get(): defensive against any caller still mocking
+                # fetch_preview without a "price" key (fetch_preview always
+                # sets it, but a test double may not).
+                "price": preview.get("price"),
                 "source_url": source_url,
+                # Round-tripped by the frontend into assess-stream's own
+                # `asin` param -- see collect_for_query's docstring for why
+                # carrying the EXACT listing through, instead of letting
+                # collection re-search by title text, matters once there is
+                # more than one real variant to tell apart.
+                "asin": asin,
+                # Display-only distinguisher (RAM/tier/kit) -- see
+                # _candidate_variant_badge's own docstring.
+                "variant": _candidate_variant_badge(title),
             })
         return {"candidates": candidates}
     except Exception as e:
@@ -92,6 +128,7 @@ def resolve_link(url: str = Query(..., min_length=1)):
         "product_id": product_id,
         "title": title,
         "image_url": preview["image_url"],
+        "price": preview.get("price"),
         "source_url": url,
         "available": preview["available"],
     }

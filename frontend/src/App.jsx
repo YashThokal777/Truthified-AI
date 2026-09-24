@@ -1,4 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
+import {
+  BrowserRouter, Routes, Route, Navigate, Link,
+  useNavigate, useParams, useSearchParams, useLocation,
+} from 'react-router-dom'
 import Landing from './Landing.jsx'
 import { motion, useReducedMotion } from './motion-kit.jsx'
 import { ScoreRing } from './components/ScoreRing.jsx'
@@ -109,7 +113,33 @@ const SOURCE_SHORT = {
 // most-discussed first by services._aspect_breakdown) and reads the total
 // taxonomy size off `evidence_quality.aspect_coverage_total`.
 
-const TABS = ['Overview', 'Ask', 'Specs', 'Evidence']
+const TABS = ['Overview', 'Ask', 'Specs', 'Research', 'Evidence']
+
+// ------------------------------------------------------------------ routes
+//   /                              search
+//   /browse                        products checked this session
+//   /methodology                   how the score works
+//   /product/:id/:tab?title=&asin= one product; tab = overview | ask | specs
+//                                  | research | evidence | methodology
+// A product id is minted per search, so the title (and the picked listing's
+// ASIN) ride along in the query string -- that is what lets a product URL
+// be reloaded or shared and still start the same assessment.
+const TAB_SLUG = { Overview: 'overview', Ask: 'ask', Specs: 'specs', Research: 'research', Evidence: 'evidence' }
+const SLUG_TAB = Object.fromEntries(Object.entries(TAB_SLUG).map(([t, s]) => [s, t]))
+
+function productPath(id, title, asin, slug = 'overview') {
+  const qs = new URLSearchParams({ title })
+  if (asin) qs.set('asin', asin)
+  return `/product/${encodeURIComponent(id)}/${slug}?${qs}`
+}
+
+// Open a product page. `seed` ({image, price}) is what the search already
+// showed for this listing -- carried in history state so the page can show
+// the photo instantly, before the full gallery loads.
+function useOpenProduct() {
+  const navigate = useNavigate()
+  return (id, title, asin, seed) => navigate(productPath(id, title, asin), { state: seed || null })
+}
 
 function platformNames(counts) {
   const out = []
@@ -417,6 +447,115 @@ function ProductHeader({ p }) {
   )
 }
 
+// The Overview's side column, laid out like a flash.co item page: category
+// path, photo gallery, rank, title, "Best for". GET /profile is instant
+// (reuses the assessment); GET /images may open the Amazon.in listing live
+// on first view, so the photo the search already showed (`seed`) stands in
+// until the gallery arrives. Nothing here is part of the score -- see
+// src/api/product_profile.py.
+function ProductHero({ p, productId, title, asin, seed }) {
+  const [profile, setProfile] = useState(null)
+  const [gallery, setGallery] = useState(null)
+  const [openTag, setOpenTag] = useState(null)
+
+  useEffect(() => {
+    let ok = true
+    setProfile(null); setGallery(null); setOpenTag(null)
+    const qs = `title=${encodeURIComponent(title)}` + (asin ? `&asin=${encodeURIComponent(asin)}` : '')
+    fetch(`/api/product/${productId}/profile?${qs}`)
+      .then(r => r.json()).then(d => ok && setProfile(d)).catch(() => ok && setProfile({}))
+    fetch(`/api/product/${productId}/images?${qs}`)
+      .then(r => r.json()).then(d => ok && setGallery(d)).catch(() => ok && setGallery({ images: [] }))
+    return () => { ok = false }
+  }, [productId, title, asin])
+
+  const images = gallery?.images?.length ? gallery.images : (seed?.image ? [seed.image] : [])
+  const names = platformNames(p.per_source_raw)
+  const tags = profile?.best_for || []
+  const rank = profile?.rank
+
+  return (
+    <aside className="herocol fadein" aria-label="Product">
+      {profile?.category?.length > 0 && (
+        <nav className="crumbs" aria-label="Category">
+          {profile.category.map((c, i) => (
+            <span key={c}>{i > 0 && <span className="crumbsep">/</span>}{c}</span>
+          ))}
+        </nav>
+      )}
+
+      <Gallery images={images} loading={gallery === null} title={shortTitle(title)} />
+
+      {rank && (
+        <div className="herorank">
+          Rank {rank.rank} of {rank.of} <span>· {rank.group.toLowerCase()} you checked</span>
+        </div>
+      )}
+      <h1 className="herotitle" title={p.title}>{shortTitle(p.title) || p.product_id}</h1>
+      <div className="heromet">
+        {names.join(' · ')}{names.length > 0 && ' — '}
+        {plural(p.n_total, 'review')} found{p.n_credible != null && `, ${p.n_credible} used`}
+      </div>
+      {(seed?.price || gallery?.source_url) && (
+        <div className="heroprice">
+          {seed?.price && <b>{seed.price}</b>}
+          {gallery?.source_url && (
+            <a className="textlink sm" href={gallery.source_url} target="_blank" rel="noreferrer">
+              View on Amazon.in <Icon.external size={12} />
+            </a>
+          )}
+        </div>
+      )}
+
+      {tags.length > 0 && (
+        <div className="bestfor">
+          <span className="bestfor-label">Best for</span>
+          {tags.map(t => (
+            <button key={t.tag} className={`bftag ${openTag === t.tag ? 'on' : ''}`} title={t.reason}
+                    aria-expanded={openTag === t.tag} onClick={() => setOpenTag(v => (v === t.tag ? null : t.tag))}>
+              {t.tag}
+            </button>
+          ))}
+          <p className="bestfor-why">
+            {openTag
+              ? tags.find(t => t.tag === openTag)?.reason
+              : 'From the features reviewers rate well. Tap a tag to see why.'}
+          </p>
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function Gallery({ images, loading, title }) {
+  const [i, setI] = useState(0)
+  useEffect(() => { setI(0) }, [images.length, images[0]])
+  if (!images.length) {
+    return loading
+      ? <div className="gallery"><div className="gmain skelbox" /></div>
+      : null
+  }
+  const cur = Math.min(i, images.length - 1)
+  return (
+    <div className={`gallery ${images.length > 1 ? '' : 'single'}`}>
+      {images.length > 1 && (
+        <div className="gthumbs" role="tablist" aria-label="Photos">
+          {images.map((src, k) => (
+            <button key={src} role="tab" aria-selected={k === cur} aria-label={`Photo ${k + 1} of ${images.length}`}
+                    className={`gthumb ${k === cur ? 'on' : ''}`} onClick={() => setI(k)} onMouseEnter={() => setI(k)}>
+              <img src={src} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="gmain">
+        <img src={images[cur]} alt={`${title}, photo ${cur + 1}`} />
+        {loading && <span className="gloading"><span className="spin" /> Loading photos…</span>}
+      </div>
+    </div>
+  )
+}
+
 function Overview({ p, productId, title, onAsk, onEvidence, onPick }) {
   const [q, setQ] = useState('')
   const shown = availableFactors(p)
@@ -452,6 +591,8 @@ function Overview({ p, productId, title, onAsk, onEvidence, onPick }) {
       <AtAGlance p={p} />
 
       <AiSummary productId={productId} title={title} refused={p.refused} />
+
+      <AspectHighlights aspects={p.aspects} />
 
       <AspectSection aspects={p.aspects} caveat={p.aspects_caveat_short}
                     coverageTotal={p.evidence_quality?.aspect_coverage_total} />
@@ -522,6 +663,85 @@ function RecentlyChecked({ productId, onPick }) {
   )
 }
 
+// A standalone "Browse" page -- the flash.co-style ranked grid the panel
+// asked for, adapted to what this app actually has: THIS SESSION'S own
+// checked products, ranked by trust score, never a pre-built catalogue.
+// Reuses GET /api/session/recent verbatim (same endpoint RecentlyChecked
+// already renders as a row list inside a product page) -- no new backend,
+// no fabricated "Top 256" claim this app cannot back up with a real,
+// continuously re-scraped catalogue (see that endpoint's own docstring on
+// why: "NOT a recommendation engine").
+function Browse({ onBack, onPick }) {
+  const [items, setItems] = useState(null)
+  const [err, setErr] = useState(null)
+
+  useEffect(() => {
+    let ok = true
+    fetch('/api/session/recent')
+      .then(r => r.json()).then(d => ok && setItems(d.products || []))
+      .catch(() => ok && setErr('Could not load your checked products.'))
+    return () => { ok = false }
+  }, [])
+
+  const ranked = (items || [])
+    .filter(it => it.trust_score != null)
+    .sort((a, b) => b.trust_score - a.trust_score)
+
+  return (
+    <div>
+      <TopBar left={<BackLink label="Home" onClick={onBack} />} />
+      <main className="page">
+        <div className="sectionhead2">
+          <h1>Products you've checked</h1>
+          <p className="sub">
+            Ranked by trust score, strongest evidence first — only what you looked up this
+            session, never a pre-built catalogue.
+          </p>
+        </div>
+
+        {items === null && (
+          <div className="searching" role="status"><span className="spin" /> Loading…</div>
+        )}
+        {err && <p className="inlineerror" role="alert">{err}</p>}
+
+        {items !== null && ranked.length === 0 && (
+          <div className="card" style={{ textAlign: 'center', padding: 48, marginTop: 24 }}>
+            <p className="muted">Nothing checked yet this session.</p>
+            <button className="btn btn-primary" onClick={onBack} style={{ marginTop: 16 }}>
+              Check a product
+            </button>
+          </div>
+        )}
+
+        {ranked.length > 0 && (
+          <div className="browsegrid">
+            {ranked.map((it, i) => (
+              <button key={it.product_id} className="browsecard"
+                      onClick={() => onPick(it.product_id, it.title)}>
+                <div className="browserank">#{String(i + 1).padStart(2, '0')}</div>
+                <div className="browsetitle clamp1">{it.title}</div>
+                {it.main_concern && (
+                  <div className="browseconcern">Main concern: {it.main_concern}</div>
+                )}
+                <div className="browsefoot">
+                  <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
+                    {Math.round(it.trust_score)}
+                  </span>
+                  {it.verdict && (
+                    <span className={`badge ${TONE_ICON[VERDICT_TONE[it.verdict]] || ''}`}>
+                      {it.verdict}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}
+
 function pct(x) {
   return Math.round((x ?? 0) * 100)
 }
@@ -571,6 +791,95 @@ function AtAGlance({ p }) {
 // first (services._aspect_breakdown), so this is a plain slice, never a
 // second ranking invented here.
 const ASPECTS_SHOWN_DEFAULT = 6
+
+// Colour tiers for a highlight bar's own score -- SAME thresholds
+// meterColor() already uses for factor bars (0.65/0.45), just read against
+// a 0-100 score instead of a 0-1 factor value, so a bar reads the same
+// "good/mixed/needs attention" way everywhere else in this dashboard does.
+function highlightBarColor(score) {
+  if (score >= 65) return 'var(--green)'
+  if (score < 45) return 'var(--orange)'
+  return 'var(--blue)'
+}
+
+// Product highlights -- a SEPARATE section from AspectSection below, not a
+// replacement for it (kept explicitly side by side, per direct feedback:
+// ABSA's own per-source sentiment breakdown stays exactly as it is). This
+// reads the SAME `aspects` array (services._aspect_breakdown), using the
+// `score` field it now also carries -- see that function's own docstring
+// for what the number means and does not mean: "% of credible mentions
+// that were positive", never "this camera rates 92/100". The bucket a
+// bullet lands in (What stood out / Watch out for) reuses bucketSentiment
+// on the SAME distribution AspectSection itself buckets from, so the two
+// sections can never quietly disagree about whether an aspect reads
+// positive or negative.
+function AspectHighlights({ aspects }) {
+  const scored = (aspects || []).filter(a => a.score != null)
+  if (scored.length === 0) return null
+
+  const withBucket = scored.map(a => ({
+    ...a,
+    bucket: bucketSentiment(a.mode === 'cross_platform' ? poolDistributions(a.distributions) : a.distribution),
+  }))
+  const bars = [...withBucket].sort((a, b) => b.score - a.score)
+  const positives = withBucket.filter(a => a.bucket?.tone === 'ok').sort((a, b) => b.score - a.score)
+  const negatives = withBucket.filter(a => a.bucket?.tone === 'no').sort((a, b) => a.score - b.score)
+
+  return (
+    <section className="card fadein">
+      <div className="sechead">
+        <h2>Product highlights</h2>
+        <span className="aside">% of mentions that were positive</span>
+      </div>
+
+      <div className="hlbars">
+        {bars.map(a => (
+          <div className="hlbar" key={a.aspect}>
+            <div className="hlbar-top">
+              <span>{a.label}</span>
+              <span className="hlbar-score">{a.score}</span>
+            </div>
+            <div className="meter">
+              <i style={{ width: `${a.score}%`, background: highlightBarColor(a.score) }} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {positives.length > 0 && (
+        <div className="checks" style={{ marginTop: 22 }}>
+          <div className="hlgrouphead">What stood out</div>
+          {positives.map(a => (
+            <div className="check" key={a.aspect}>
+              <StatusIcon tone="ok" size={18} />
+              <span>{a.label} — {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {negatives.length > 0 && (
+        <div className="checks" style={{ marginTop: 18 }}>
+          <div className="hlgrouphead">Watch out for</div>
+          {negatives.map(a => (
+            <div className="check" key={a.aspect}>
+              <StatusIcon tone="warn" size={18} />
+              <span>{a.label} — only {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} />
+        <span>
+          Built from the same aspect mentions as "What reviewers say about each feature" below --
+          a share of positive mentions, not a rating of the product itself.
+        </span>
+      </p>
+    </section>
+  )
+}
 
 // Aspect-based sentiment (src/intelligence/aspect_taxonomy.py, scored via
 // src/intelligence/absa.py, through services._aspect_breakdown). An aspect
@@ -1838,6 +2147,265 @@ function YouTubeVideos({ productId, title }) {
   )
 }
 
+// ---------------------------------------------------------------- research
+// src/api/research.py: expert reviews (searched and quoted live by
+// src/collect/expert_reviews.py -- display-only, never part of the score)
+// plus the YouTube creator reviews and Reddit threads the score was built
+// from, regrouped per source. Laid out like flash.co's Research tab: what
+// was read, what reviewers liked/disliked, then every source with its quotes.
+
+const RESEARCH_KINDS = [
+  { key: 'expert', label: 'Expert reviews', one: 'expert review' },
+  { key: 'youtube', label: 'YouTube', one: 'video' },
+  { key: 'reddit', label: 'Reddit', one: 'thread' },
+]
+const TIER_BADGE = { HIGH: ['ok', 'Top source'], MED: ['blue', 'Trusted source'] }
+const SENT_TONE = { positive: 'tone-green', negative: 'tone-red', neutral: 'tone-gray' }
+
+function SentDot({ s }) {
+  if (!s) return null
+  return <span className={`dot ${SENT_TONE[s] || 'tone-gray'}`} title={`Read as ${s}`} />
+}
+
+function ResearchHighlights({ h }) {
+  if (!h || (!h.liked?.length && !h.disliked?.length)) return null
+  const n = h.n_reviews
+  const item = (x, tone, i) => (
+    <div className="rhl" key={`${tone}-${x.aspect}-${i}`}>
+      <StatusIcon tone={tone} size={20} />
+      <div className="grow">
+        <div className="rhl-text">“{x.text}”</div>
+        <div className="rhl-meta">
+          {x.aspect_label && <span className="badge">{x.aspect_label}</span>}
+          <span>{x.text_outlet}</span>
+          {n > 1 && <span className="faint">· {x.n_outlets} of {plural(n, 'review')}</span>}
+        </div>
+      </div>
+    </div>
+  )
+  return (
+    <section className="card fadein">
+      <div className="sechead" style={{ marginTop: 0 }}>
+        <h2>What experts say</h2>
+        <span className="aside">from {plural(n, 'review')}</span>
+      </div>
+      <div className="rhlcols">
+        {h.liked?.length > 0 && (
+          <div>
+            <div className="hlgrouphead">Liked</div>
+            {h.liked.map((x, i) => item(x, 'ok', i))}
+          </div>
+        )}
+        {h.disliked?.length > 0 && (
+          <div>
+            <div className="hlgrouphead">Didn't like</div>
+            {h.disliked.map((x, i) => item(x, 'warn', i))}
+          </div>
+        )}
+      </div>
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} />
+        <span>
+          {h.from_lists
+            ? "Each point is one outlet's own words from its pros and cons list; the count is how many of the reviews raised the same feature."
+            : 'None of these reviews had a pros and cons list, so these are sentences lifted from the reviews and sorted by tone.'}
+        </span>
+      </p>
+    </section>
+  )
+}
+
+function ExpertCard({ a }) {
+  const [tone, tierLabel] = TIER_BADGE[a.tier] || ['', null]
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="rcard-outlet">{a.outlet}</span>
+        {tierLabel && <span className={`badge ${tone}`}>{tierLabel}</span>}
+        <span className="badge">Expert review</span>
+      </div>
+      <a className="rcard-title" href={a.url} target="_blank" rel="noreferrer">
+        {a.title} <Icon.external size={13} className="faint" />
+      </a>
+      {a.verdict && <p className="rcard-verdict">{a.verdict}</p>}
+      {(a.pros?.length > 0 || a.cons?.length > 0) && (
+        <div className="rproscons">
+          {a.pros?.length > 0 && (
+            <ul>{a.pros.map((t, i) => <li key={i}><span className="pc plus">+</span>{t}</li>)}</ul>
+          )}
+          {a.cons?.length > 0 && (
+            <ul>{a.cons.map((t, i) => <li key={i}><span className="pc minus">−</span>{t}</li>)}</ul>
+          )}
+        </div>
+      )}
+      {a.quotes?.length > 0 && (
+        <div className="rquotes">
+          {a.quotes.map((q, i) => (
+            <blockquote key={i}>
+              <span className="rq-aspect"><SentDot s={q.sentiment} />{q.aspect_label}</span>
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function YouTubeCard({ v }) {
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="thumbicon"><Icon.play size={12} /></span>
+        <span className="rcard-outlet">YouTube</span>
+        {v.in_credible_subset
+          ? <span className="badge ok">Used in score</span>
+          : <span className="badge">Set aside by filter</span>}
+        {v.sponsored && <span className="badge warn">Sponsored</span>}
+      </div>
+      <a className="rcard-title" href={v.url} target="_blank" rel="noreferrer">
+        <VideoTitle videoId={v.video_id} /> <Icon.external size={13} className="faint" />
+      </a>
+      {v.quotes?.length > 0 && (
+        <div className="rquotes">
+          {v.quotes.map((q, i) => (
+            <blockquote key={i}>
+              {q.start != null && (
+                <a className="rq-aspect" href={ytAt(v.url, q.start)} target="_blank" rel="noreferrer">
+                  {fmtStart(q.start)}
+                </a>
+              )}
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function RedditCard({ t }) {
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="rcard-outlet">{t.subreddit}</span>
+        <span className="badge">{plural(t.n_posts, 'post')} read</span>
+        {t.n_credible > 0 && <span className="badge ok">{t.n_credible} used in score</span>}
+      </div>
+      <a className="rcard-title" href={t.url} target="_blank" rel="noreferrer">
+        {t.title || 'Reddit thread'} <Icon.external size={13} className="faint" />
+      </a>
+      {t.quotes?.length > 0 && (
+        <div className="rquotes">
+          {t.quotes.map((q, i) => (
+            <blockquote key={i}>
+              {q.sentiment && <span className="rq-aspect"><SentDot s={q.sentiment} />{q.sentiment}</span>}
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function Research({ productId, title }) {
+  const [d, setD] = useState(null)
+  const [err, setErr] = useState(null)
+  const [kind, setKind] = useState('all')
+  const [n, setN] = useState(6)
+
+  useEffect(() => {
+    let cancelled = false
+    setD(null); setErr(null); setKind('all'); setN(6)
+    fetch(`/api/product/${productId}/research?title=${encodeURIComponent(title)}`)
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then(data => { if (!cancelled) setD(data) })
+      .catch(() => { if (!cancelled) setErr("Couldn't load the research. Try again in a moment.") })
+    return () => { cancelled = true }
+  }, [productId, title])
+
+  if (err) return <div className="card narrowcol"><p className="muted" style={{ fontSize: 15 }}>{err}</p></div>
+  if (!d) {
+    return (
+      <div className="narrowcol">
+        <div className="list">
+          <div className="row"><span className="spin" /><span className="grow" style={{ fontSize: 15 }}>Finding and reading expert reviews…</span></div>
+        </div>
+        <p className="smallnote" style={{ marginTop: 12 }}>The first look at a product can take up to a minute.</p>
+      </div>
+    )
+  }
+
+  const experts = d.experts || {}
+  const cards = [
+    ...(experts.articles || []).map(a => ({ kind: 'expert', key: `e-${a.url}`, node: <ExpertCard a={a} /> })),
+    ...(d.youtube || []).map(v => ({ kind: 'youtube', key: `y-${v.video_id}`, node: <YouTubeCard v={v} /> })),
+    ...(d.reddit || []).map(t => ({ kind: 'reddit', key: `r-${t.url}`, node: <RedditCard t={t} /> })),
+  ]
+  const shown = kind === 'all' ? cards : cards.filter(c => c.kind === kind)
+  const total = cards.length
+
+  return (
+    <div className="narrowcol">
+      <section className="card fadein">
+        <div className="sechead" style={{ marginTop: 0 }}>
+          <h2>What we read</h2>
+          <span className="aside">{plural(total, 'source')}</span>
+        </div>
+        <div className="rstats">
+          {RESEARCH_KINDS.map(k => (
+            <div className="rstat" key={k.key}>
+              <b>{d.counts?.[k.key] ?? 0}</b>
+              <span>{k.label}</span>
+            </div>
+          ))}
+        </div>
+        {!experts.available && experts.reason && (
+          <p className="smallnote" style={{ marginTop: 14 }}>
+            <Icon.info size={14} /><span>No expert reviews shown — {experts.reason}.</span>
+          </p>
+        )}
+      </section>
+
+      <div style={{ marginTop: 16 }}><ResearchHighlights h={experts.highlights} /></div>
+
+      {total > 0 && (
+        <>
+          <div className="sechead"><h2>Sources</h2></div>
+          <div className="chips" style={{ marginBottom: 12 }}>
+            {['all', ...RESEARCH_KINDS.map(k => k.key)].map(k => {
+              const count = k === 'all' ? total : (d.counts?.[k] ?? 0)
+              if (k !== 'all' && count === 0) return null
+              const label = k === 'all' ? 'All' : RESEARCH_KINDS.find(x => x.key === k).label
+              return (
+                <button key={k} className={`chip ${kind === k ? 'on' : ''}`}
+                        onClick={() => { setKind(k); setN(6) }}>
+                  {label} ({count})
+                </button>
+              )
+            })}
+          </div>
+          <div className="rcards">
+            {shown.slice(0, n).map(c => <div key={c.key}>{c.node}</div>)}
+          </div>
+          {shown.length > n && (
+            <div className="btnrow" style={{ marginTop: 16 }}>
+              <button className="btn btn-gray sm" onClick={() => setN(v => v + 6)}>
+                Show {Math.min(6, shown.length - n)} more
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} /><span>{d.note}</span>
+      </p>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------- methodology
 // Fixed, non-product-specific research copy mirroring real measurements on
 // disk (data/eval/*.json). Every number is an external-benchmark or weak-
@@ -2073,23 +2641,41 @@ function Methodology({ p, onBack, backLabel }) {
 
 // -------------------------------------------------------------- assessment
 
-function Assessment({ productId, title, onBack, onPick }) {
+// The tab lives in the URL (/product/:id/:tab), so switching tabs is a real
+// navigation -- the back button walks back through them, and any tab can be
+// linked to directly. This component stays mounted across tab changes (same
+// route), so the assessment runs once per product, not once per tab.
+function Assessment({ productId, title, asin, slug, seed }) {
+  const navigate = useNavigate()
+  const openProduct = useOpenProduct()
+  const showMethod = slug === 'methodology'
+  const tab = SLUG_TAB[slug] || 'Overview'
   const [p, setP] = useState(null)
   const [err, setErr] = useState(null)
   const [stages, setStages] = useState({})
   const [log, setLog] = useState([])
-  const [tab, setTab] = useState('Overview')
-  const [visited, setVisited] = useState(() => new Set(['Overview']))
+  const [visited, setVisited] = useState(() => new Set([tab]))
   const [factor, setFactor] = useState(null)
   const [pendingQuestion, setPendingQuestion] = useState(null)
-  const [showMethod, setShowMethod] = useState(false)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
 
   useEffect(() => {
-    setP(null); setErr(null); setStages({}); setLog([]); setTab('Overview')
-    setVisited(new Set(['Overview'])); setFactor(null); setShowMethod(false)
+    if (!showMethod) setVisited(v => (v.has(tab) ? v : new Set(v).add(tab)))
+  }, [tab, showMethod])
+
+  useEffect(() => {
+    setP(null); setErr(null); setStages({}); setLog([])
+    setVisited(new Set([tabRef.current])); setFactor(null)
     let done = false
+    // asin: only present when this product came from a /api/resolve
+    // candidate the user picked -- carries the EXACT listing through to
+    // collection instead of letting it re-search by title text alone. See
+    // collect_for_query's own docstring for why that distinction matters
+    // once more than one real variant is on screen at once.
     const es = new EventSource(
-      `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`)
+      `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`
+      + (asin ? `&asin=${encodeURIComponent(asin)}` : ''))
     es.onmessage = (e) => {
       let msg
       try { msg = JSON.parse(e.data) } catch { return }
@@ -2107,23 +2693,17 @@ function Assessment({ productId, title, onBack, onPick }) {
       if (!done) setErr('Lost connection to the server while checking. Try again.')
     }
     return () => { done = true; es.close() }
-  }, [productId, title])
+  }, [productId, title, asin])
 
-  function openTab(t) {
-    setTab(t)
-    setVisited(v => (v.has(t) ? v : new Set(v).add(t)))
-    window.scrollTo({ top: 0 })
-  }
+  const pathFor = s => productPath(productId, title, asin, s)
+  const go = s => navigate(pathFor(s), { state: seed })
+  const openTab = t => go(TAB_SLUG[t])
+  const onBack = () => navigate('/')
 
-  function openMethod() {
-    setShowMethod(true)
-    window.scrollTo({ top: 0 })
-  }
-
-  if (showMethod) return <Methodology p={p} backLabel="Back" onBack={() => setShowMethod(false)} />
+  if (showMethod) return <Methodology p={p} backLabel="Back" onBack={() => go('overview')} />
 
   const back = <BackLink label="Search" onClick={onBack} />
-  const methodLink = <button className="navlink" onClick={openMethod}>Methodology</button>
+  const methodLink = <Link className="navlink" to={pathFor('methodology')} state={seed}>Methodology</Link>
 
   if (err) {
     return (
@@ -2150,12 +2730,15 @@ function Assessment({ productId, title, onBack, onPick }) {
     )
   }
 
-  const tabs = p.refused ? ['Overview', 'Ask', 'Specs'] : TABS
+  const tabs = p.refused ? ['Overview', 'Ask', 'Specs', 'Research'] : TABS
+  // A linked tab this product doesn't have (Evidence on a refused score).
+  if (!tabs.includes(tab)) return <Navigate to={pathFor('overview')} state={seed} replace />
+
   const seg = (
     <nav className="seg" aria-label="Sections">
       {tabs.map(t => (
-        <button key={t} className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined}
-                onClick={() => openTab(t)}>{t}</button>
+        <Link key={t} to={pathFor(TAB_SLUG[t])} state={seed} className={tab === t ? 'on' : ''}
+              aria-current={tab === t ? 'page' : undefined}>{t}</Link>
       ))}
     </nav>
   )
@@ -2163,21 +2746,28 @@ function Assessment({ productId, title, onBack, onPick }) {
   // Panels mount on first visit and then stay mounted (just hidden), so the
   // chat keeps its history and Specs/Evidence don't refetch on every switch.
   const panel = (name, node) => visited.has(name) && <div hidden={tab !== name}>{node}</div>
+  const hero = <ProductHero p={p} productId={productId} title={title} asin={asin} seed={seed} />
 
   return (
     <div>
       <TopBar left={back} center={seg} right={methodLink} withSeg />
-      <main className="page">
-        <ProductHeader p={p} />
-        {panel('Overview', p.refused
-          ? <Refused p={p} onSpecs={() => openTab('Specs')} />
-          : <Overview p={p} productId={productId} title={title} onPick={onPick}
-                      onEvidence={() => openTab('Evidence')}
-                      onAsk={q => { setPendingQuestion(q); openTab('Ask') }} />)}
+      <main className={`page ${tab === 'Overview' ? 'wide' : ''}`}>
+        {tab !== 'Overview' && <ProductHeader p={p} />}
+        {panel('Overview', (
+          <div className="ovgrid">
+            {hero}
+            {p.refused
+              ? <Refused p={p} onSpecs={() => openTab('Specs')} />
+              : <Overview p={p} productId={productId} title={title} onPick={openProduct}
+                          onEvidence={() => openTab('Evidence')}
+                          onAsk={q => { setPendingQuestion(q); openTab('Ask') }} />}
+          </div>
+        ))}
         {panel('Ask',
           <Ask productId={productId} title={title} pendingQuestion={pendingQuestion}
                onConsumed={() => setPendingQuestion(null)} />)}
         {panel('Specs', <Specs productId={productId} title={title} />)}
+        {panel('Research', <Research productId={productId} title={title} />)}
         {!p.refused && panel('Evidence',
           <Evidence p={p} productId={productId} title={title} factor={factor} setFactor={setFactor} />)}
       </main>
@@ -2185,22 +2775,87 @@ function Assessment({ productId, title, onBack, onPick }) {
   )
 }
 
-export default function App() {
-  const [product, setProduct] = useState(null)
-  const [method, setMethod] = useState(false)
+// ------------------------------------------------------------------- pages
 
-  useEffect(() => {
-    window.scrollTo(0, 0)
-    document.title = product ? `${shortTitle(product.title)} — Truthified` : 'Truthified — Can you trust the reviews?'
-  }, [product, method])
+const SITE_TITLE = 'Truthified — Can you trust the reviews?'
 
-  if (product) {
-    return (
-      <Assessment productId={product.id} title={product.title}
-                  onBack={() => setProduct(null)}
-                  onPick={(id, t) => setProduct({ id, title: t })} />
-    )
+function usePageTitle(t) {
+  useEffect(() => { document.title = t }, [t])
+}
+
+// Every new page starts at the top -- including a tab switch, which is a
+// new path too.
+function ScrollToTop() {
+  const { pathname } = useLocation()
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  return null
+}
+
+function LandingPage() {
+  const navigate = useNavigate()
+  const openProduct = useOpenProduct()
+  usePageTitle(SITE_TITLE)
+  return <Landing onPick={openProduct} onMethodology={() => navigate('/methodology')}
+                  onBrowse={() => navigate('/browse')} />
+}
+
+function BrowsePage() {
+  const navigate = useNavigate()
+  const openProduct = useOpenProduct()
+  usePageTitle('Browse — Truthified')
+  return <Browse onBack={() => navigate('/')} onPick={(id, t) => openProduct(id, t)} />
+}
+
+function MethodologyPage() {
+  const navigate = useNavigate()
+  usePageTitle('Methodology — Truthified')
+  return <Methodology backLabel="Home" onBack={() => navigate('/')} />
+}
+
+function ProductPage() {
+  const { productId, tab } = useParams()
+  const [params] = useSearchParams()
+  const { state } = useLocation()
+  const title = params.get('title')
+  const asin = params.get('asin') || null
+  usePageTitle(title ? `${shortTitle(title)} — Truthified` : SITE_TITLE)
+
+  if (!title) return <NotFound what="That product link is missing the product name." />
+  if (!tab || !(tab in SLUG_TAB || tab === 'methodology')) {
+    return <Navigate to={productPath(productId, title, asin)} state={state} replace />
   }
-  if (method) return <Methodology backLabel="Home" onBack={() => setMethod(false)} />
-  return <Landing onPick={(id, title) => setProduct({ id, title })} onMethodology={() => setMethod(true)} />
+  return <Assessment productId={productId} title={title} asin={asin} slug={tab} seed={state} />
+}
+
+function NotFound({ what = "There's no page at this address." }) {
+  const navigate = useNavigate()
+  usePageTitle(`Not found — Truthified`)
+  return (
+    <div>
+      <TopBar left={<BackLink label="Home" onClick={() => navigate('/')} />} />
+      <main className="page narrow">
+        <div className="card lg fadein" style={{ textAlign: 'center' }}>
+          <StatusIcon tone="off" size={36} />
+          <h1 style={{ fontSize: 22, fontWeight: 600, marginTop: 16 }}>Page not found</h1>
+          <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>{what}</p>
+          <div className="btnrow"><Link className="btn btn-primary sm" to="/">Check a product</Link></div>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ScrollToTop />
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/browse" element={<BrowsePage />} />
+        <Route path="/methodology" element={<MethodologyPage />} />
+        <Route path="/product/:productId/:tab?" element={<ProductPage />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  )
 }

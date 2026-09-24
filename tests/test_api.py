@@ -67,6 +67,38 @@ class TestHealth:
         assert client.get("/api/health").json() == {"ok": True}
 
 
+class TestCandidateVariantBadge:
+    """
+    _candidate_variant_badge -- the display-only "what's different about
+    this card" label (RAM/tier/kit) shown on a /api/resolve candidate.
+    Pure function, no monkeypatching needed.
+    """
+
+    def test_capacity_is_read_from_the_title(self):
+        from src.api.services import _candidate_variant_badge
+        assert _candidate_variant_badge(
+            "Raspberry Pi 5 8GB Model B Development Board") == "8GB"
+        assert _candidate_variant_badge(
+            "Raspberry Pi 5 4GB Model B Development Board") == "4GB"
+
+    def test_tier_words_keep_the_titles_own_order(self):
+        """Regression: tier_markers() returns a set, which sorted()
+        alphabetically read as 'Max Pro' for a real 'iPhone 17 Pro Max' --
+        wrong reading order for a label a person reads left to right."""
+        from src.api.services import _candidate_variant_badge
+        assert _candidate_variant_badge("iPhone 17 Pro Max") == "Pro Max"
+
+    def test_kit_bundle_is_flagged(self):
+        from src.api.services import _candidate_variant_badge
+        assert _candidate_variant_badge(
+            "Robocraze Raspberry Pi 4 Model B 4GB Starter Kit with Case"
+        ) == "4GB · Kit"
+
+    def test_nothing_distinguishing_returns_none(self):
+        from src.api.services import _candidate_variant_badge
+        assert _candidate_variant_badge("Raspberry Pi Zero 2 W Board") is None
+
+
 class TestResolve:
     """
     /api/resolve and /api/resolve_link -- the "do you mean this product?"
@@ -109,10 +141,20 @@ class TestResolve:
         assert len(body["candidates"]) == 1
 
     def test_resolve_returns_a_candidate_per_search_hit_with_its_own_image(self, client, monkeypatch):
+        """
+        The query names a specific model ("boat rockerz 255 pro"), not a
+        bare family name -- every BARE family query now clarifies instead
+        of returning a candidate list (see TestResolveFamilyClarify), so a
+        specific query is what exercises per-candidate field rendering
+        (image/price/asin/product_id) without that step in the way. The two
+        hits are colour variants of the SAME model (not different models),
+        so both legitimately clear the relevance bar against this specific
+        a query.
+        """
         monkeypatch.setattr(
             "src.collect.amazon_in_opencli.search_amazon_in",
-            lambda q: [("Boat Rockerz 255 Pro+", "B0CKRC958Z"),
-                       ("Boat Rockerz 235v2", "B08L5WVXCT")])
+            lambda q: [("Boat Rockerz 255 Pro+ (Black)", "B0CKRC958Z"),
+                       ("Boat Rockerz 255 Pro+ (Navy Blue)", "B08L5WVXCT")])
         monkeypatch.setattr(
             "src.resolve.link_preview.fetch_preview",
             lambda url, title_fallback=None: {
@@ -120,14 +162,74 @@ class TestResolve:
                 "image_url": f"https://m.media-amazon.com/{url.rsplit('/', 1)[-1]}.jpg",
                 "source_url": url})
 
-        r = client.get("/api/resolve", params={"q": "boat rockerz"})
+        r = client.get("/api/resolve", params={"q": "boat rockerz 255 pro"})
         body = r.json()
+        assert "clarify" not in body
         assert len(body["candidates"]) == 2
         first = body["candidates"][0]
-        assert first["title"] == "Boat Rockerz 255 Pro+"
+        assert first["title"] == "Boat Rockerz 255 Pro+ (Black)"
         assert first["image_url"] == "https://m.media-amazon.com/B0CKRC958Z.jpg"
         assert first["source_url"] == "https://www.amazon.in/dp/B0CKRC958Z"
         assert first["product_id"]  # minted, never blank
+        # Round-tripped into assess-stream's own asin param -- see
+        # collect_for_query's docstring.
+        assert first["asin"] == "B0CKRC958Z"
+        assert body["candidates"][1]["asin"] == "B08L5WVXCT"
+
+    def test_near_identical_variants_do_not_collapse_into_one_candidate(self, client, monkeypatch):
+        """
+        Regression test, 2026-09-23: two titles differing only in a
+        capacity number ('8GB' vs '4GB') score >= SIM_MATCH against each
+        other under matcher.similarity (a spec number is deliberately
+        non-identifying there). Before mint_ephemeral_product gained
+        check_existing=False for this loop, minting the SECOND candidate
+        found the FIRST one (minted a few lines earlier, in this same
+        request) via identity_cache and silently reused its product_id AND
+        its title -- two visibly different search hits collapsed into one
+        entry on screen, undoing exactly the diversity this feature exists
+        to show.
+        """
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Raspberry Pi 5 8GB Model B Development Board", "B0PI5A8GB0"),
+                       ("Raspberry Pi 5 4GB Model B Development Board", "B0PI5A4GB0")])
+        monkeypatch.setattr(
+            "src.resolve.link_preview.fetch_preview",
+            lambda url, title_fallback=None: {
+                "available": True, "title": title_fallback,
+                "image_url": None, "price": None, "source_url": url})
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi 5"})
+        body = r.json()
+        assert len(body["candidates"]) == 2
+        first, second = body["candidates"]
+        assert first["product_id"] != second["product_id"]
+        assert first["title"] != second["title"]
+        assert "8GB" in first["title"] and "4GB" in second["title"]
+
+    def test_specific_generation_query_never_resolves_to_an_unrelated_line(self, client, monkeypatch):
+        """
+        Regression test, CONFIRMED LIVE 2026-09-23: searching "iphone 15"
+        returned exactly one candidate -- 'iPhone Air 256 GB' -- a
+        different product line entirely, not iPhone 15. See
+        tests/test_resolve.py::TestSimilarity::
+        test_named_generation_vetoes_a_listing_with_no_generation_at_all
+        for the matcher.py-level fix and its full reasoning; this is the
+        same bug caught end-to-end through the real endpoint.
+        """
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("iPhone Air 256 GB: Thinnest iPhone Ever, 16.63 cm (6.5\") Display",
+                        "B0IPAIR256")])
+        monkeypatch.setattr(
+            "src.resolve.link_preview.fetch_preview",
+            lambda url, title_fallback=None: {
+                "available": True, "title": title_fallback,
+                "image_url": None, "price": None, "source_url": url})
+
+        r = client.get("/api/resolve", params={"q": "iphone 15"})
+        body = r.json()
+        assert body["candidates"] == []
 
     def test_resolve_filters_out_irrelevant_hits(self, client, monkeypatch):
         """
@@ -140,6 +242,13 @@ class TestResolve:
         find_listing already applies to its own best match) does, by
         checking the RESULT against the QUERY rather than trusting the page
         it came from.
+
+        UPDATED 2026-09-23: an empty candidate list for a curated family
+        query ("iphone" is one -- see _CURATED_FAMILY_LINEUPS) now also
+        clarifies with real iPhone choices rather than leaving the user
+        with nothing at all -- a strictly better outcome for the exact
+        "the search came back useless" case this test was built around,
+        not a regression of what it originally guarded.
         """
         monkeypatch.setattr(
             "src.collect.amazon_in_opencli.search_amazon_in",
@@ -153,7 +262,10 @@ class TestResolve:
                 "image_url": None, "source_url": url})
 
         r = client.get("/api/resolve", params={"q": "iphone"})
-        assert r.json() == {"candidates": []}
+        body = r.json()
+        assert body["candidates"] == []  # the junk itself never leaks through
+        assert "clarify" in body
+        assert "iPhone 17" in [c["label"] for c in body["clarify"]["chips"]]
 
     def test_resolve_degrades_to_empty_list_when_search_fails(self, client, monkeypatch):
         """The frontend's job on an empty list is to fall back to the old
@@ -198,6 +310,263 @@ class TestResolve:
         assert body["available"] is True
 
 
+class TestResolveFamilyClarify:
+    """
+    /api/resolve's Phase 2 (src.api.services._family_clarify) -- a bare
+    product-family query ("raspberry pi") whose plain search alone found
+    low-diversity results gets a clarifying question (curated model names
+    first, an LLM as a broader fallback), in the SAME {"candidates": [],
+    "clarify": {...}} shape /api/resolve's existing bare-brand clarify
+    already returns -- see _family_clarify's own docstring.
+
+    REVISED 2026-09-23 from an earlier version of this class that tested a
+    background-search "expand the candidate list" approach -- replaced
+    same day, after a live check against real Amazon.in for "raspberry pi"
+    returned exactly 2 hits (1 of them an accessory) and direct panel
+    feedback on that screenshot: ask, don't infer from a thin search.
+    """
+
+    def _fetch_preview_stub(self):
+        return lambda url, title_fallback=None: {
+            "available": True, "title": title_fallback,
+            "image_url": None, "price": None, "source_url": url}
+
+    def test_live_observed_iphone_scenario_clarifies_from_live_results(self, client, monkeypatch):
+        """
+        Regression test, 2026-09-23: the exact live screenshot that drove
+        this section's second revision -- searching "iphone" returned 8
+        real, distinct listings (17, 16, 17e, Air, 18 Pro Max, 18 Pro, 16e,
+        another 18 Pro) instead of clarifying. Two things must hold: (1) it
+        clarifies now, for EVERY bare family query, not only a thin one;
+        (2) the chips are the LIVE titles, not this project's own curated
+        iPhone entry -- which only lists "iPhone 17/17 Pro/16" and could
+        not have named the 18-series at all (see _live_family_clarify's
+        own docstring on why a static list can't keep up).
+        """
+        def must_not_be_called(*a, **k):
+            raise AssertionError("generate_json must not run when live results already answer")
+
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [
+                ("iPhone 17 256 GB: 15.93 cm (6.3\") Display with Promotion, A19 Chip", "B0IP17256"),
+                ("iPhone 16 128 GB: 5G Mobile Phone with Camera Control, A18", "B0IP16128"),
+                ("iPhone 17e 512 GB: 15.40 cm (6.1\") Super Retina XDR Display, A19 Chip", "B0IP17E512"),
+                ("iPhone Air 256 GB: Thinnest iPhone Ever, 16.63 cm (6.5\") Display", "B0IPAIR256"),
+                ("iPhone 18 Pro Max (256 GB) - Silver", "B0IP18PMAX"),
+                ("iPhone 18 Pro (256 GB) - Silver", "B0IP18PRO1"),
+                ("iPhone 16e 128 GB: Built for Apple Intelligence", "B0IP16E128"),
+                ("iPhone 18 Pro (256 GB) - Deep Blue", "B0IP18PRO2"),
+            ])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.generate_json", must_not_be_called)
+
+        r = client.get("/api/resolve", params={"q": "iphone"})
+        body = r.json()
+        assert body["candidates"] == []
+        assert "clarify" in body
+        labels = " | ".join(c["label"] for c in body["clarify"]["chips"])
+        assert "iPhone 18" in labels  # the model the curated list could not have named
+        assert "iPhone 17" in labels
+        assert "iPhone 16" in labels
+
+    def test_live_chip_label_has_no_dangling_punctuation(self, client, monkeypatch):
+        """The 6-word cut can land right after a hyphen a real title used
+        as its own separator -- must not leave a chip reading "...(256GB) -"."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("iPhone 17 Pro (256GB) - Titanium", "B0IP17PROT"),
+                       ("iPhone 16 (128GB) - Blue", "B0IP16BLUE")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+
+        r = client.get("/api/resolve", params={"q": "iphone"})
+        labels = [c["label"] for c in r.json()["clarify"]["chips"]]
+        assert all(not label.endswith(("-", ",", ":", "|", " ")) for label in labels)
+
+    def test_low_diversity_bare_family_query_uses_the_curated_lineup(self, client, monkeypatch):
+        """The reported case: "raspberry pi" alone, whose plain search
+        surfaces only one real board next to an accessory -- must clarify
+        using the curated lineup, WITHOUT needing an LLM call at all."""
+        def must_not_be_called(*a, **k):
+            raise AssertionError("generate_json must not run when the curated lineup already answers")
+
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Official Raspberry Pi 5 1GB RAM Single Board Computer", "B0PI5X"),
+                       ("Official Raspberry Pi 5 27W USB-C Power Supply", "B0PI5PSU")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.generate_json", must_not_be_called)
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi"})
+        body = r.json()
+        assert body["candidates"] == []
+        assert "clarify" in body
+        assert body["clarify"]["message"] == "Which Raspberry Pi do you have in mind?"
+        labels = [c["label"] for c in body["clarify"]["chips"]]
+        assert "Raspberry Pi 5" in labels
+        assert "Raspberry Pi 4 Model B" in labels
+        assert "Raspberry Pi Zero 2 W" in labels
+
+    def test_curated_chip_terms_strip_the_query_prefix(self, client, monkeypatch):
+        """Chip term is appended to what the user already typed by the
+        SAME frontend code path the bare-brand clarify chips already use
+        (see Landing.jsx) -- must be the distinguishing suffix ('5'), not
+        the full name ('Raspberry Pi 5'), or the re-search reads a doubled
+        'raspberry pi raspberry pi 5'."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Official Raspberry Pi 5 1GB RAM Single Board Computer", "B0PI5X")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi"})
+        chips = {c["label"]: c["term"] for c in r.json()["clarify"]["chips"]}
+        assert chips["Raspberry Pi 5"] == "5"
+        assert chips["Raspberry Pi 400"] == "400"
+        assert chips["Raspberry Pi Zero 2 W"] == "Zero 2 W"
+
+    def test_clicking_a_chip_resolves_to_a_specific_query_not_another_clarify(self, client, monkeypatch):
+        """The whole point: appending a chip's term must produce a query
+        specific enough that _query_names_a_specific_model no longer
+        triggers a second clarify -- the user gets an actual result."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Raspberry Pi 5 8GB Model B Development Board", "B0PI5A8GB0")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi 5"})
+        body = r.json()
+        assert "clarify" not in body
+        assert len(body["candidates"]) == 1
+
+    def test_specific_query_never_triggers_clarify(self, client, monkeypatch):
+        """"raspberry pi 5" already names a generation -- the plain search
+        result stands on its own."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Raspberry Pi 5 8GB Model B Development Board", "B0PI5A8GB0")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi 5"})
+        body = r.json()
+        assert "clarify" not in body
+
+    def test_high_diversity_bare_query_still_clarifies_using_live_results(self, client, monkeypatch):
+        """
+        REVISED 2026-09-23, direct panel feedback on a live "iphone"
+        screenshot: even though Amazon's own ranking already returned a
+        good, diverse candidate pool, a bare family query should still
+        clarify rather than hand back a full grid -- clarify is not only
+        for thin/wrong results any more. The chips must be built from
+        THESE live titles (not the curated/LLM lineup) -- see
+        _live_family_clarify's own docstring on why that matters (a static
+        list cannot know about a model that launched after it was written).
+        """
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Raspberry Pi 5 Model B Development Board", "B0PI5X"),
+                       ("Raspberry Pi 4 Model B Development Board", "B0PI4X"),
+                       ("Raspberry Pi 400 All-in-One Keyboard Computer", "B0PI400X")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr(
+            "src.intelligence.gemini.generate_json",
+            lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("must not need the LLM when live results already answer")))
+
+        r = client.get("/api/resolve", params={"q": "raspberry pi"})
+        body = r.json()
+        assert body["candidates"] == []
+        assert "clarify" in body
+        labels = [c["label"] for c in body["clarify"]["chips"]]
+        assert "Raspberry Pi 5 Model B Development" in labels
+        assert "Raspberry Pi 400 All-in-One Keyboard Computer" in labels
+
+    def test_llm_fallback_for_a_family_outside_the_curated_list(self, client, monkeypatch):
+        """A family this project has not hand-curated (anything not in
+        _CURATED_FAMILY_LINEUPS) falls to the LLM."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Acme Gadget Standard Edition", "B0ACMEGADGT")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr(
+            "src.intelligence.gemini.generate_json",
+            lambda system_prompt, user_prompt:
+                {"models": ["Acme Gadget Basic", "Acme Gadget Pro"]})
+
+        r = client.get("/api/resolve", params={"q": "acme gadget"})
+        body = r.json()
+        assert "clarify" in body
+        labels = [c["label"] for c in body["clarify"]["chips"]]
+        assert labels == ["Acme Gadget Basic", "Acme Gadget Pro"]
+
+    def test_no_curated_match_and_no_llm_key_degrades_to_the_plain_search_result(self, client, monkeypatch):
+        """The default, real-world case for a family this project has not
+        curated and no LLM key configured: must behave exactly like Phase 1
+        alone, never error and never clarify with nothing to offer."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Acme Gadget Standard Edition", "B0ACMEGADGT")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        # api_key left at conftest's default (always None) -- no override.
+
+        r = client.get("/api/resolve", params={"q": "acme gadget"})
+        body = r.json()
+        assert r.status_code == 200
+        assert "clarify" not in body
+        assert len(body["candidates"]) == 1
+
+    def test_llm_failure_degrades_to_the_plain_search_result(self, client, monkeypatch):
+        """A misbehaving or unreachable LLM must never turn a working
+        resolve response into an error."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Acme Gadget Standard Edition", "B0ACMEGADGT")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+
+        def boom(system_prompt, user_prompt):
+            raise RuntimeError("every provider failed")
+        monkeypatch.setattr("src.intelligence.gemini.generate_json", boom)
+
+        r = client.get("/api/resolve", params={"q": "acme gadget"})
+        body = r.json()
+        assert r.status_code == 200
+        assert "clarify" not in body
+        assert len(body["candidates"]) == 1
+
+    def test_malformed_llm_response_degrades_to_the_plain_search_result(self, client, monkeypatch):
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Acme Gadget Standard Edition", "B0ACMEGADGT")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        # "models" missing entirely, and not a list even if present elsewhere.
+        monkeypatch.setattr("src.intelligence.gemini.generate_json",
+                             lambda system_prompt, user_prompt: {"unexpected": "shape"})
+
+        r = client.get("/api/resolve", params={"q": "acme gadget"})
+        body = r.json()
+        assert r.status_code == 200
+        assert "clarify" not in body
+        assert len(body["candidates"]) == 1
+
+    def test_llm_naming_only_one_model_degrades_to_the_plain_search_result(self, client, monkeypatch):
+        """A single suggested name is not a CHOICE -- _family_clarify
+        requires at least 2 before it offers a clarify step at all."""
+        monkeypatch.setattr(
+            "src.collect.amazon_in_opencli.search_amazon_in",
+            lambda q: [("Acme Gadget Standard Edition", "B0ACMEGADGT")])
+        monkeypatch.setattr("src.resolve.link_preview.fetch_preview", self._fetch_preview_stub())
+        monkeypatch.setattr("src.intelligence.gemini.api_key", lambda: "fake-key")
+        monkeypatch.setattr("src.intelligence.gemini.generate_json",
+                             lambda system_prompt, user_prompt: {"models": ["Acme Gadget"]})
+
+        r = client.get("/api/resolve", params={"q": "acme gadget"})
+        body = r.json()
+        assert "clarify" not in body
+        assert len(body["candidates"]) == 1
+
+
 class TestAssessStreamUsesTheCollectionCache:
     """
     Regression test for the 2026-09-05 fix (Critical Finding while planning
@@ -240,6 +609,62 @@ class TestAssessStreamUsesTheCollectionCache:
         assert r1.status_code == 200
         assert r2.status_code == 200
         assert call_counts == {"reddit": 1, "amazon": 1, "youtube": 1}
+
+
+class TestAssessStreamForwardsAsin:
+    """
+    /api/product/{id}/assess-stream?...&asin=... -- see
+    collect_for_query's own docstring for why the EXACT listing a user
+    picked from /api/resolve must reach amazon.in collection instead of
+    letting it re-search by title text alone (which could converge on a
+    different, merely-similar listing than the one shown on screen).
+    """
+
+    def test_asin_query_param_reaches_ensure_amazon_in_collected(self, client, monkeypatch):
+        received = {}
+
+        def spy_ensure_amazon(product_id, title, brand, asin=None):
+            received["asin"] = asin
+            return fake_units("amazon")
+
+        monkeypatch.setattr("src.db.collection_cache.get_or_refresh",
+                             lambda product_id, source, collect_fn: collect_fn())
+        monkeypatch.setattr("src.collect.reddit_live.ensure_reddit_collected",
+                             lambda *a, **k: fake_units("reddit"))
+        monkeypatch.setattr("src.collect.amazon_in_live.ensure_amazon_in_collected",
+                             spy_ensure_amazon)
+        monkeypatch.setattr("src.collect.youtube_live.ensure_youtube_collected",
+                             lambda *a, **k: (fake_units("youtube"), {}))
+
+        r = client.get("/api/product/LIVE-asin-check/assess-stream",
+                        params={"title": "Raspberry Pi 5 4GB Model B", "asin": "B0ASIN0002"})
+
+        assert r.status_code == 200
+        assert received["asin"] == "B0ASIN0002"
+
+    def test_no_asin_param_forwards_none(self, client, monkeypatch):
+        """The common case -- opened via a plain search, no resolved
+        candidate -- must be unaffected."""
+        received = {}
+
+        def spy_ensure_amazon(product_id, title, brand, asin=None):
+            received["asin"] = asin
+            return fake_units("amazon")
+
+        monkeypatch.setattr("src.db.collection_cache.get_or_refresh",
+                             lambda product_id, source, collect_fn: collect_fn())
+        monkeypatch.setattr("src.collect.reddit_live.ensure_reddit_collected",
+                             lambda *a, **k: fake_units("reddit"))
+        monkeypatch.setattr("src.collect.amazon_in_live.ensure_amazon_in_collected",
+                             spy_ensure_amazon)
+        monkeypatch.setattr("src.collect.youtube_live.ensure_youtube_collected",
+                             lambda *a, **k: (fake_units("youtube"), {}))
+
+        r = client.get("/api/product/LIVE-no-asin-check/assess-stream",
+                        params={"title": "some title"})
+
+        assert r.status_code == 200
+        assert received["asin"] is None
 
 
 class TestAskSpecFallback:

@@ -244,13 +244,16 @@ def build_html(products: list[dict], units_by_product: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=OUT_HTML)
+    ap.add_argument("--sheet", type=Path, default=SHEET,
+                     help="which annotation_*.csv to build packets for "
+                          "(any of a/b/c share the same product set)")
     ap.add_argument("--units", type=int, default=UNITS_PER_PRODUCT)
     args = ap.parse_args()
 
     from src.data.audit import _load_corpus
     from src.eval.diagnose_f2 import unit_from_row
 
-    products = load_sheet()
+    products = load_sheet(args.sheet)
     wanted = {p["product_id"] for p in products}
     rows, _ = _load_corpus()
 

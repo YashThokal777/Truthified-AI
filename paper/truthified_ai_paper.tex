@@ -77,30 +77,6 @@ goutham.e@raisoni.net}
 
 \maketitle
 
-% vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-% TITLE SHORTLIST -- DELETE THIS ENTIRE BLOCK BEFORE SUBMISSION.
-% Draft-only aid so all three candidates can be read in the rendered PDF.
-% (C) is the one currently set as \title above. (A) was dropped because
-% "Disagreement as Evidence" foregrounds f4, which Section V reports as
-% showing no measurable association with human judgement.
-\iffalse  % DRAFT SHORTLIST DISABLED FOR SUBMISSION
-% vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-\begin{center}
-\fbox{\parbox{0.92\columnwidth}{\footnotesize
-\textbf{[DRAFT ONLY --- TITLE SHORTLIST, DELETE BEFORE SUBMISSION]}\\[2pt]
-\textbf{(A) \textit{currently active}} --- Disagreement as Evidence: An
-Explainable, Interval-Reported Trust Score for Cross-Platform Product
-Reviews\\[2pt]
-\textbf{(B)} --- Truthified AI: An Explainable Cross-Platform Trust Score
-for Online Product Reviews\\[2pt]
-\textbf{(C)} --- Beyond the Star Rating: Explainable, Interval-Reported
-Trust Scoring for Cross-Platform Review Evidence
-}}
-\end{center}
-\fi
-% ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-% END TITLE SHORTLIST -- DELETE TO HERE.
-% ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 \begin{abstract}
 Online platforms reduce reviewer opinion to a single aggregate rating,
@@ -120,27 +96,28 @@ Independence, Cross-Platform Agreement (CPA), Temporal Consistency, and
 Evidence Sufficiency. CPA is the paper's proposed credibility signal: it
 treats disagreement between a source with strong incentive to
 manipulate and one without as a measurable signal, quantified by a
-calibrated Jensen--Shannon distance. It is reported here as a
-calibrated mechanism that does not yet validate, showing no measurable
-association with human judgement at this sample size. An independently
-verified, mechanically audited study of 60 products establishes that
-the ETS correlates with blind human trustworthiness judgement (Spearman
-$\rho=+0.422$, 95\% CI $[+0.178,+0.619]$, $n=58$), at annotator
-agreement $\alpha=0.892$ against a preregistered floor of 0.60.
-Sentiment classification reaches 0.9402 accuracy at 0.0117 expected
-calibration error, against star-derived weak labels; aspect-level sentiment (DeBERTa-v3)
-reaches 0.818 on the SemEval-2014 laptop test set. Authenticity is
-scored by five label-free heuristic signals rather than a
-domain-trained classifier, avoiding dependence on domain-matched
-labelled training data. Limits are reported alongside: whether the ETS
-beats the raw star rating is undecided, and a paired bootstrap finds
-Evidence Sufficiency, its strongest individual factor,
-\emph{significantly outperforms} the six-factor composite that
-contains it ($\Delta\rho=-0.291$, 95\% CI $[-0.535,-0.038]$). This is
-this paper's most important negative result, reported at equal
-prominence to its positive ones. TRF AI ships a retrieval-grounded
-evidence assistant and a dashboard in which every value traces to its
-evidence.
+calibrated Jensen--Shannon distance; at this sample size it does not
+yet show a measurable link with human judgement. \textbf{Results, in
+plain terms.} Sentiment detection is correct 94.0\% of the time, and its
+confidence is reliable: when it reports 90\% certainty it is right about
+90\% of the time (calibration error 0.0117). Feature-level (aspect)
+sentiment, from a DeBERTa-v3 model, is correct 81.8\% of the time on the
+SemEval-2014 laptop test set, and 68\% on hard sentences that praise one
+feature and criticise another (up from 51\%). Three human annotators
+rated 60 products blind and agreed strongly with each other
+($\alpha=0.892$, floor 0.60). The ETS agrees with their ratings at
+Spearman $\rho=+0.422$ (0 means no link, 1 a perfect one), a moderate
+link. Each such number carries a 95\% confidence interval (CI): the
+range the true value most likely lies in, given only 58 rated products.
+Here the CI is $[+0.178,+0.619]$; the whole range is above zero, so the
+link is unlikely to be chance, though its exact strength is uncertain.
+Refitting the factor weights on real data raises agreement to
+$\rho=+0.762$ on products held out from the fit. Limits are reported
+with equal weight: the ETS is not yet shown to beat the plain star
+rating, and simply measuring how much credible evidence exists
+(Evidence Sufficiency) agrees with humans better than the full
+six-factor score ($\Delta\rho=-0.291$, CI $[-0.535,-0.038]$, entirely
+below zero), this paper's most important negative result.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -177,15 +154,15 @@ point value with no interval or per-component breakdown. None of this work
 (surveyed in Section~\ref{sec:lit}) fuses these signals into one,
 interval-reported, per-factor-explained judgement about an entire
 cross-platform evidence base, and none treats \emph{disagreement} between
-structurally different platforms as a credibility signal rather than
-noise to be averaged away.
+structurally different platforms as a credibility signal; it is
+usually averaged away.
 
 \textbf{Our Solution and Contributions.} To close this gap, our research
 presents Truthified AI (TRF AI), which fuses opinion evidence gathered
 across commercially and structurally distinct platforms into a single,
-interval-reported, per-factor-explained trust judgement, treating
-cross-platform disagreement as a credibility signal rather than noise. TRF
-AI makes the following contributions:
+interval-reported, per-factor-explained trust judgement, and uses
+cross-platform disagreement as a credibility signal. TRF AI makes the
+following contributions:
 
 \begin{itemize}
 \item A multi-source evaluation pipeline spanning Amazon, Reddit, and
@@ -248,9 +225,9 @@ fabrication as anomaly or coordination
 (Section~\ref{sub:models}). Such classifiers report high in-domain
 accuracy, but \emph{cross-domain transfer} is comparatively unstudied
 \cite{tseng2026crossdomain, rostam2025plmsurvey, greco2025conceptdrift}.
-Our research sidesteps that gap by scoring Authenticity with five
-label-free heuristic signals (Section~\ref{sub:models}) rather than a
-domain-trained classifier, evidence that a per-review verdict, however
+We avoid that gap by scoring Authenticity with five label-free
+heuristic signals (Section~\ref{sub:models}) instead of a
+domain-trained classifier, since a per-review verdict, however
 accurate in-domain, does not answer a shopper's actual question about the
 \emph{evidence base as a whole}.
 
@@ -266,12 +243,12 @@ low-resource domains
 tripartite-graph sentiment transfer \cite{jiang2024crossdomainabsa}. None
 of this connects ABSA to a downstream credibility measure; it stops at
 attribute-level extraction, a gap our own ABSA comparison
-(Section~\ref{sec:system}) reports with significance testing rather than
-a point estimate alone.
+(Section~\ref{sec:system}) reports with a significance test, not only
+a point estimate.
 
 \subsection{Explainable, calibrated, and trustworthy scoring}
 XAI increasingly requires a prediction to carry a stated basis and an
-honest measure of uncertainty \cite{mohseni2021xaisurvey}, now recognised
+explicit measure of uncertainty \cite{mohseni2021xaisurvey}, now recognised
 for LLM safety as well. Calibration research, including dynamic
 calibration for semi-supervised sequence labelling
 \cite{xu2026calibration} and uncertainty-aware validation for
@@ -283,7 +260,7 @@ manufacture an apparent Cross-Platform Agreement signal that does not
 exist in the evidence. Trust and reputation scores in e-commerce and
 recommenders \cite{xie2018reputation, kheiri2026emotionrec,
 choudhary2024multimodalcred} report a single point value with no
-interval or per-factor breakdown, making thin and genuinely abundant
+interval or per-factor breakdown, making thin and truly abundant
 evidence look identical to the end user. Closest in spirit to our
 human-validation study is recent work comparing LLMs against human
 judges on content credibility \cite{liu2026decoy}, the same scrutiny
@@ -295,9 +272,9 @@ pools or averages them, on the implicit assumption that more data from
 more places is uniformly better. Our central departure treats
 \emph{systematic disagreement} between a high-incentive source (a
 purchase-gated marketplace) and a low-incentive one (pseudonymous
-discussion) as a credibility signal in its own right, rather than noise
-diluted by pooling. This requires a genuine distributional distance
-rather than a bounded divergence measure, and a measured correction for
+discussion) as a credibility signal in its own right, where pooling
+would dilute it. This needs a true distributional distance, not a
+bounded divergence measure, and a measured correction for
 the platform-level baseline gap that even two perfectly agreeing sources
 exhibit from differing audience self-selection.
 
@@ -315,12 +292,12 @@ guarantee than a prompt instruction to "ignore unreliable sources."
 
 \subsection{Gap analysis and our contributions}
 Synthesised across all five clusters, no system (i) reasons at the level
-of the whole evidence base rather than the individual review, (ii)
+of the whole evidence base instead of the single review, (ii)
 reports its judgement with an explicit, per-factor-attributable
 confidence interval, (iii) treats cross-platform disagreement as
-informative rather than noise, and (iv) subjects its central claim to an
-independently-verified human-validation study rather than benchmark
-metrics alone. Our contributions (Section~\ref{sec:intro}) close each gap
+informative, and (iv) tests its central claim with an
+independently-verified human-validation study as well as benchmark
+metrics. Our contributions (Section~\ref{sec:intro}) close each gap
 directly: the collection pipeline and Cross-Platform Agreement address
 (i) and (iii); the Explainable Trust Score and refusal gate address (ii);
 and the human-validation methodology addresses (iv).
@@ -721,7 +698,7 @@ All results follow a pre-registered discipline: success and failure
 criteria are fixed before a result is computed, annotator agreement is
 checked before any validity claim, and a difference between two
 correlations is only declared when their bootstrap confidence intervals
-do not overlap. A higher point estimate alone is not a win. Every
+do not overlap; a higher point estimate alone does not count. Every
 number is measured against the static historical evaluation set
 (Section~\ref{sub:data}), never the live path, so results are
 reproducible against a fixed snapshot. Two assumptions bound what
@@ -731,7 +708,7 @@ a gold label, and $n$ varies by row since a product enters a correlation
 only if both compared quantities are defined for it (Table~\ref{tab:e6},
 Table~\ref{tab:perfactor}). The central limitation is sample size:
 58--60 products and 3 annotators keep every interval wide, so results
-below read as a real but moderate signal, not a precise effect size.
+below show a moderate signal, not a precise effect size.
 
 \subsection{Comparative analysis}
 \label{sub:baselines}
@@ -741,18 +718,18 @@ review count, and Evidence Sufficiency alone (the strongest individual
 factor, testing whether combining six factors beats simply counting
 credible evidence). Each comparison is tested by a paired bootstrap on
 $\Delta\rho$: resampling products, computing both correlations against
-the same resampled human ratings each draw, rather than eyeballing
-whether two separate intervals overlap, since those are not the same
-test and can disagree. Against the star rating, $\Delta\rho=+0.414$,
+the same resampled human ratings each draw. This is stricter than
+checking whether two separate intervals overlap, and the two tests can
+disagree. Against the star rating, $\Delta\rho=+0.414$,
 95\% CI $[-0.001,+0.769]$: \textbf{no difference is demonstrated}, though
 the interval only barely contains zero. Against review count,
 $\Delta\rho=-0.193$, CI $[-0.460,+0.075]$: also no difference
 demonstrated. Against Evidence Sufficiency alone, $\Delta\rho=-0.291$,
 CI $[-0.535,-0.038]$: \textbf{this interval excludes zero}. The
 strongest single factor significantly outperforms the six-factor
-composite that contains it. This is the least flattering result in this
-work, reported at equal prominence, and it is stronger than a simple
-overlap check would have shown. The honest reading is that this
+composite that contains it. This is the weakest result in this work,
+and we report it as prominently as the others; a simple overlap check
+would not have detected it. It means that this
 multi-factor, interval-reported score is not yet shown to out-rank the
 simplest available heuristics on ranking accuracy, and is significantly
 \emph{beaten} by one of its own six inputs used alone. Its case rests
@@ -783,8 +760,7 @@ defined; $n$ varies by row rather than a common subsample.
 \subsection{Parameters}
 \label{sub:parameters}
 Fig.~\ref{fig:eightparams} and Table~\ref{tab:eightparams} bring six
-headline parameters together into one comparison rather than leaving
-them scattered: sentiment accuracy and calibration error, ABSA accuracy
+headline parameters together in one place: sentiment accuracy and calibration error, ABSA accuracy
 on the SemEval-2014 laptop test set, inter-annotator agreement, the Trust Score's
 correlation with human judgement, and the weight-refit's out-of-fold
 correlation. All six sit on a shared 0--1 scale; the dashed line marks
@@ -798,10 +774,10 @@ worst (maximum) signal sets that unit's suspicion score. No
 domain-matched labelled training data is needed, avoiding the specific
 failure measured above: a classifier trained on one review domain not
 transferring to another. The heuristics are not claimed immune to every
-form of platform-to-platform distribution shift. The weakest parameter
-shown is informative rather than embarrassing: the Trust Score's own
-human-judgement correlation (0.422) is the honest headline result this
-paper reports, not the strongest number on the chart.
+form of platform-to-platform distribution shift. The lowest value on
+the chart, the Trust Score's correlation with human judgement (0.422),
+is still this paper's main result, even though it is not the largest
+number shown.
 
 \begin{figure}[htbp]
 \centerline{\includegraphics[width=0.92\linewidth]{figures/fig8_eight_parameters.png}}
@@ -881,7 +857,7 @@ score reported elsewhere as $\rho=+0.422$ (Table~\ref{tab:e6}). On that
 narrower basis: $\rho=+0.477$, $[+0.257,+0.653]$. In-sample best:
 $\rho=+0.762$, concentrating weight on $f_6$, the review-counter
 degeneracy Section~\ref{sec:xai} warns against, shown only so the
-overfitting gap is visible. Out-of-fold (the honest number):
+overfitting gap is visible. Out-of-fold (the reliable estimate):
 $\rho=+0.762$, $[+0.635,+0.852]$. This narrower pre-registered bar is
 passed, but it is not Section~\ref{sec:evalmethod}'s stricter rule of
 non-overlapping intervals, which these two raw intervals fail (they
@@ -901,7 +877,7 @@ finding that $f_6$ alone also beats the shipped composite, the grid
 search's real achievement is finding an allocation that approaches
 $f_6$'s own performance, not one that adds validated information beyond
 it. Deploying the refit weights is a separate decision from reporting
-that they exist, and concentrating weight on $f_6$ is exactly what
+that they exist, and concentrating weight on $f_6$ is what
 Section~\ref{sec:xai}'s interpretability constraints were built to
 prevent.
 
@@ -952,8 +928,8 @@ restricted to $f_1$--$f_5$ with $f_6$ fixed by rubric
 $1-\mathrm{JSD}$ to $\exp(-\bar d/D_0)$, since the former saturates near
 1.0 for platforms a reader would not call agreeing. The sentiment and
 aspect models remain opaque, but their \emph{fusion} is auditable end to
-end, and the system declines rather than guesses when it cannot support
-a claim.
+end, and the system declines to score when it cannot support a
+claim.
 
 Two properties hold unconditionally, not only on the observed evaluation
 set: the Trust Score is always a number in $[0,100]$ however many factors
@@ -1014,7 +990,7 @@ Table~\ref{tab:perfactor}).
 \section{Conclusion and Future Enhancement}
 Our research presented TRF AI, a cross-platform, explainable review
 trust-assessment system that reports credibility as an interval-scored,
-six-factor-explained Trust Score rather than a bare aggregate, built on
+six-factor-explained Trust Score instead of a bare average, built on
 an incentive-aware, multi-source evidence pipeline and a calibrated
 cross-platform-disagreement signal. Two data pools support this
 (Section~\ref{sub:data}): a live production path (Amazon, Reddit, YouTube
@@ -1030,20 +1006,20 @@ of this project's own annotators, is reported for sentiment
 classification (against star-derived weak labels) and aspect-based
 sentiment (against the official SemEval-2014 laptop test set), Table~\ref{tab:eightparams}.
 An independently-verified, mechanically audited 60-product
-human-validation study, following the retraction and genuine repeat of
+human-validation study, following the retraction and full repeat of
 an earlier attempt whose annotator independence could not be
-established, finds a real, positive correlation between the composite
+established, finds a positive correlation between the composite
 score and blind human trustworthiness judgement ($\rho=+0.422$,
 excluding zero), and a pre-registered, out-of-fold weight-refit test
 shows the shipped factor weights are improvable, though not
 distinguishable from simply using Evidence Sufficiency alone
-(Section~\ref{sec:results}). Two of the six factors currently work
-against the score rather than for it (Table~\ref{tab:perfactor}), and a
+(Section~\ref{sec:results}). Two of the six factors currently pull the
+score away from human judgement (Table~\ref{tab:perfactor}), and a
 paired bootstrap on the same 58 products finds Evidence Sufficiency
 alone \emph{significantly outperforms} the six-factor composite that
 contains it ($\Delta\rho=-0.291$, 95\% CI $[-0.535,-0.038]$,
 Table~\ref{tab:e6}), this paper's most important negative result.
-Whether the score beats the raw star rating remains genuinely open:
+Whether the score beats the raw star rating is still open:
 that interval only barely contains zero ($\Delta\rho=+0.414$, CI
 $[-0.001,+0.769]$).
 

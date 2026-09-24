@@ -100,15 +100,38 @@ _UNSAFE_URL_CHARS = re.compile(r"[&|<>^\"'\r\n\t\x00]")
 # publishes them), then Amazon's own real product-image element (confirmed
 # live to hold the true photo, not a sprite), then a generic <img> as a
 # last resort -- always something over nothing, never a fabricated value.
+#
+# PRICE added 2026-09-23, same call -- this eval already loads the page for
+# the image, so reading price here costs nothing extra (no second opencli
+# round trip). Returned as the RAW DISPLAY TEXT ('.a-offscreen' already
+# renders as "₹4,499.00" on amazon.in), not parsed into a number: this
+# project passes scraped strings through rather than reimplementing
+# currency/locale parsing, and a raw string can never be silently wrong
+# about what currency it's in. Amazon does not reliably publish a price
+# `og:` meta tag (confirmed live: absent on multiple real amazon.in product
+# pages), so the DOM selectors are the primary path there --
+# '#corePrice_feature_div .a-price .a-offscreen' is the current buy-box
+# price; the bare '.a-price .a-offscreen' and the older '#priceblock_*' ids
+# are fallbacks for layout variants. `product:price:amount` (+ currency)
+# covers non-Amazon sites that DO publish it. null, never a guess, if none
+# of these are present.
 _PREVIEW_JS = (
     "(() => {"
     "const meta = (sel) => { const el = document.querySelector(sel); return el ? el.content : null; };"
     "const img = (sel) => { const el = document.querySelector(sel); return el ? el.src : null; };"
+    "const text = (sel) => { const el = document.querySelector(sel); "
+    "const t = el ? el.textContent : null; return t ? t.trim() : null; };"
     "const title = meta('meta[property=\"og:title\"]') || meta('meta[name=\"twitter:title\"]')"
     " || document.title || null;"
     "const image = meta('meta[property=\"og:image\"]') || meta('meta[name=\"twitter:image\"]')"
     " || img('#landingImage') || img('#imgTagWrapperId img') || img('img') || null;"
-    "return { title, image };"
+    "const amount = meta('meta[property=\"product:price:amount\"]');"
+    "const currency = meta('meta[property=\"product:price:currency\"]');"
+    "const price = (amount ? (currency ? currency + ' ' + amount : amount) : null)"
+    " || text('#corePrice_feature_div .a-price .a-offscreen')"
+    " || text('.a-price .a-offscreen')"
+    " || text('#priceblock_ourprice') || text('#priceblock_dealprice') || null;"
+    "return { title, image, price };"
     "})()"
 )
 
@@ -171,16 +194,22 @@ def _browser_cmd(*args: str) -> dict:
 
 def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
     """
-    Best-effort preview for ANY url: {available, title, image_url,
+    Best-effort preview for ANY url: {available, title, image_url, price,
     source_url}. `title_fallback` is used only when the page itself yields
     no usable title (or the fetch fails outright) -- pass the caller's own
     already-known title (e.g. an Amazon.in search result's title) when
     there is one, since that is always better than reading the page a
     second time.
+
+    `price` is the raw on-page display text (e.g. "₹4,499.00") or None --
+    never required for `available`, unlike the image: a real product page
+    with a temporarily out-of-stock or hidden price is still the product
+    the user asked to confirm.
     """
     if _UNSAFE_URL_CHARS.search(url):
         return {"available": False, "reason": "unsupported characters in url",
-                "title": title_fallback or url, "image_url": None, "source_url": url}
+                "title": title_fallback or url, "image_url": None, "price": None,
+                "source_url": url}
 
     try:
         _browser_cmd("open", url)
@@ -189,6 +218,7 @@ def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
         image = result.get("image") or None
         if image and not _looks_like_a_product_image(image):
             image = None
+        price = (result.get("price") or "").strip() or None
 
         # CONFIRMED LIVE 2026-08-31: a search-results/category page (not a
         # specific product page) still has a real <title> -- "Amazon.in :
@@ -205,18 +235,20 @@ def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
             return {"available": False,
                     "reason": "no product image found -- this looks like a "
                               "search or category page, not a specific product",
-                    "title": title_fallback or url, "image_url": None,
+                    "title": title_fallback or url, "image_url": None, "price": None,
                     "source_url": url}
 
         return {
             "available": True,
             "title": title or title_fallback or url,
             "image_url": image,
+            "price": price,
             "source_url": url,
         }
     except LinkPreviewError as e:
         return {"available": False, "reason": str(e),
-                "title": title_fallback or url, "image_url": None, "source_url": url}
+                "title": title_fallback or url, "image_url": None, "price": None,
+                "source_url": url}
     finally:
         try:
             _browser_cmd("close")

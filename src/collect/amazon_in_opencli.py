@@ -504,9 +504,24 @@ def _to_opinion_unit(review: dict, product_id: str, source_url: str) -> Optional
     )
 
 
-def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], Optional[str]]:
+def collect_for_query(product_id: str, query: str,
+                       asin: Optional[str] = None) -> tuple[list[OpinionUnit], Optional[str]]:
     """
     Collect opinion units for one free-text query.
+
+    `asin` -- pass this when the caller already knows the EXACT listing
+    (e.g. the specific card a person picked from /api/resolve's candidate
+    grid), skipping find_listing's own search-and-relevance-score entirely
+    and going straight to that listing's review page. Added 2026-09-23:
+    without it, two candidates the user can tell apart on screen -- "Pi 5
+    8GB" and "Pi 5 4GB" -- were re-searched by their own title text and
+    could still converge on the SAME top-ranked Amazon hit (a title that
+    specific usually, not always, re-finds itself at rank 1), silently
+    collecting one variant's reviews under the other's name with no way to
+    tell from the result. Skips a whole redundant search too, not just
+    fixing a risk. None (every OTHER caller: a typed query with no resolved
+    listing yet) is unchanged -- falls through to find_listing exactly as
+    before.
 
     Returns (units, error), same shape as reddit_opencli.collect_for_product
     and youtube_loader.collect_for_product. `error` is set only when the
@@ -515,13 +530,16 @@ def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], O
     amazon.in listing, which is a normal empty result reported by the
     caller, not an error.
     """
-    try:
-        found = find_listing(query)
-    except OpenCliError as e:
-        return [], str(e)
-    if found is None:
-        return [], None
-    _title, _asin, reviews_url = found
+    if asin:
+        reviews_url = _reviews_url(asin)
+    else:
+        try:
+            found = find_listing(query)
+        except OpenCliError as e:
+            return [], str(e)
+        if found is None:
+            return [], None
+        _title, _asin, reviews_url = found
 
     try:
         page = _fetch_reviews_page(reviews_url)
@@ -689,6 +707,78 @@ def _parse_about_bullets(text: str) -> list[str]:
     return bullets[:_ABOUT_MAX]
 
 
+# The listing's own photo gallery, read in the page with `browser eval` (the
+# Markdown `extract` gives no reliable image order -- see link_preview.py's
+# docstring for the same finding on the landing image). Amazon's image
+# block script carries every gallery photo as
+# 'colorImages': { 'initial': [{hiRes, large, ...}, ...] }; the #altImages
+# thumbnail strip is the fallback, skipping its video tiles.
+_GALLERY_JS = (
+    "(() => {"
+    "const out = [];"
+    "const add = (u) => { if (u && /\\/images\\/I\\//.test(u) && !out.includes(u)) out.push(u); };"
+    "for (const s of document.querySelectorAll('script')) {"
+    "const t = s.textContent || '';"
+    "if (!t.includes('colorImages')) continue;"
+    "const m = t.match(/'colorImages'\\s*:\\s*\\{\\s*'initial'\\s*:\\s*(\\[[\\s\\S]*?\\])\\s*\\}/);"
+    "if (!m) continue;"
+    "try { for (const im of JSON.parse(m[1])) add(im.hiRes || im.large); } catch (e) {}"
+    "}"
+    "if (!out.length) document.querySelectorAll('#altImages li.imageThumbnail img').forEach(i => add(i.src));"
+    "const li = document.querySelector('#landingImage');"
+    "if (!out.length && li) add(li.getAttribute('data-old-hires') || li.src);"
+    "return { images: out };"
+    "})()"
+)
+
+MAX_GALLERY_IMAGES = 10
+GALLERY_IMAGE_SIZE = 800  # px, longest side -- Amazon's CDN resizes on the URL
+_AMAZON_IMG_RE = re.compile(r"^(https://[^/]*media-amazon\.com/images/I/[^./]+)(?:\.[^/]*?)?\.(jpg|jpeg|png|webp)$", re.I)
+
+
+def gallery_image_url(url: str, size: int = GALLERY_IMAGE_SIZE) -> Optional[str]:
+    """One Amazon CDN photo at `size`px: the size/crop modifiers between the
+    image id and the extension (._AC_US40_, ._SX679_, ...) are replaced by
+    ._SL<size>_. Anything that isn't an Amazon product photo is dropped."""
+    m = _AMAZON_IMG_RE.match((url or "").strip())
+    if not m:
+        return None
+    return f"{m.group(1)}._SL{size}_.{m.group(2).lower()}"
+
+
+def parse_gallery(result: dict) -> list[str]:
+    out: list[str] = []
+    for u in (result or {}).get("images") or []:
+        u = gallery_image_url(u) if isinstance(u, str) else None
+        if u and u not in out:
+            out.append(u)
+    return out[:MAX_GALLERY_IMAGES]
+
+
+def _fetch_listing_page(url: str) -> tuple[str, list[str]]:
+    """The listing's Markdown and its photo gallery, from ONE open of the
+    page -- same open/extract/close contract as _fetch_reviews_page, with a
+    gallery eval before the close. A failed eval only loses the photos."""
+    if _UNSAFE_URL_CHARS.search(url):
+        raise OpenCliError(
+            f"refusing to pass a URL containing a shell metacharacter to "
+            f"opencli (see _UNSAFE_URL_CHARS): {url!r}"
+        )
+    try:
+        _browser_cmd("open", url)
+        data = _browser_cmd("extract", "--chunk-size", "60000")
+        try:
+            images = parse_gallery(_browser_cmd("eval", _GALLERY_JS))
+        except OpenCliError:
+            images = []
+        return data.get("content", "") or "", images
+    finally:
+        try:
+            _browser_cmd("close")
+        except OpenCliError:
+            pass
+
+
 def fetch_product_details(asin: str) -> dict:
     """
     Live spec sheet for one ASIN's Amazon.in listing page.
@@ -698,27 +788,30 @@ def fetch_product_details(asin: str) -> dict:
     reviews) against /dp/<asin> instead of /product-reviews/<asin> -- the
     spec table lives only on the listing page itself.
 
+    Also returns `images`, the listing's photo gallery (added 2026-09-24 for
+    the product page's gallery), read on the same page visit -- present
+    even when the spec table isn't, since a listing with no table still has
+    photos.
+
     Never raises: {"available": False, "reason": ...} on any OpenCLI
     failure or on a page with no parseable spec table, matching every
     other external-call contract in this project (see product_specs.py,
     llm_summary.py).
     """
     url = _product_url(asin)
+    base = {"asin": asin, "source_url": url, "groups": [], "about": [], "images": []}
     try:
-        text = _fetch_reviews_page(url)
+        text, images = _fetch_listing_page(url)
     except OpenCliError as e:
-        return {"available": False, "reason": str(e), "groups": [], "about": [],
-                "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": str(e)}
+    base["images"] = images
     if not text:
-        return {"available": False, "reason": "Empty page.", "groups": [], "about": [],
-                "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": "Empty page."}
     groups = _parse_product_specs(text)
     about = _parse_about_bullets(text)
     if not groups and not about:
-        return {"available": False, "reason": "No parseable spec table on this listing.",
-                "groups": [], "about": [], "asin": asin, "source_url": url}
-    return {"available": True, "reason": None, "groups": groups, "about": about,
-            "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": "No parseable spec table on this listing."}
+    return {**base, "available": True, "reason": None, "groups": groups, "about": about}
 
 
 # --------------------------------------------------------------------- progress / provenance

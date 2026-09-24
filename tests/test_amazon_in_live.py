@@ -56,3 +56,23 @@ class TestEnsureAmazonInCollected:
                    return_value=(collected, None)):
             units = ensure_amazon_in_collected("P1", "some title", None)
         assert units == collected
+
+    def test_asin_is_forwarded_to_collect_for_query(self):
+        """A /api/resolve candidate's exact ASIN must reach collect_for_query
+        so collection cannot re-search and converge on a different listing
+        than the one the user picked -- see collect_for_query's own
+        docstring."""
+        with patch("src.collect.amazon_in_live.collect_for_query",
+                   return_value=([], None)) as mock_collect:
+            ensure_amazon_in_collected("P1", "Raspberry Pi 5 4GB", None,
+                                        asin="B0ASIN0002")
+        mock_collect.assert_called_once_with("P1", "Raspberry Pi 5 4GB",
+                                              asin="B0ASIN0002")
+
+    def test_no_asin_still_defaults_to_none(self):
+        """The common case (a raw typed query, no resolved listing) is
+        unchanged -- collect_for_query still falls back to its own search."""
+        with patch("src.collect.amazon_in_live.collect_for_query",
+                   return_value=([], None)) as mock_collect:
+            ensure_amazon_in_collected("P1", "some title", None)
+        mock_collect.assert_called_once_with("P1", "some title", asin=None)

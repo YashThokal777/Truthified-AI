@@ -189,6 +189,33 @@ _CANDIDATE_MIN_RELEVANCE = 0.55
 _CLEAN_TITLE_RE = re.compile(r"[:|]")
 _TIER_WORD_RE = re.compile(r"\b(pro|max|plus|ultra|mini)\b", re.IGNORECASE)
 
+# How many of Amazon's own top search hits /api/resolve looks at before
+# filtering by relevance. THIS IS NOT amazon_in_opencli.MAX_CANDIDATES --
+# that constant gates find_listing's live-collection "how many tries before
+# giving up on this exact query" budget, a different trade-off (each try is
+# free here, since search_amazon_in already returns every hit from one
+# already-fetched search page; this is a local list slice, not an extra
+# browser round trip). Kept separate so raising this can never change
+# find_listing's collection behaviour.
+#
+# CONFIRMED 2026-09-23 (review panel): "raspberry pi" surfaces five real
+# board variants (5, 4, 400, Zero 2 W, Pico 2) PLUS several kit/accessory
+# listings ahead of some of them in Amazon's own order. Reusing
+# MAX_CANDIDATES (6) here meant only the first 6 hits were ever scored, and
+# on a real run of this query most of those six were kit/accessory listings
+# -- the panel saw one Raspberry Pi, not the product line. Raised to 20:
+# still one search call, no added latency, just scoring more of a list
+# already in hand.
+_RESOLVE_SEARCH_DEPTH = 20
+
+# How many candidates /api/resolve returns. Was 3 -- right-sized for "two
+# real hits plus maybe a near-miss", wrong for a query that names a whole
+# product family. Raised alongside _RESOLVE_SEARCH_DEPTH so scoring more
+# hits actually reaches the user instead of being cut back down to 3.
+# frontend/src/index.css's `.candgrid` is `auto-fill`, uncapped, so this
+# needs no frontend change to render.
+_RESOLVE_MAX_CANDIDATES = 8
+
 # CONFIRMED LIVE 2026-08-31: "Samsung mobile" against the real, correct
 # "Samsung Galaxy A56" scored 0.47, below _CANDIDATE_MIN_RELEVANCE -- real
 # listings brand themselves ("Galaxy A56"), they do not restate the generic
@@ -208,9 +235,21 @@ _CATEGORY_WORD_RE = re.compile(
 )
 
 
-def _clean_candidate_title(title: str, max_words: int = 8) -> str:
+def _clean_candidate_title(title: str, max_words: int = 12) -> str:
     """The part of a listing title that reads like a catalogue entry, not
-    the SEO-stuffed spec dump after it -- see /api/resolve's docstring."""
+    the SEO-stuffed spec dump after it -- see /api/resolve's docstring.
+
+    max_words was 8 until 2026-09-23: too tight whenever the word that
+    actually identifies a listing as an ACCESSORY sits past word 8, which a
+    seller's brand-first, spec-heavy title routinely does. CONFIRMED:
+    "Raspberry Pi 4 Power Supply USB-C 5.1V 3A Adapter" truncated to
+    "...USB-C 5.1V 3A" at 8 words -- dropping "Adapter", the one word
+    similarity()'s accessory-marker check needed to cap this below
+    _CANDIDATE_MIN_RELEVANCE -- and it scored a false 1.000, taking a
+    candidate slot a real board variant should have had. 12 keeps that word
+    in for titles like it while still trimming the trailing keyword-stuffing
+    a real listing piles on beyond that.
+    """
     head = _CLEAN_TITLE_RE.split(title, maxsplit=1)[0]
     return " ".join(head.split()[:max_words])
 
@@ -243,6 +282,283 @@ def _candidate_relevance(query: str, title: str) -> float:
     if not tier_markers(query):
         title = _TIER_WORD_RE.sub("", title)
     return similarity(query, _clean_candidate_title(title))
+
+
+# Phase 3 (query-resolution plan, 2026-09-23): a short label distinguishing
+# ONE CARD from its siblings when a query surfaces a whole product line --
+# "raspberry pi" now returns Pi 5 8GB, Pi 5 4GB, Pi 4 8GB, Pi 4 4GB side by
+# side (see _RESOLVE_SEARCH_DEPTH above), and the title alone buries the one
+# thing that tells two of those apart in the middle of a long product name.
+# DISPLAY ONLY -- this never feeds back into scoring, filtering or grouping,
+# so a wrong or missing badge can only make a card look less informative,
+# never hide or merge a real candidate the way the grouping approach this
+# plan explicitly deferred could have.
+_CAPACITY_RE = re.compile(r"\b(\d+\s?(?:GB|TB))\b", re.IGNORECASE)
+_BUNDLE_WORD_RE = re.compile(r"\b(kit|combo|bundle)\b", re.IGNORECASE)
+# Same word list as matcher._TIER_MARKERS, but as an ORDERED regex rather
+# than the set tier_markers() returns -- "iPhone 17 Pro Max" must read
+# "Pro Max" here, not "Max Pro" (frozenset order, alphabetical once
+# sorted). This is display text for a person, so word order matters even
+# though it plays no role in matcher.py's own identity check.
+_TIER_WORD_ORDERED_RE = re.compile(r"\b(pro|max|plus|ultra|mini)\b", re.IGNORECASE)
+
+
+def _candidate_variant_badge(title: str) -> Optional[str]:
+    """RAM/storage capacity, tier word(s) in the title's own order, and/or a
+    kit-bundle indicator, joined with ' · ' -- whichever of these the title
+    actually names. None when the title carries no such marker; never
+    invented."""
+    parts = []
+    capacity = _CAPACITY_RE.search(title)
+    if capacity:
+        parts.append(capacity.group(1).upper().replace(" ", ""))
+    tiers = _TIER_WORD_ORDERED_RE.findall(title)
+    if tiers:
+        parts.append(" ".join(t.capitalize() for t in tiers))
+    if _BUNDLE_WORD_RE.search(title):
+        parts.append("Kit")
+    return " · ".join(parts) if parts else None
+
+
+# ------------------------------------------------------- Phase 2: family clarify
+#
+# Query-resolution plan, 2026-09-23, REVISED TWICE same day, both times
+# after a live check against real Amazon.in:
+#
+#   v1 tried to fill a thin candidate pool with extra background searches.
+#      Run live against "raspberry pi", Amazon's own ranking returned
+#      exactly TWO hits clearing _CANDIDATE_MIN_RELEVANCE at all -- one
+#      real board, one accessory (a bare power-supply listing; "power
+#      supply" carries no marker in matcher.py's own _ACCESSORY_MARKERS, a
+#      separate, narrower gap than this fix addresses). No amount of
+#      searching deeper fixes a ranking that thin; direct panel feedback on
+#      that screenshot: stop trying to infer the model from search
+#      results, ASK.
+#
+#   v2 (this version) gated the resulting clarify step on the plain
+#      search's own diversity (_FAMILY_DIVERSITY_MIN, since removed) --
+#      "iphone" cleared it (8+ real distinct listings) and fell through to
+#      a plain candidate grid, which is what v1's own fix already produces
+#      correctly. Direct feedback on THAT screenshot: clarify for every
+#      bare family query, not only thin ones. Building on that feedback
+#      also surfaced a real flaw v1 hadn't hit yet: "iphone"'s live results
+#      included iPhone 18 Pro / 18 Pro Max -- launched after this file's
+#      own curated iPhone entry (below) and this session's own model
+#      cutoff were written, which NEITHER could have named correctly. A
+#      static list, curated or LLM-suggested, cannot outrun a fast-moving
+#      catalogue. _live_family_clarify (below) is the fix: chips are built
+#      from the live search's OWN distinct results FIRST -- always
+#      current, because it IS today's catalogue, not a list about it. The
+#      curated/LLM lineup (_family_clarify) drops to a fallback, for
+#      exactly the case it now still matters: a live result too thin to
+#      build a real choice from (raspberry pi: 1 board, 1 accessory).
+#
+# THIS REUSES THE BRAND-CLARIFY MECHANISM, not a new one: same response
+# shape ({"candidates": [], "clarify": {"message", "chips"}}), same
+# frontend code path (frontend/src/Landing.jsx's `clarify` branch, chip
+# click re-runs /api/resolve with the chip's `term` appended to the typed
+# query) -- no frontend change needed for either revision, only what
+# decides to RETURN that shape changed.
+#
+# NOT VERIFIED LIVE for the LLM branch specifically (no LLM key in this
+# session's environment). The live-results branch (_live_family_clarify)
+# WAS verified live, against the "iphone" screenshot above. The curated
+# branch's "raspberry pi" entry was the direct fix for THAT query's own
+# earlier live screenshot, but is now reached only when a live search is
+# thin -- see _live_family_clarify's own docstring.
+_FAMILY_LINEUP_SYSTEM_PROMPT = (
+    "A shopper searched a product marketplace by brand or product family "
+    "only (e.g. \"raspberry pi\", \"iphone\", \"boat rockerz\"), not a "
+    "specific model. List the real, currently-sold distinct models in that "
+    "family. Respond with a JSON object of exactly one key: "
+    "{\"models\": [...]}, 2 to 6 entries. Each entry must be the FULL "
+    "product name (brand + model, e.g. \"Raspberry Pi 5\", "
+    "\"Raspberry Pi 400\", \"iPhone 17 Pro\") exactly as it would appear "
+    "in a real product listing or search box -- not a bare number, not a "
+    "description. List ONLY models you are confident are real and "
+    "currently sold; if you are not sure a name is real, leave it out "
+    "rather than guess -- never invent a model name or number. If the "
+    "input does not clearly name a real product family, respond with "
+    "{\"models\": []}."
+)
+
+# Hand-curated, checked BEFORE the LLM and for free -- this demo's own
+# reliability must not depend on an LLM key being configured (see this
+# repo's memory on the demo panel's known targets: boAt, Noise, JBL, Sony,
+# plus Raspberry Pi -- the exact query that failed live above). Keyed by
+# the bare family query text; matched via squash() so "boAt Rockerz",
+# "boat rockerz" and "BOAT ROCKERZ" all hit the same entry. Deliberately
+# small: a wrong or stale entry here is worse than falling through to the
+# LLM or the plain candidate list, so this holds only names checked
+# against real, current product lines, not every brand this project knows.
+_CURATED_FAMILY_LINEUPS: dict[str, list[str]] = {
+    "raspberry pi": ["Raspberry Pi 5", "Raspberry Pi 4 Model B",
+                      "Raspberry Pi 400", "Raspberry Pi Zero 2 W",
+                      "Raspberry Pi Pico 2"],
+    "boat rockerz": ["Boat Rockerz 255 Pro+", "Boat Rockerz 235v2",
+                      "Boat Rockerz 450", "Boat Rockerz 510"],
+    "boat airdopes": ["Boat Airdopes 141", "Boat Airdopes 131",
+                       "Boat Airdopes 311 Pro"],
+    "noise colorfit": ["Noise ColorFit Pro 5", "Noise ColorFit Pulse 3",
+                        "Noise ColorFit Icon 2"],
+    "jbl flip": ["JBL Flip 6", "JBL Flip 5", "JBL Flip Essential 2"],
+    "sony wh": ["Sony WH-1000XM5", "Sony WH-CH520"],
+    "iphone": ["iPhone 17", "iPhone 17 Pro", "iPhone 16"],
+}
+
+
+def _query_names_a_specific_model(query: str) -> bool:
+    """True once the query itself already carries a model number or tier
+    word -- e.g. 'raspberry pi 5' or 'iphone 17 pro'. The family-clarify
+    step is for a genuinely BARE family name only ('raspberry pi',
+    'iphone'); a query this specific already names what it wants (see
+    _candidate_relevance's own docstring on why a named tier still gets
+    the full veto), and asking the user to re-clarify something they
+    already said is the exact annoyance this feature must not add."""
+    from src.resolve.matcher import model_number, tier_markers
+
+    return bool(model_number(query)) or bool(tier_markers(query))
+
+
+def _distinct_model_signature_count(titles: list[str], known_brands) -> int:
+    """How many textually distinct products a set of titles represents, by
+    (brand, model-number, tier) -- a DIAGNOSTIC count only, never used to
+    filter, merge or hide an actual candidate (see _candidate_variant_badge's
+    own comment on why display-only vs. filtering carries different risk).
+    Undercounting (e.g. 'Zero 2 W' and 'Pico 2' both reducing to the same
+    bare weak '2') only means the clarify step below fires a little more
+    than strictly necessary; overcounting only means it's skipped when it
+    might have helped. Neither can corrupt what /api/resolve actually
+    returns."""
+    from src.resolve.matcher import brand_of, model_number, tier_markers
+
+    sigs = set()
+    for title in titles:
+        brand = brand_of(title, known_brands) or ""
+        model = model_number(title)
+        sigs.add((brand, model.value if model else "", "".join(sorted(tier_markers(title)))))
+    return len(sigs)
+
+
+# Below this many distinct real products, there is nothing to choose
+# between -- clarify has nothing useful to ask.
+_MIN_CHOICES_TO_CLARIFY = 2
+
+
+def _group_by_signature(relevant: list[tuple[str, str]],
+                         known_brands) -> list[tuple[str, str]]:
+    """One representative (title, asin) per distinct (brand, model, tier)
+    signature in `relevant`, first-seen order preserved -- i.e. Amazon's
+    OWN relevance ranking, not re-sorted. The live-data counterpart to
+    _distinct_model_signature_count, returning the representatives
+    themselves (for chip labels) rather than just a count."""
+    from src.resolve.matcher import brand_of, model_number, tier_markers
+
+    seen = set()
+    out = []
+    for title, asin in relevant:
+        brand = brand_of(title, known_brands) or ""
+        model = model_number(title)
+        sig = (brand, model.value if model else "", "".join(sorted(tier_markers(title))))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append((title, asin))
+    return out
+
+
+def _live_family_clarify(query: str, relevant: list[tuple[str, str]],
+                          known_brands) -> Optional[dict]:
+    """Clarify chips built from the LIVE search's own distinct results --
+    tried BEFORE the curated/LLM lineup (_family_clarify) because it can
+    never go stale the way a hand-written or model-cutoff-limited list can.
+
+    CONFIRMED LIVE 2026-09-23: searching "iphone" returned real current
+    listings for iPhone 17, 17e, 16, 16e, Air, 18 Pro and 18 Pro Max --
+    several of those (the 18-series) launched AFTER this project's own
+    curated iPhone entry was written from training knowledge, which is
+    exactly the failure mode a static list cannot avoid. Preferring the
+    live result here means the choices offered are always whatever Amazon
+    actually has TODAY, not whatever a list or a model's training cutoff
+    happened to know about.
+
+    None if fewer than _MIN_CHOICES_TO_CLARIFY distinct signatures -- the
+    caller then tries _family_clarify (curated/LLM) as the fallback for a
+    thin live result, e.g. "raspberry pi": 1 real board + 1 accessory.
+    """
+    groups = _group_by_signature(relevant, known_brands)
+    if len(groups) < _MIN_CHOICES_TO_CLARIFY:
+        return None
+
+    chips = []
+    for title, _asin in groups[:8]:
+        # Reuses the SAME "head before the spec dump" cut _candidate_
+        # relevance's own scoring already applies to this title -- a chip
+        # label should read like a catalogue entry for the same reason a
+        # relevance score should be judged against one. .rstrip(...): the
+        # word cut can land right after a hyphen/colon a real title used as
+        # its own separator ("iPhone 17 Pro (256GB) - Titanium" at 6 words
+        # -> "...(256GB) -"), leaving a dangling mark a person did not write.
+        label = _clean_candidate_title(title, max_words=6).rstrip(" -,:|")
+        chips.append({"label": label, "term": label})
+
+    return {"message": f"Which {query.strip().title()} do you have in mind?", "chips": chips}
+
+
+def _family_lineup(query: str) -> list[str]:
+    """Real, current model names for this bare family query -- the curated
+    list first (free, and covers this demo's own known target brands), an
+    LLM as a broader fallback for anything else. [] if neither has an
+    answer -- never invented past that; the caller falls back to the plain
+    candidate list when this is empty."""
+    from src.resolve.matcher import squash
+
+    sq = squash(query)
+    for key, models in _CURATED_FAMILY_LINEUPS.items():
+        skey = squash(key)
+        if skey == sq or skey in sq or sq in skey:
+            return models
+
+    from src.intelligence.gemini import api_key, generate_json
+
+    if not api_key():
+        return []
+    try:
+        parsed = generate_json(_FAMILY_LINEUP_SYSTEM_PROMPT, f"Product family: {query}")
+        models = parsed.get("models")
+        if not isinstance(models, list):
+            return []
+        return [m.strip() for m in models if isinstance(m, str) and m.strip()][:6]
+    except Exception:  # noqa: BLE001 -- a bad/unavailable LLM must never break /api/resolve
+        return []
+
+
+def _family_clarify(query: str) -> Optional[dict]:
+    """{"message", "chips"} in the SAME shape /api/resolve's existing
+    bare-brand clarify already returns, or None if _family_lineup has
+    nothing to offer (curated miss AND no/failed LLM) -- the caller then
+    falls back to the plain candidate list, so a family with no known
+    lineup is never left with an empty response.
+
+    Each chip's `term` is the model name with the query's own words
+    stripped off the front ('Raspberry Pi 5' under query 'raspberry pi'
+    becomes the chip term '5'), matching how the EXISTING bare-brand clarify
+    chips work (term 'mobile' appended to 'samsung') -- the frontend appends
+    `term` to whatever the user already typed, so the re-search reads
+    'raspberry pi 5', not a doubled 'raspberry pi raspberry pi 5'. `label`
+    keeps the full name, since that is what a person should actually read.
+    """
+    models = _family_lineup(query)
+    if len(models) < 2:
+        return None
+
+    q_stripped = query.strip()
+    chips = []
+    for m in models[:6]:
+        term = m[len(q_stripped):].strip() if m.lower().startswith(q_stripped.lower()) else m
+        chips.append({"label": m, "term": term or m})
+
+    return {"message": f"Which {q_stripped.title()} do you have in mind?", "chips": chips}
 
 
 # A brand name ALONE is not a specific product -- "Samsung" could mean a
@@ -776,6 +1092,20 @@ def _aspect_breakdown(units, F, title: str = ""):
     by evidence, then show the top few" is the frontend's job (it slices
     this list), never a second taxonomy of "which aspects matter" invented
     on the frontend.
+
+    `score` (added 2026-09-23, panel request for a flash.co-style per-aspect
+    bar): round(100 * positive fraction) of the SAME pooled distribution
+    already computed for ranking (`agg`) -- not a second, independently
+    fabricated number, and not a product-quality rating. It is deliberately
+    "% of credible mentions that were positive", the one aspect-level claim
+    this evidence can actually support; the frontend's own copy must keep
+    saying that plainly (see AspectScoreSection's own comment) rather than
+    let a bare "92" read as "this camera scores 92/100", which would
+    contradict NFR11 (a score describes the EVIDENCE, never the product --
+    see this module's own header docstring and Landing.jsx's footer line).
+    Present in BOTH modes, from the same `agg`, so cross_platform and
+    aggregate aspects are comparable on this one number even though their
+    distributions come from different pools.
     """
     from src.intelligence.aspect_taxonomy import detect_category, taxonomy_for
 
@@ -790,6 +1120,7 @@ def _aspect_breakdown(units, F, title: str = ""):
         # no unit count, and ranking needs one either way.
         agg = F.aspect_overall_distribution(credible, aspect)
         n_units = agg[1] if agg else 0
+        score = round(100 * agg[0][0]) if agg else None
         hit = rich.get(aspect)
         if hit:
             out.append({
@@ -800,6 +1131,7 @@ def _aspect_breakdown(units, F, title: str = ""):
                 },
                 "agreement": hit["agreement"],
                 "n_units": n_units,
+                "score": score,
             })
         elif agg:
             dist, n = agg
@@ -808,6 +1140,7 @@ def _aspect_breakdown(units, F, title: str = ""):
                 "distribution": {"positive": dist[0], "neutral": dist[1],
                                   "negative": dist[2]},
                 "n_units": n,
+                "score": score,
             })
     out.sort(key=lambda a: -a["n_units"])
     return out
@@ -1243,9 +1576,13 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def _assess_events(product_id: str, title: str):
+def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
     """
-    Generator behind GET /api/product/{id}/assess-stream. Same steps
+    Generator behind GET /api/product/{id}/assess-stream. `asin` -- forwarded
+    to amazon_in_live.ensure_amazon_in_collected only (see its own docstring)
+    when the caller already resolved this product to one specific Amazon.in
+    listing; every other source (reddit, youtube) has no such notion and is
+    unaffected. Same steps
     _assess() runs, broken apart so each one can report when it starts and
     finishes -- real per-stage status, not the animated-but-invented
     percentages App.jsx's header comment records rejecting from the original
@@ -1326,13 +1663,14 @@ def _assess_events(product_id: str, title: str):
         # source's live search is now wrapped by get_or_refresh, which may
         # resolve from Postgres without a live search at all -- see this
         # generator's own docstring.
-        for stage, source_key, ensure_fn in (
-            ("reddit", "reddit", reddit_live.ensure_reddit_collected),
-            ("amazon_in", "amazon", amazon_in_live.ensure_amazon_in_collected),
+        for stage, source_key, ensure_fn, extra_kwargs in (
+            ("reddit", "reddit", reddit_live.ensure_reddit_collected, {}),
+            ("amazon_in", "amazon", amazon_in_live.ensure_amazon_in_collected, {"asin": asin}),
         ):
             yield _sse({"stage": stage, "status": "collecting"})
             new_units = get_or_refresh(product_id, source_key,
-                lambda ensure_fn=ensure_fn: ensure_fn(product_id, title, brand))
+                lambda ensure_fn=ensure_fn, extra_kwargs=extra_kwargs:
+                    ensure_fn(product_id, title, brand, **extra_kwargs))
             units.extend(new_units)
             yield (_sse({"stage": stage, "status": "done", "n": len(new_units)}) if new_units
                    else _sse({"stage": stage, "status": "unavailable"}))

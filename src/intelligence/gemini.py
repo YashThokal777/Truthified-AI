@@ -73,17 +73,21 @@ MODEL_NAME = "gemini-3.5-flash-lite"
 _ENDPOINT = (
     f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent"
 )
-# Verified live: a real call to this model normally completes in 1-2s.
-# 30s meant one momentary Gemini-side hiccup could make a single chat
-# message hang for up to half a minute before silently degrading to the
-# template answer, before this module tried anything else -- reproduced
-# live as a 503 that resolved on its own within seconds. 12s is generous
-# headroom over the real success case without making a transient failure
-# that expensive to wait out. The three backup providers below share this
-# same timeout/retry shape -- one HTTP round trip, one retry on a 5xx or a
-# timeout, none on anything else -- for the same reason, not because any of
-# them were separately measured this slow.
-_TIMEOUT_S = 12
+# CORRECTION, 2026-09-22: the "1-2s" figure above no longer holds for
+# gemini-3.5-flash-lite -- verified live, a trivial "say hi" prompt now
+# takes 8-15s even at generationConfig.thinkingConfig.thinkingLevel=LOW,
+# because this model runs an extended "thinking" pass before answering
+# (visible as a non-empty `thoughtSignature` on every response) that this
+# module does not request and cannot fully disable (thinkingBudget=0 and
+# thinkingLevel=NONE both return 400 INVALID_ARGUMENT for this model).
+# 12s meant a call that was actually going to succeed in ~13-15s got
+# killed and reported as a provider failure instead. 25s is generous
+# headroom over the observed worst case (15.2s) without making a genuinely
+# hung request expensive to wait out. The three backup providers below
+# share this same timeout/retry shape -- one HTTP round trip, one retry on
+# a 5xx or a timeout, none on anything else -- for the same reason, not
+# because any of them were separately measured this slow.
+_TIMEOUT_S = 25
 # ONE retry, and only for failures that are plausibly transient (a 5xx from
 # the provider's own servers, or the request timing out outright) -- never
 # for a 4xx: 429 (quota) won't be fixed by an immediate retry, and retrying

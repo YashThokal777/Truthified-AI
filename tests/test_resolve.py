@@ -180,6 +180,39 @@ class TestSimilarity:
         s = similarity("Realme Buds Wireless 3", "Redmi Buds Wireless 3", BRANDS)
         assert s < SIM_MATCH
 
+    def test_named_generation_vetoes_a_listing_with_no_generation_at_all(self):
+        """
+        REGRESSION, CONFIRMED LIVE 2026-09-23: /api/resolve searched
+        "iphone 15" and returned exactly one candidate -- 'iPhone Air 256
+        GB: Thinnest iPhone Ever...' -- an unrelated product line, not
+        iPhone 15. model_number('iphone 15') finds '15'; model_number on
+        the (cleaned) title finds NOTHING at all ('Air' is a name, not a
+        digit; '256' is correctly read as a capacity spec) -- so the
+        EXISTING `if ma and mb` veto never ran (it needs a value on BOTH
+        sides), and raw trigram/token overlap (0.6, mostly the word
+        'iphone' itself) sailed past _CANDIDATE_MIN_RELEVANCE (0.55)
+        unchallenged.
+        """
+        s = similarity("iphone 15", "iPhone Air 256 GB", BRANDS)
+        assert s <= MODEL_CONFLICT_CEILING
+
+    def test_named_generation_still_matches_the_same_generation(self):
+        """The fix above must not veto a listing that DOES name the same
+        generation. (Not tier-suffixed: 'iphone 15' vs 'iPhone 15 Pro Max'
+        is a SEPARATE, pre-existing, intentional veto -- tier_markers()
+        disagree ({} vs {'pro','max'}) -- unrelated to this fix and not
+        what it's testing; see TestTierRule for that behaviour.)"""
+        s = similarity("iphone 15", "Apple iPhone 15 (128 GB) - Blue", BRANDS)
+        assert s >= SIM_MATCH
+
+    def test_unnamed_generation_query_still_matches_every_tier(self):
+        """The fix must NOT apply in reverse -- a query naming no
+        generation at all must keep matching whichever generation a
+        listing names ('boat rockerz' -> 'Boat Rockerz 450'), which is
+        this module's whole reason for existing."""
+        s = similarity("boat rockerz", "Boat Rockerz 450 Bluetooth Headphones", BRANDS)
+        assert s >= SIM_MATCH
+
 
 class TestTierRule:
     """

@@ -85,13 +85,29 @@ function useRotatingPlaceholder(list, intervalMs = 2800) {
 // because OpenCLI's browser extension isn't connected), this falls straight
 // through to direct search rather than blocking on a broken confirmation
 // step -- see /api/resolve's docstring for the same contract server-side.
+// The last search's results survive a trip to a product page and back (the
+// browser's Back button lands here again) -- per tab, via sessionStorage;
+// a blocked or empty store just means starting fresh.
+const SAVED_SEARCH_KEY = 'truthified.search'
+
+function loadSavedSearch() {
+  try { return JSON.parse(sessionStorage.getItem(SAVED_SEARCH_KEY)) || {} } catch { return {} }
+}
+
 function AssessSearch({ onPick, examples }) {
-  const [q, setQ] = useState('')
+  const [saved] = useState(loadSavedSearch)
+  const [q, setQ] = useState(saved.q || '')
   const placeholder = useRotatingPlaceholder(SEARCH_PLACEHOLDERS)
   const [state, setState] = useState({})
-  const [candidates, setCandidates] = useState(null)
-  const [linkCandidate, setLinkCandidate] = useState(null)
-  const [clarify, setClarify] = useState(null)
+  const [candidates, setCandidates] = useState(saved.candidates || null)
+  const [linkCandidate, setLinkCandidate] = useState(saved.linkCandidate || null)
+  const [clarify, setClarify] = useState(saved.clarify || null)
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SAVED_SEARCH_KEY, JSON.stringify({ q, candidates, linkCandidate, clarify }))
+    } catch { /* storage unavailable: nothing to restore later, that's all */ }
+  }, [q, candidates, linkCandidate, clarify])
 
   function reset() {
     setCandidates(null)
@@ -193,9 +209,11 @@ function AssessSearch({ onPick, examples }) {
           <p className="q">Which one do you mean?</p>
           <div className="candgrid">
             {candidates.map(c => (
-              <button key={c.product_id} className="cand" onClick={() => onPick(c.product_id, c.title)}>
+              <button key={c.product_id} className="cand" onClick={() => onPick(c.product_id, c.title, c.asin, { image: c.image_url, price: c.price })}>
                 {c.image_url ? <img src={c.image_url} alt="" loading="lazy" /> : <div className="noimg">No image</div>}
+                {c.variant && <span className="badge blue" style={{ alignSelf: 'flex-start' }}>{c.variant}</span>}
                 <div className="name">{c.title}</div>
+                {c.price && <div className="price">{c.price}</div>}
               </button>
             ))}
           </div>
@@ -213,10 +231,12 @@ function AssessSearch({ onPick, examples }) {
               ? <img src={linkCandidate.image_url} alt="" />
               : <div className="noimg">No image</div>}
             <div className="name">{linkCandidate.title}</div>
+            {linkCandidate.price && <div className="price">{linkCandidate.price}</div>}
           </div>
           <div className="btnrow">
             <button className="btn btn-primary sm"
-                    onClick={() => onPick(linkCandidate.product_id, linkCandidate.title)}>
+                    onClick={() => onPick(linkCandidate.product_id, linkCandidate.title, linkCandidate.asin,
+                                          { image: linkCandidate.image_url, price: linkCandidate.price })}>
               Yes, check this
             </button>
             <button className="btn btn-gray sm" onClick={reset}>Try a different link</button>
@@ -286,7 +306,7 @@ function WhySection() {
   )
 }
 
-export default function Landing({ onPick, onMethodology }) {
+export default function Landing({ onPick, onMethodology, onBrowse }) {
   const scrollToHow = () =>
     document.getElementById('how')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
@@ -297,6 +317,7 @@ export default function Landing({ onPick, onMethodology }) {
         <div />
         <nav className="right">
           <button className="navlink" onClick={scrollToHow}>How it works</button>
+          <button className="navlink" onClick={onBrowse}>Browse</button>
           <button className="navlink" onClick={onMethodology}>Methodology</button>
         </nav>
       </header>

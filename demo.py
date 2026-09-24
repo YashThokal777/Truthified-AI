@@ -36,7 +36,7 @@ from src.preprocess.schema import OpinionUnit
 from src.trust.score import compute_trust_score, explain
 
 
-def mint_ephemeral_product(query: str) -> tuple[str, str]:
+def mint_ephemeral_product(query: str, check_existing: bool = True) -> tuple[str, str]:
     """
     (product_id, title) for a query. A pure function of the string ONLY
     when src.resolve.identity_cache has no confident match for it -- see
@@ -48,13 +48,36 @@ def mint_ephemeral_product(query: str) -> tuple[str, str]:
     any lookup failure, this still mints fresh exactly as before -- e.g.
     "sony wh1000xm5" vs "sony wh-1000xm5" can still mint two ids if they
     don't happen to clear it against whatever title is on record.
+
+    check_existing=False skips ONLY the lookup, not the write -- still
+    remembers the fresh (product_id, title) so a LATER, separate query can
+    still find and reuse it. Added 2026-09-23 for /api/resolve's own
+    per-candidate minting loop: each candidate there already IS a specific,
+    ASIN-backed Amazon.in listing, not an ambiguous typed phrase, so there
+    is nothing to disambiguate -- and running the fuzzy lookup anyway was
+    actively harmful. CONFIRMED LIVE (synthetic repro, real code path):
+    searching "raspberry pi" minted "Raspberry Pi 5 8GB Model B..." for the
+    first candidate, remembered it, then the SECOND candidate --
+    "Raspberry Pi 5 4GB Model B..." -- was minted a few lines later in the
+    same loop and found the first one via identity_cache (capacity numbers
+    are deliberately non-identifying to matcher.similarity, so the two
+    titles scored >= SIM_MATCH against each other). The 4GB candidate
+    silently took the 8GB one's product_id AND its title, so the user saw
+    two identical-looking cards and clicking either started the same
+    assessment -- collapsing exactly the product-line diversity
+    _RESOLVE_SEARCH_DEPTH/_RESOLVE_MAX_CANDIDATES exist to surface. The
+    cross-request reuse this cache is FOR (a later, separate query for
+    "Xiaomi poco x5 pro" finding an earlier resolved "poco x5 pro") is
+    unaffected: that mint is its own request, still calls this with the
+    default check_existing=True.
     """
     from src.resolve import identity_cache
 
-    existing = identity_cache.find_existing(query)
-    if existing:
-        identity_cache.remember(*existing)  # refresh: keep it eligible while it's in active use
-        return existing
+    if check_existing:
+        existing = identity_cache.find_existing(query)
+        if existing:
+            identity_cache.remember(*existing)  # refresh: keep it eligible while it's in active use
+            return existing
 
     slug = _slugify(query)
     product_id = f"LIVE-{slug[:40]}" if slug else "LIVE-unknown"
