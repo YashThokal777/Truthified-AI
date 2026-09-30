@@ -105,3 +105,13 @@ class TestYoutubeVideos:
             collect_for_product(None, "P", "q", product_title="boAt Stone 350", brand="boAt",
                                 about=thread_matcher("boAt Stone 350", "boAt"))
         assert fetched == ["b"]
+
+
+def test_spec_list_after_comma_does_not_veto_the_exact_listing():
+    """Live 2026-09-30: "IPX7" in the spec tail was read as the model number
+    and capped the exact boAt Rockerz 255 Pro+ listing at 0.4."""
+    from src.api.services import _candidate_relevance, _clean_candidate_title
+
+    title = "boAt Rockerz 255 Pro+, 60H Battery, Fast Charge, IPX7, Dual Pair"
+    assert _clean_candidate_title(title) == "boAt Rockerz 255 Pro+"
+    assert _candidate_relevance("boat rockerz 255 pro", title) >= 0.55

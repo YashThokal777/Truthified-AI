@@ -299,6 +299,13 @@ def _clean_candidate_title(title: str, max_words: int = 12) -> str:
     # name: "Buy boAt Stone 350 Bluetooth Speaker Online at Best Price".
     head = _STORE_PREFIX_RE.sub("", head)
     head = _STORE_SUFFIX_RE.split(head, maxsplit=1)[0]
+    # A comma after the name proper starts the spec list ("boAt Rockerz 255
+    # Pro+, 60H Battery, ... IPX7 ..."). CONFIRMED LIVE 2026-09-30: keeping
+    # it let matcher.model_number() read "IPX7" as the model, which
+    # contradicted the typed "255" and vetoed the exact listing (0.4).
+    first, sep, _ = head.partition(",")
+    if sep and len(first.split()) >= 3:
+        head = first
     words = head.split()[:max_words]
     # A word cut can end on a connector ("... Speaker with"): drop it.
     while len(words) > 1 and words[-1].lower() in _DANGLING_WORDS:
