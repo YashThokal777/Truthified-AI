@@ -31,13 +31,18 @@ source files were archived (`data/annotation/_archived_not_human_made/`).
 A second, independently-verified 60-product/3-annotator study was checked
 mechanically for that exact failure (zero identical justifications, versus
 60/60 in a first, rejected resubmission) before any number was computed,
-and found a **real, positive result**: Spearman ρ = +0.340, 95% CI
-[+0.087, +0.560], excluding zero — driven mainly by Evidence Sufficiency
-and Temporal Consistency. The baseline comparison (E6) and weight refit
-(E15/E16) were also re-run against this verified data and now **pass**,
-reversing their original FAIL verdicts; the per-product error analysis
-(§6.5) has not yet been re-run. Full analysis is in
-`docs/methodology.md` §5–§6. The original, retracted run is kept below,
+and found a **real, positive result**: Spearman ρ = +0.422, 95% CI
+[+0.178, +0.619], n = 58, excluding zero (current weights, after the
+2026-09-09 refit and 2026-09-13 f1 fix) — driven mainly by Evidence
+Sufficiency (+0.713) and Temporal Consistency (+0.476); Authenticity
+correlates negatively (−0.421). Against baselines: the raw star rating
+(+0.169) is not demonstrably worse, and the plain review count (+0.615)
+did at least as well. A weight refit scores higher out-of-fold (+0.762)
+but is barely above Evidence Sufficiency alone (+0.049, CI includes zero),
+so it is not adopted. The per-product error analysis (§6.5) has not yet
+been re-run. Current figures live in `data/eval/e5_annotation.json`,
+`e6_baselines.json` and `e17_paired_bootstrap.json` (and the paper);
+`docs/methodology.md` §5–§6 still shows the older 2026-09-02 run. The original, retracted run is kept below,
 struck through in spirit rather than deleted, as an honest record of what
 this project claimed and then had to walk back:
 

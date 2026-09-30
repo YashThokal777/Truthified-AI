@@ -26,6 +26,30 @@ from the root used to fail with ENOENT because package.json lived only in
 Open <http://localhost:5173>. Vite proxies `/api` to port 8000, so there is no
 CORS story to explain and the frontend never needs the backend's host.
 
+The API log prints one `timing` line per assessment (seconds per stage:
+reddit, amazon_in, youtube_wait, sentiment, analysis, scoring). Use it to see
+where a slow check spent its time. The NLP models load in the background when
+the API starts (`TRUTHIFIED_WARMUP=0` turns that off), so the first check
+after a restart doesn't pay for them.
+
+## Deploying (one process)
+
+```
+SITE_URL=https://your-domain.example npm run build   # in frontend/
+python -m uvicorn src.api.main:app --port 8000
+```
+
+When `frontend/dist` exists, the API serves the built site too, including
+direct links to `/product/...` and `/methodology`. `SITE_URL` makes the
+link-preview image URLs absolute and emits `sitemap.xml`.
+
+`robots.txt` is always emitted and blocks `/product/`, `/browse` and `/api/`.
+Opening a product page starts a live scrape, so crawlers must never follow
+one. Product pages also send `X-Robots-Tag: noindex`.
+
+`frontend/scripts/make_brand_images.py` regenerates the favicon and the
+share image.
+
 ## If the frontend fails during the demo
 
 **The API alone is a complete demonstration.** Every number the dashboard shows

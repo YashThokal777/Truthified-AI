@@ -60,8 +60,9 @@ rather than as noise, quantified using **Jensen–Shannon divergence** between
 per-source sentiment distributions, in its metric (distance) form rather than
 the conventional `1 − JSD`, and calibrated against a measured platform
 baseline gap (~0.10) so that platform-selection effects are not scored as
-disagreement. Factor weights are fixed by a documented synthetic-data
-fit that deliberately exposes and avoids an entropy-weighting failure mode
+disagreement. Factor weights are entropy-fitted on the real 72-product
+evaluation set (refitted 2026-09-09; first fitted on synthetic data), a fit
+that deliberately exposes and avoids an entropy-weighting failure mode
 (unconstrained fitting allocates 44% of the score to evidence volume alone);
 whether a real-data refit improves on them is measured and reported as a
 negative result (below). Confidence intervals come from a two-level
@@ -118,14 +119,16 @@ all three submissions. A repeated study on a new, more diverse 60-product
 set, checked mechanically for the same failure before anything was computed
 (zero identical justifications this time), found real agreement
 (Krippendorff's α = 0.892) and **a genuine positive correlation: Spearman
-ρ = +0.340, 95% CI [+0.087, +0.560], n = 58, excluding zero.** Two factors,
-Evidence Sufficiency (ρ = +0.713) and Temporal Consistency (ρ = +0.476),
-carry most of this signal. A re-run of the tuning question the same day
-found the current, synthetic-fit factor weights are demonstrably
-improvable: a grid-search refit (out-of-fold ρ = +0.709 vs. a +0.421
-baseline), a nested ridge regression (ρ = +0.726 vs. +0.579), and a coarse
-top/third-vs-bottom-third discrimination (p = 0.0008, correct direction)
-all pass their pre-registered bars — reversing the original study's
+ρ = +0.422, 95% CI [+0.178, +0.619], n = 58, excluding zero** (current
+weights; the 2026-09-02 run reported +0.340). Two factors, Evidence
+Sufficiency (ρ = +0.713) and Temporal Consistency (ρ = +0.476), carry most
+of this signal; Authenticity correlates negatively (ρ = −0.421). The
+weights are demonstrably improvable on this data: a grid-search refit
+(out-of-fold ρ = +0.762 vs. a +0.477 baseline on the same five factors), a
+nested ridge regression (ρ = +0.726 vs. +0.528), and a coarse
+top-third-vs-bottom-third discrimination (p = 0.00008, correct direction)
+all pass their pre-registered bars — though the refit gains only +0.049
+over Evidence Sufficiency alone (CI includes zero), so it is not adopted — reversing the original study's
 "the score's problem is not a tuning problem" conclusion. What remains
 open is whether the score, AS CURRENTLY WEIGHTED, beats the simplest
 baseline: the comparison against the raw star rating has fully overlapping
@@ -188,13 +191,13 @@ unverifiable annotator independence (identical justifications across all
 three); a repeated study on a new set, mechanically checked for the same
 failure first, found real agreement (Krippendorff's α = 0.892) and a
 genuine positive correlation between the composite score and independent
-human trustworthiness judgement (Spearman ρ = +0.340, 95% CI [+0.087,
-+0.560], n = 58, excluding zero) — driven mainly by two factors, Evidence
+human trustworthiness judgement (Spearman ρ = +0.422, 95% CI [+0.178,
++0.619], n = 58, excluding zero) — driven mainly by two factors, Evidence
 Sufficiency and Temporal Consistency. A same-day re-run of the tuning
 question reverses the original study's finding too: a grid-search weight
 refit, a nested ridge regression, and a coarse top/bottom-third
 discrimination all now pass their pre-registered bars, showing the
-synthetic-fit weights are demonstrably improvable on real data. Whether the
+shipped weights are demonstrably improvable against human judgement. Whether the
 score AS CURRENTLY WEIGHTED beats the simplest baseline (raw star rating)
 remains open, with fully overlapping intervals on this sample.
 
@@ -223,8 +226,8 @@ classifier failed cross-domain transfer (ROC-AUC 0.508, chance) and was
 disabled for label-free heuristics. An earlier human-validation study was
 retracted for unverifiable annotator independence; a repeated,
 mechanically verified study found a genuine positive correlation with
-human judgement (Spearman ρ = +0.340, 95% CI [+0.087, +0.560]) and showed
-the synthetic-fit weights are demonstrably improvable (three pre-registered
+human judgement (Spearman ρ = +0.422, 95% CI [+0.178, +0.619]) and showed
+the weights are demonstrably improvable (three pre-registered
 refit tests pass, reversing the original null). Whether the score, as
 weighted today, beats the raw star rating remains open.
 
@@ -261,15 +264,17 @@ calibration (§3.4.2 of methodology.md); f5 is computed strictly per-source,
 never pooled, closing the specific burstiness-inflation bug the old draft
 named. These are current, shipped fixes, not restated intentions.
 
-**3. `DEFAULT_WEIGHTS` are still the shipped, synthetic fit — but a
-real-data refit IS now demonstrably better, on a re-run against the
-verified data.** Three independent, pre-registered attempts to refit them
+**3. `DEFAULT_WEIGHTS` are the entropy fit on the real evaluation set
+(refitted 2026-09-09, replacing the original synthetic fit) — and a refit
+against the human judgements IS demonstrably better, on a re-run against
+the verified data.** Three independent, pre-registered attempts to refit them
 (grid search, nested ridge regression, a coarser top/bottom-third
 separation test) originally all failed against the retracted annotation
 set. **Repeated 2026-09-02 against the verified data, all three now
-pass**: grid search out-of-fold ρ = +0.709 (vs. +0.421 baseline), ridge
-regression ρ = +0.726 (vs. +0.579 baseline), coarse discrimination
-p = 0.0008 correct direction — see `docs/methodology.md` §6.2–§6.4. This
+pass**: grid search out-of-fold ρ = +0.762 (vs. +0.477 baseline), ridge
+regression ρ = +0.726 (vs. +0.528 baseline), coarse discrimination
+p = 0.00008 correct direction (data/eval/e5_weights.json,
+e16_learned_model.json) — see `docs/methodology.md` §6.2–§6.4. This
 does not mean production weights have been changed; that is a separate
 engineering decision from reporting that a better allocation exists. What
 remains open: whether the score, AS CURRENTLY SHIPPED AND WEIGHTED, beats
@@ -287,11 +292,10 @@ submissions. **A second, independent 60-product annotation was completed
 2026-09-02**, checked mechanically for the same failure BEFORE anything was
 computed (zero identical justifications this time, vs. 60/60 in a first,
 rejected resubmission attempt), and found real agreement (Krippendorff's
-α = 0.892) and a genuine result: **Spearman ρ = +0.3395, 95% CI [+0.087,
-+0.560], n = 58 — excluding zero.** `src/api/main.py`'s `VALIDATION`
-constant and the dashboard's Model Validation tab should be updated to
-reflect this (as of this writing they still say "Pending" from before the
-repeat study). **Do not cite the original ρ = −0.201 or +1.31 figures as
+α = 0.892) and a genuine result: **Spearman ρ = +0.422, 95% CI [+0.178,
++0.619], n = 58 — excluding zero** (+0.3395 on the 2026-09-02 run, before
+the weight refit and f1 fix). `src/api/services.py`'s `VALIDATION`
+constant, shown on the dashboard's Methodology page, reports this. **Do not cite the original ρ = −0.201 or +1.31 figures as
 findings** — kept in `docs/methodology.md` §5.5 only as a retracted record.
 The refusal-gate question is separately still unresolved on the new
 sample (only 2 of 60 products were refused — too few to test either way).
@@ -317,7 +321,7 @@ include it.
 the ABSA benchmark, the fabrication-classifier cross-domain failure, the f4
 baseline calibration, the composite-score's positive correlation with
 independent human judgement (note 4), AND the finding that real-data
-weights improve on the synthetic fit (note 3) are all real, measured
+weights improve on the shipped entropy fit (note 3) are all real, measured
 results as of 2026-09-02. **Still open**: whether the score, as currently
 weighted and shipped, beats the simplest baseline (raw star rating) — that
 specific comparison has fully overlapping intervals — and §6.5's error
@@ -564,7 +568,7 @@ Worth knowing before a viva, since each was a live finding rather than an omissi
 | f4 numerical results | Input contaminated — only 26% of collected YouTube units were usable opinions about the product. | **Closed.** The relevance filter (`src/intelligence/relevance.py`) now removes off-topic units before they count as evidence; f4 numerical results are reported in methodology.md §3.4. |
 | f5 numerical results | Pooling two non-overlapping source time windows inflated burstiness by +0.223 in 39/46 products. | **Closed.** f5 is computed strictly per-source, never pooled (methodology.md §3.5). |
 | f3 detection performance | Nothing to detect: 14/52,000 Amazon and 1/4,689 YouTube comments. | **Still an under-counting signal, now on more evidence.** Transcripts add a second, independent disclosure channel (current-status note 5); the underlying rate is still low, which is reported as the finding, not hidden. |
-| Final factor weights | `DEFAULT_WEIGHTS` were entropy-fitted on synthetic data; refitting blocked on f3/f4/f5. | **Refit attempted and reported as a negative result** — three independent tests failed to beat the synthetic fit out-of-fold (methodology.md §6.2–§6.4) — **but that result is itself part of the retracted §5–§8 block** (current-status note 3), so it cannot yet be cited as a standing finding either. |
+| Final factor weights | `DEFAULT_WEIGHTS` were entropy-fitted on synthetic data; refitting blocked on f3/f4/f5. | **Entropy-refitted on the real evaluation set (2026-09-09).** A refit against the human judgements beats it out-of-fold (ρ = +0.762 vs. +0.477) but mostly by weighting Evidence Sufficiency, which alone reaches +0.713, so it is not adopted (current-status note 3). |
 | Final CI widths | `SIGMA_CAL = 0.35` was a placeholder. | Fitted value now `SIGMA_CAL = 0.68` (methodology.md §3.7), disclosed as fitted rather than independently validated. |
 
 **The framing that turns this into a strength, then and now:** every one of these gaps
