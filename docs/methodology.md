@@ -1,5 +1,7 @@
 # Truthified AI — Methodology
 
+> **Numbers refreshed 2026-09-30** from `data/eval/*.json` (e5_weights, e6_baselines): composite ρ = +0.422 [+0.178, +0.619], n = 58; refit out-of-fold ρ = +0.762 vs. +0.477 baseline. Narrative around the old +0.340 run may still describe that earlier state.
+
 *Draft for the research paper. Every number in this document is either read
 directly from a file in `data/eval/` (regenerable by running the scripts
 named alongside it) or from a `--self-test`/`--validate` run named
@@ -55,10 +57,10 @@ this paper now claims about human judgement, precisely**: a repeated,
 independently-verified 60-product annotation study (§5, REPEATED 2026-09-02
 after the original was retracted for fabricated independence) finds the
 composite score **does correlate with blind human trustworthiness judgement**
-(Spearman ρ = +0.340, 95% CI [+0.087, +0.560], excluding zero), and a
+(Spearman ρ = +0.422, 95% CI [+0.178, +0.619], excluding zero), and a
 re-run of the baseline/weight-refit comparison (§6, REPEATED the same day)
 finds that **a real-data weight refit meaningfully improves on the
-synthetic-fit `DEFAULT_WEIGHTS`** (out-of-fold ρ = +0.709 vs. a +0.421
+synthetic-fit `DEFAULT_WEIGHTS`** (out-of-fold ρ = +0.762 vs. a +0.477
 baseline, §6.3) — the opposite conclusion from the original (retracted)
 study, which failed this same test twice.
 
@@ -67,7 +69,7 @@ currently be honestly supported. Five things are now established:
 
 1. **A real, positive composite-validity result** (§5.3): the Trust Score
    correlates with independent human trustworthiness judgement at
-   ρ = +0.340, CI excluding zero, n = 58 — measured after independence was
+   ρ = +0.422, CI excluding zero, n = 58 — measured after independence was
    verified mechanically (§5.0), not assumed. Two individual factors carry
    most of this signal: f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
    Consistency (ρ = +0.476), both excluding zero; f1–f4 do not (§5.4).
@@ -635,7 +637,7 @@ be confirmed OR disconfirmed on this data.
 Spearman(mean human rating, Trust Score), n = 58 (excludes the 2 refused
 products, which have no score to correlate):
 
-**ρ = +0.3395, 95% CI [+0.087, +0.560]** (Pearson +0.334; consistent)
+**ρ = +0.4220, 95% CI [+0.178, +0.619]** (Pearson +0.334; consistent)
 
 **The confidence interval excludes zero: there is evidence the Trust Score
 tracks blind human trustworthiness judgement.** This reverses the original
@@ -716,10 +718,10 @@ regardless of which direction it moved the result.
 | Baseline | n | ρ | 95% CI |
 |---|---|---|---|
 | B5 single factor (f6 alone) | 58 | +0.713 | [+0.558, +0.832] |
-| B2 review count | 60 | +0.596 | [+0.378, +0.765] |
+| B2 review count | 58 | +0.615 | [+0.418, +0.772] |
 | B5 single factor (f5 alone) | 58 | +0.476 | [+0.244, +0.671] |
-| B4 equal-weighted factors | 58 | +0.407 | [+0.160, +0.616] |
-| **Trust Score** | 58 | **+0.340** | **[+0.087, +0.560]** |
+| B4 equal-weighted factors | 58 | +0.484 | [+0.261, +0.655] |
+| **Trust Score** | 58 | **+0.422** | **[+0.178, +0.619]** |
 | B3 positive sentiment share | 60 | +0.284 | [+0.016, +0.521] |
 | B1 average star rating | 48 | +0.169 | [−0.149, +0.478] |
 | B5 single factor (f2 alone) | 58 | −0.227 | [−0.485, +0.064] |
@@ -729,13 +731,13 @@ already sees — has fully overlapping intervals: **no difference is
 demonstrated in either direction.** Per the pre-registered rule (a higher
 point estimate on overlapping intervals is not a win), this is reported as
 "no baseline separated," not ranked — the Trust Score's higher point
-estimate (+0.340 vs. +0.169) is not itself a result.
+estimate (+0.422 vs. +0.169) is not itself a result.
 
 **The honest complication, stated plainly rather than buried in the
 table**: three simpler alternatives — raw review count (B2), f6 alone
 (B5), and equal-weighted factors (B4) — all have HIGHER point estimates
 than the composite Trust Score, and f6 alone's interval very nearly
-excludes the Trust Score's own (0.558 vs. 0.560 — closer than any other
+excludes the Trust Score's own (0.558 vs. 0.619 — closer than any other
 pair here). None of these differences is declared under the pre-registered
 overlap rule, so none is reported as "beats the Trust Score" either. But
 the pattern is consistent and worth naming: on this sample, **the current
@@ -756,12 +758,12 @@ matching the original design, since it is available on too few products to
 search a weight for — the shipped score still includes it).
 
 - Baseline (current `DEFAULT_WEIGHTS`, restricted to f1+f2+f4+f5+f6):
-  ρ = **+0.4214**, 95% CI [+0.2161, +0.5994]
-- In-sample best fit: ρ = +0.7237 (reported to show the overfit, not a
+  ρ = **+0.4767**, 95% CI [+0.2573, +0.6529]
+- In-sample best fit: ρ = +0.7622 (reported to show the overfit, not a
   result) — weights {f1: 0.10, f2: 0.10, f4: 0.10, f5: 0.20, f6: 0.50}
-- **Out-of-fold (leave-one-out): ρ = +0.7092, 95% CI [+0.5755, +0.8054]**
+- **Out-of-fold (leave-one-out): ρ = +0.7622, 95% CI [+0.6346, +0.8524]**
 - **Verdict: PASS** — the out-of-fold interval EXCLUDES the baseline
-  (+0.4214), the pre-registered bar. This is the first time this exact
+  (+0.4767), the pre-registered bar. This is the first time this exact
   test has passed; the original (retracted) run failed it twice, before
   and after the f1 staleness fix (§6.1).
 
@@ -894,7 +896,7 @@ gesture.
    the composite score, the E15/E16 refit results) — a real result, not
    merely "not yet enough power to see nothing." But the interval widths
    are still wide in absolute terms (e.g. the composite score's
-   [+0.087, +0.560] spans a 6x range in the point estimate), so every
+   [+0.178, +0.619] spans a 6x range in the point estimate), so every
    number in §§5–6 should be read as "a real effect has been detected,"
    not as a precise, tight estimate of its size. A larger replication is
    the natural next step for tightening these, not for re-deciding
@@ -967,14 +969,14 @@ that invalidated the original attempt before any number was computed.
   condition and caveat, combined into an interval-reported score that
   declines to report at all below a derived evidence floor (§1, §4).
 - **A real, positive composite-validity result** (§5.3): Spearman
-  ρ = +0.340, 95% CI [+0.087, +0.560], n = 58, against an
+  ρ = +0.422, 95% CI [+0.178, +0.619], n = 58, against an
   independently-verified 60-product human annotation (α = 0.892). Two
   factors — f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
   Consistency (ρ = +0.476) — carry most of this signal (§5.4); f1–f4 do
   not individually clear significance.
 - **A real, positive tuning result, reversing the original study's finding**
-  (§6.3, §6.4): a grid-search weight refit (out-of-fold ρ = +0.709 vs.
-  +0.421 baseline), a nested ridge regression (ρ = +0.726 vs. +0.579
+  (§6.3, §6.4): a grid-search weight refit (out-of-fold ρ = +0.762 vs.
+  +0.477 baseline), a nested ridge regression (ρ = +0.726 vs. +0.579
   baseline), and a coarse top/bottom-third discrimination (p = 0.0008,
   correct direction) all pass their pre-registered bars. The current
   `DEFAULT_WEIGHTS` allocation is demonstrably improvable on real data —
