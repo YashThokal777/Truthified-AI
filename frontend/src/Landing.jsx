@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react'
-import { ShieldLogo } from './Shader.jsx'
+import { BrandLogo } from './components/BrandLogo.jsx'
 import { Icon } from './components/icons.jsx'
+import { StickyReveal } from './components/StickyReveal.jsx'
+import { SquigglyText } from './components/SquigglyText.jsx'
+import { FlipBoard } from './components/FlipBoard.jsx'
+import { GooeyField } from './components/GooeyInput.jsx'
+import { EvidenceFlow } from './components/EvidenceFlow.jsx'
 
 // Home, rebuilt 2026-09-15 on the minimal Apple-HIG redesign (Figma file
 // FgnVpdGnHOlycTFkgGraJr, frame "01 Home"): one headline, one field, three
@@ -24,12 +29,6 @@ const SEARCH_PLACEHOLDERS = [
 ]
 
 const EXAMPLES = ['boAt Airdopes 141', 'Noise Buds VS104', 'OnePlus 13s']
-
-const STEPS = [
-  { Glyph: Icon.doc, name: 'Collect', body: 'Live reviews from Amazon.in, Reddit and YouTube.' },
-  { Glyph: Icon.filter, name: 'Filter', body: 'Duplicates, suspicious bursts and paid promotions set aside.' },
-  { Glyph: Icon.gauge, name: 'Score', body: 'One number, with the reasons behind it.' },
-]
 
 // Abstract, not a scored example: what the six factors MEAN, mirrored
 // verbatim from src/trust/constants.py's FACTOR_NAMES/FACTOR_MEANING (the
@@ -58,7 +57,7 @@ const TRUST_POINTS = [
   { Glyph: Icon.filter, title: 'Disagreement is a signal, not noise.',
     body: "When Amazon and YouTube tell different stories about the same "
          + "product, most tools average them away. We measure the gap "
-         + "instead — it's often the most useful thing we find." },
+         + "instead. It's often the most useful thing we find." },
   { Glyph: Icon.minus, title: 'We refuse to guess.',
     body: "Below a minimum of credible evidence, we don't produce a score "
          + "at all. A blank result is more honest than a confident-looking "
@@ -94,6 +93,18 @@ function loadSavedSearch() {
   try { return JSON.parse(sessionStorage.getItem(SAVED_SEARCH_KEY)) || {} } catch { return {} }
 }
 
+// The ASIN image URL is undocumented: it can fail outright or come back as
+// a 1px placeholder. Either way, show the listing's own photo once
+// /api/resolve/details has it, and "No image" until then.
+function CandImage({ src, fallback }) {
+  const [bad, setBad] = useState(() => new Set())
+  const shown = [src, fallback].find(u => u && !bad.has(u))
+  if (!shown) return <div className="noimg">{fallback === undefined ? 'Loading…' : 'No image'}</div>
+  const markBad = () => setBad(b => new Set(b).add(shown))
+  return <img key={shown} src={shown} alt="" loading="lazy" onError={markBad}
+              onLoad={e => { if (e.currentTarget.naturalWidth < 10) markBad() }} />
+}
+
 function AssessSearch({ onPick, examples }) {
   const [saved] = useState(loadSavedSearch)
   const [q, setQ] = useState(saved.q || '')
@@ -102,6 +113,7 @@ function AssessSearch({ onPick, examples }) {
   const [candidates, setCandidates] = useState(saved.candidates || null)
   const [linkCandidate, setLinkCandidate] = useState(saved.linkCandidate || null)
   const [clarify, setClarify] = useState(saved.clarify || null)
+  const [focused, setFocused] = useState(false)
 
   useEffect(() => {
     try {
@@ -151,6 +163,7 @@ function AssessSearch({ onPick, examples }) {
       } else if (d.candidates?.length > 0) {
         setState({})
         setCandidates(d.candidates)
+        fillDetails(d.candidates)
       } else {
         const s = await (await fetch(`/api/search?q=${encodeURIComponent(query)}`)).json()
         setState({})
@@ -161,19 +174,56 @@ function AssessSearch({ onPick, examples }) {
     }
   }
 
+  // Cards render straight away with the ASIN image; the listing's price
+  // (and a real photo, used if the ASIN image doesn't load) arrive here a
+  // few seconds later -- see /api/resolve/details.
+  // Two rounds: plain HTTP for all (seconds), then the slow browser path
+  // only for the ones HTTP couldn't read.
+  async function fillDetails(cands) {
+    let asins = cands.filter(c => c.asin && !c.price).map(c => c.asin)
+    for (const browser of [false, true]) {
+      if (!asins.length) return
+      try {
+        const { details } = await (await fetch(
+          `/api/resolve/details?asins=${asins.join(',')}&browser=${browser}`)).json()
+        setCandidates(cur => cur && cur.map(c => {
+          const x = details?.[c.asin]
+          if (!x) return c
+          // Plain HTTP couldn't read it: stop saying "Loading" (the browser
+          // round can take minutes) -- null shows "No image" until it lands.
+          if (!x.available && !browser) return { ...c, image_fallback: c.image_fallback ?? null }
+          // The search engine's title is often cut mid-phrase ("with 45H of");
+          // the listing's own title is complete and names the colour.
+          const title = x.title && x.title.length > c.title.length ? x.title : c.title
+          return { ...c, title, price: c.price || x.price, image_fallback: x.image_url,
+                   in_stock: x.in_stock ?? c.in_stock }
+        }))
+        asins = asins.filter(a => !details?.[a]?.available)
+      } catch { return /* cards simply stay without a price */ }
+    }
+  }
+
+  // /?q=... (the search pill on product pages) runs that search on arrival,
+  // then drops the parameter so a reload doesn't repeat it.
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search).get('q')
+    if (!query) return
+    window.history.replaceState(null, '', window.location.pathname)
+    go(null, query)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const confirming = candidates || linkCandidate || clarify
 
   return (
     <>
-      <form className="searchfield" role="search" onSubmit={go}>
-        <Icon.search size={18} />
-        <input id="product-search" value={q} onChange={e => setQ(e.target.value)}
-               placeholder={placeholder} aria-label="Product name or link"
-               autoComplete="off" spellCheck="false" />
-        <button className="btn btn-primary" type="submit" disabled={state.loading || !q.trim()}>
-          Check
-        </button>
-      </form>
+      <GooeyField open={focused || !!q} onSubmit={go}
+                  input={<input id="product-search" value={q} onChange={e => setQ(e.target.value)}
+                                onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+                                placeholder={placeholder} aria-label="Product name or link"
+                                autoComplete="off" spellCheck="false" />}
+                  button={<button className="btn btn-primary gfield-explore" type="submit"
+                                  disabled={state.loading || !q.trim()}>Explore</button>} />
 
       {state.loading && (
         <div className="searching" role="status"><span className="spin" /> Finding the product…</div>
@@ -195,7 +245,7 @@ function AssessSearch({ onPick, examples }) {
           <p className="q">{clarify.message}</p>
           <div className="chips">
             {clarify.chips.map(c => (
-              <button className="chip" key={c.label} onClick={e => go(e, `${q.trim()} ${c.term}`)}>
+              <button className="chip" key={c.label} onClick={e => go(e, c.query ?? `${q.trim()} ${c.term}`)}>
                 {c.label}
               </button>
             ))}
@@ -209,16 +259,17 @@ function AssessSearch({ onPick, examples }) {
           <p className="q">Which one do you mean?</p>
           <div className="candgrid">
             {candidates.map(c => (
-              <button key={c.product_id} className="cand" onClick={() => onPick(c.product_id, c.title, c.asin, { image: c.image_url, price: c.price })}>
-                {c.image_url ? <img src={c.image_url} alt="" loading="lazy" /> : <div className="noimg">No image</div>}
+              <button key={c.asin || c.product_id} className="cand" onClick={() => onPick(c.product_id, c.title, c.asin, { image: c.image_fallback || c.image_url, price: c.price })}>
+                <CandImage src={c.image_url} fallback={c.image_fallback} />
                 {c.variant && <span className="badge blue" style={{ alignSelf: 'flex-start' }}>{c.variant}</span>}
                 <div className="name">{c.title}</div>
                 {c.price && <div className="price">{c.price}</div>}
+                {!c.price && c.in_stock === false && <div className="smallnote">Currently unavailable</div>}
               </button>
             ))}
           </div>
           <div className="btnrow">
-            <button className="textlink" onClick={reset}>None of these — search again</button>
+            <button className="textlink" onClick={reset}>None of these? Search again</button>
           </div>
         </div>
       )}
@@ -263,7 +314,7 @@ function WhatWeCheckSection({ onMethodology }) {
     <section style={{ marginTop: 96 }}>
       <div className="sectionhead2">
         <h2>What we actually check</h2>
-        <p className="sub">Six independent checks feed every score — never one black-box number.</p>
+        <p className="sub">Six independent checks feed the Review Trust, never one black-box number.</p>
       </div>
 
       <div className="pipeline" style={{ marginTop: 32 }}>
@@ -289,10 +340,19 @@ function WhatWeCheckSection({ onMethodology }) {
   )
 }
 
+// The three TRUST_POINTS below, short enough for a 22-column board.
+const BOARD_MESSAGES = [
+  'DISAGREEMENT\nIS A SIGNAL',
+  'NOT ENOUGH EVIDENCE?\nNO SCORE.',
+  'EVERY NUMBER TRACES\nBACK TO A REVIEW',
+]
+
 function WhySection() {
   return (
     <section aria-label="Why this isn't just another star rating" style={{ marginTop: 96 }}>
       <div className="sectionhead2"><h2>Why this isn't just another star rating</h2></div>
+      <FlipBoard messages={BOARD_MESSAGES}
+                 label="Disagreement is a signal. Not enough evidence means no score. Every number traces to a review." />
       <div className="steps" style={{ marginTop: 32 }}>
         {TRUST_POINTS.map(({ Glyph, title, body }) => (
           <div className="card step" key={title}>
@@ -306,6 +366,39 @@ function WhySection() {
   )
 }
 
+// The two numbers every product page shows, and the question each answers --
+// kept to plain language because this is also the page search engines read.
+function TwoScoresSection() {
+  return (
+    <section aria-labelledby="two-scores" style={{ marginTop: 96 }}>
+      <div className="sectionhead2">
+        <h2 id="two-scores">Two scores, two questions</h2>
+        <p className="sub">A star rating mixes up “is it good?” with “are the reviews real?”. We keep them apart.</p>
+      </div>
+      <div className="twoscores">
+        <div className="card twoscore">
+          <div className="twoscore-tag trust">Review Trust</div>
+          <h3>Can I believe these reviews?</h3>
+          <p>Six independent checks: are the reviews genuine, independent of sponsors, spread naturally over
+            time, and consistent across Amazon.in, Reddit and YouTube? A high score means you can go by what
+            the reviews say.</p>
+        </div>
+        <div className="card twoscore">
+          <div className="twoscore-tag product">Product Score <span>Experimental</span></div>
+          <h3>How good is the product?</h3>
+          <p>What expert reviews, YouTube reviews and the trustworthy buyer reviews say about it, kept only
+            where two independent sources agree, then scored by category. Fake, paid and off-topic reviews
+            are set aside first, so a fake-review campaign can’t push it up.</p>
+        </div>
+      </div>
+      <div className="twoscore-examples">
+        <p><b>4.8★ but low Review Trust?</b> The rating is probably inflated.</p>
+        <p><b>3.9★ with high Review Trust?</b> It’s honest. The flaws people mention are real.</p>
+      </div>
+    </section>
+  )
+}
+
 export default function Landing({ onPick, onMethodology, onBrowse }) {
   const scrollToHow = () =>
     document.getElementById('how')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -313,7 +406,7 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
   return (
     <div>
       <header className="topbar">
-        <div className="left"><span className="brand"><ShieldLogo size={28} />Truthified</span></div>
+        <div className="left"><BrandLogo /></div>
         <div />
         <nav className="right">
           <button className="navlink" onClick={scrollToHow}>How it works</button>
@@ -324,7 +417,7 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
 
       <main className="page">
         <section className="hero fadein">
-          <h1 className="display">Know if the reviews<br />are telling the truth.</h1>
+          <h1 className="display">Know if the reviews<br />are telling the <SquigglyText>truth</SquigglyText>.</h1>
           <p className="lede">
             We read Amazon.in, Reddit and YouTube, set aside likely fakes, and
             tell you how much of the rest you can trust.
@@ -332,22 +425,18 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
           <AssessSearch onPick={onPick} examples={EXAMPLES} />
         </section>
 
+        <EvidenceFlow />
+
+        <TwoScoresSection />
+
         <WhatWeCheckSection onMethodology={onMethodology} />
 
-        <section id="how" className="steps" aria-label="How it works">
-          {STEPS.map(({ Glyph, name, body }) => (
-            <div className="card step" key={name}>
-              <div className="stepicon"><Glyph size={18} /></div>
-              <h3>{name}</h3>
-              <p>{body}</p>
-            </div>
-          ))}
-        </section>
+        <StickyReveal />
 
         <WhySection />
 
         <p className="smallnote center homefoot">
-          <Icon.info size={14} /> Scores describe the evidence behind a product, never the product itself.
+          <Icon.info size={14} /> Review Trust describes the evidence behind a product; the experimental Product Score describes what trusted reviewers say about it.
         </p>
       </main>
     </div>
