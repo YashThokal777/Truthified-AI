@@ -1,8 +1,14 @@
-from fastapi import APIRouter, Query
+import re
+
+from fastapi import APIRouter, Query, Request
 from typing import Optional
-from src.api.services import _assess, _product_payload, EVIDENCE_KIND, PRIMARY_SOURCES, TAU_FAB, _ASSESS_CACHE, _ASSESS_CACHE_TTL_S, _KNOWN_BRANDS, _CLARIFY_CATEGORY_CHIPS, _candidate_relevance, _CANDIDATE_MIN_RELEVANCE, _RESOLVE_SEARCH_DEPTH, _RESOLVE_MAX_CANDIDATES, _candidate_variant_badge, _query_names_a_specific_model, _live_family_clarify, _family_clarify
+from src.api.services import _assess, _product_payload, EVIDENCE_KIND, PRIMARY_SOURCES, TAU_FAB, _KNOWN_BRANDS, _CLARIFY_CATEGORY_CHIPS, _candidate_relevance, _CANDIDATE_MIN_RELEVANCE, _RESOLVE_SEARCH_DEPTH, _RESOLVE_MAX_CANDIDATES, _candidate_variant_badge, _query_names_a_specific_model, _live_family_clarify, _family_clarify
 
 router = APIRouter()
+
+# How a brand is written when it is added back to a title (see /api/resolve).
+_BRAND_DISPLAY = {"boat": "boAt", "oneplus": "OnePlus", "iqoo": "iQOO", "jbl": "JBL",
+                  "hp": "HP", "lg": "LG", "tcl": "TCL", "realme": "realme"}
 
 @router.get("/api/health")
 def health():
@@ -28,9 +34,9 @@ def resolve(q: str = Query(..., min_length=1)):
     try:
         import traceback
         import demo as D
-        from src.collect.amazon_in_opencli import OpenCliError, search_amazon_in
-        from src.resolve import link_preview
-        
+        from src.collect.amazon_in_opencli import OpenCliError
+        from src.resolve import fast_search
+
         stripped = q.strip().lower()
         if stripped in _KNOWN_BRANDS:
             return {
@@ -42,7 +48,9 @@ def resolve(q: str = Query(..., min_length=1)):
             }
 
         try:
-            hits = search_amazon_in(q)[:_RESOLVE_SEARCH_DEPTH]
+            # SearXNG + 24h cache, browser search as the fallback -- see
+            # src.resolve.fast_search's module docstring.
+            hits = fast_search.search_candidates(q)[:_RESOLVE_SEARCH_DEPTH]
         except OpenCliError:
             hits = []
 
@@ -70,8 +78,16 @@ def resolve(q: str = Query(..., min_length=1)):
 
         relevant = relevant[:_RESOLVE_MAX_CANDIDATES]
 
+        # A listing title can leave the brand out ("Stone 350 Plus, 12W ..."
+        # for a boAt speaker). The brand the user typed is put back, because
+        # every source downstream searches by this title: without it Reddit
+        # was searched for "Stone 350 Plus 12W review" (2026-09-28).
+        q_brand = next((w for w in re.findall(r"[a-z0-9]+", stripped) if w in _KNOWN_BRANDS), None)
+
         candidates = []
         for title, asin in relevant:
+            if q_brand and q_brand not in title.lower():
+                title = f"{_BRAND_DISPLAY.get(q_brand, q_brand.title())} {title}"
             # check_existing=False: this title is already one specific,
             # ASIN-backed listing, not an ambiguous phrase to disambiguate --
             # see mint_ephemeral_product's own docstring for the collapsed-
@@ -79,15 +95,17 @@ def resolve(q: str = Query(..., min_length=1)):
             # (e.g. an 8GB and a 4GB board) differ only in a capacity number.
             product_id, mint_title = D.mint_ephemeral_product(title, check_existing=False)
             source_url = f"https://www.amazon.in/dp/{asin}"
-            preview = link_preview.fetch_preview(source_url, title_fallback=title)
+            # No page fetch here -- see src.resolve.fast_search's module
+            # docstring (point 3). A cached listing fills image+price on the
+            # first paint; otherwise the image is the ASIN-keyed CDN URL and
+            # the price arrives later from /api/resolve/details.
+            known = fast_search.cached_listing(asin) or {}
             candidates.append({
                 "product_id": product_id,
                 "title": mint_title,
-                "image_url": preview["image_url"],
-                # .get(): defensive against any caller still mocking
-                # fetch_preview without a "price" key (fetch_preview always
-                # sets it, but a test double may not).
-                "price": preview.get("price"),
+                "image_url": known.get("image_url") or fast_search.asin_image_url(asin),
+                "price": known.get("price"),
+                "in_stock": known.get("in_stock"),
                 "source_url": source_url,
                 # Round-tripped by the frontend into assess-stream's own
                 # `asin` param -- see collect_for_query's docstring for why
@@ -103,6 +121,22 @@ def resolve(q: str = Query(..., min_length=1)):
     except Exception as e:
         import traceback
         return {"error": traceback.format_exc()}
+
+@router.get("/api/resolve/details")
+def resolve_details(asins: str = Query(..., min_length=10), browser: bool = False):
+    """
+    {details: {asin: {image_url, price, available}}} for up to
+    _RESOLVE_MAX_CANDIDATES comma-separated ASINs -- the second half of
+    /api/resolve, called by the frontend once the candidate cards are
+    already showing. Plain HTTP only by default (seconds); the frontend asks
+    again with browser=true for just the ASINs that came back unavailable.
+    See src.resolve.fast_search.listing_details.
+    """
+    from src.resolve import fast_search
+
+    wanted = [a.strip().upper() for a in asins.split(",") if a.strip()]
+    return {"details": fast_search.listing_details(wanted[:_RESOLVE_MAX_CANDIDATES],
+                                                   browser_fallback=browser)}
 
 @router.get("/api/resolve_link")
 def resolve_link(url: str = Query(..., min_length=1)):
@@ -136,6 +170,7 @@ def resolve_link(url: str = Query(..., min_length=1)):
 
 @router.get("/api/product/{product_id}/units")
 def product_units(product_id: str, title: str = Query(...),
+                  asin: Optional[str] = Query(None),
                   factor: Optional[str] = None,
                   limit: int = Query(50, ge=1, le=300)):
     """
@@ -149,7 +184,7 @@ def product_units(product_id: str, title: str = Query(...),
     """
     from src.trust import factors as F
 
-    units, _ = _assess(product_id, title)
+    units, _ = _assess(product_id, title, asin=asin)
     credible = set(map(id, F.credible_subset(units)))
 
     chosen = units
@@ -193,10 +228,21 @@ def product_units(product_id: str, title: str = Query(...),
             "tau_fab": TAU_FAB, "units": out}
 
 
+def _brief_product_score(ps):
+    """{score, band, reliable, method} for list views, or None. `method`
+    ("verdict" or "formula") because the two are different scales and a
+    list must not rank one against the other."""
+    if not ps or not ps.get("available"):
+        return None
+    return {"score": ps["score"], "band": ps["band"], "reliable": ps["reliable"],
+            "method": ps.get("method", "formula")}
+
+
 @router.get("/api/session/recent")
-def recent_session_products(exclude: Optional[str] = None):
+def recent_session_products(request: Request, exclude: Optional[str] = None):
     """
-    Every product still in _ASSESS_CACHE for this process (last
+    Every product THIS BROWSER opened (the `tsid` cookie, see
+    services.session_entries) that is still in _ASSESS_CACHE (last
     _ASSESS_CACHE_TTL_S) -- NOT a recommendation engine. There is no
     catalogue to search or rank a product against (see this module's own
     docstring on why), so this is the honest alternative: what this same
@@ -205,22 +251,22 @@ def recent_session_products(exclude: Optional[str] = None):
     searched. Backs the dashboard's "Compare with products you checked"
     section, not a "Better Alternatives" feature this project doesn't have.
     """
-    import time
+    from src.api.services import session_entries
 
     out = []
-    now = time.monotonic()
-    for (pid, title_), (stamp, units, result) in list(_ASSESS_CACHE.items()):
-        if now - stamp > _ASSESS_CACHE_TTL_S or pid == exclude or result.get("refused"):
+    for pid, title_, units, result, asin in session_entries(getattr(request.state, "sid", None)):
+        if pid == exclude or result.get("refused"):
             continue
         payload = _product_payload(pid, title_, units, result)
         concerns = [f for f in payload["factors"] if f["available"] and f["value"] < 0.45]
         worst = min(concerns, key=lambda f: f["value"]) if concerns else None
         sentiment = payload["sentiment"]
         out.append({
-            "product_id": pid, "title": title_,
+            "product_id": pid, "title": title_, "asin": asin,
             "trust_score": payload["trust_score"], "band": payload["band"],
             "verdict": payload["verdict"],
             "dominant_sentiment": max(sentiment, key=sentiment.get) if sentiment else None,
             "main_concern": worst["name"] if worst else None,
+            "product_score": _brief_product_score(payload.get("product_score")),
         })
     return {"products": out}

@@ -49,8 +49,8 @@ NFR11 -- the copy must never imply a verdict on product quality. The API returns
     trustworthy band, nothing about the product itself. `verdict_note`
     restates that band mapping in words. Requested directly, after the
     fact: this used to ship as ONE field (VERDICT_CAVEAT) carrying both the
-    band restatement AND this project's own rho = -0.11 null validation
-    result in one paragraph -- which read as the validation limit being an
+    band restatement AND this project's own (since retracted) rho = -0.11
+    validation result in one paragraph -- which read as the validation limit being an
     excuse tacked onto the verdict, rather than what it is: a separate,
     equally-real fact about the SCORE's own track record. They are now two
     fields, `verdict_note` and `validation` (see VALIDATION below), so a UI
@@ -60,13 +60,38 @@ NFR11 -- the copy must never imply a verdict on product quality. The API returns
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from typing import Optional
 
 from fastapi import HTTPException
 
 from src.collect.reddit_terms import BRAND_SUBREDDITS as _REDDIT_BRAND_SUBREDDITS
 from src.trust.constants import FACTOR_MEANING, TAU_FAB
+
+# One line per assessment with how long each stage took -- the measurement
+# every speed change is checked against (see _StageClock).
+_TIMING_LOG = logging.getLogger("truthified.timing")
+
+
+class _StageClock:
+    """Seconds per pipeline stage. `lap(name)` records the time since the
+    previous lap; `summary()` is the one log line per assessment."""
+
+    def __init__(self):
+        self.start = self.last = time.perf_counter()
+        self.laps: dict[str, float] = {}
+
+    def lap(self, name: str) -> float:
+        now = time.perf_counter()
+        self.laps[name] = round(now - self.last, 2)
+        self.last = now
+        return self.laps[name]
+
+    def summary(self) -> str:
+        total = round(time.perf_counter() - self.start, 2)
+        return " ".join(f"{k}={v}s" for k, v in self.laps.items()) + f" total={total}s"
 
 # Static explanations, returned with every assessment so the UI cannot invent
 # its own. Kept in sync with the block demo.py prints.
@@ -142,16 +167,29 @@ FACTOR_INFO = {
 # standalone ASPECT_LABELS (confirmed before the move).
 
 # The ABSA model's measured accuracy (absa.py's ABSA_MODEL comment; E22,
-# src/eval/e22_absa_deberta.py, official SemEval-2014 laptop test gold).
-# Attached to every aspect the UI shows, not left as a fact only this file's
-# authors know. If ABSA_MODEL is switched back to "baseline", this text is
-# wrong -- the baseline's figures are 0.784 overall / 0.510 mixed.
-ASPECT_CAVEAT = (
-    "Aspect model (DeBERTa-v3 ABSA): 0.818 accuracy overall and 0.680 on "
-    "mixed-polarity sentences (SemEval-2014 laptop test set). This describes "
-    "what the EVIDENCE says about an aspect, not a verdict on the product's "
-    "quality in that aspect."
-)
+# src/eval/e22_absa_deberta.py / data/eval/e22_absa_deberta.json, official
+# SemEval-2014 laptop test gold). Attached to every aspect the UI shows, and
+# picked by the model that ACTUALLY ran (absa.active_model()), so a missing
+# DeBERTa download that fell back to the baseline never ships DeBERTa's
+# figures.
+_ASPECT_CAVEAT_TAIL = (" (SemEval-2014 laptop test set). This describes what the "
+                       "EVIDENCE says about an aspect, not a verdict on the "
+                       "product's quality in that aspect.")
+ASPECT_CAVEATS = {
+    "deberta": "Aspect model (DeBERTa-v3 ABSA): 0.818 accuracy overall and 0.680 on "
+               "mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+    "finetuned": "Aspect model (fine-tuned RoBERTa): 0.781 accuracy overall and 0.570 on "
+                 "mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+    "baseline": "Aspect model (clause-level RoBERTa sentiment): 0.784 accuracy overall and "
+                "0.510 on mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+}
+ASPECT_CAVEAT = ASPECT_CAVEATS["deberta"]  # the configured default
+
+
+def _aspect_caveat() -> str:
+    from src.intelligence import absa
+
+    return ASPECT_CAVEATS.get(absa.active_model() or absa.ABSA_MODEL, ASPECT_CAVEAT)
 
 # Same fact as ASPECT_CAVEAT, minus the accuracy figure and "SemEval" --
 # requested directly, after the fact: research vocabulary (rho, bootstrap
@@ -235,6 +273,12 @@ _CATEGORY_WORD_RE = re.compile(
 )
 
 
+_STORE_PREFIX_RE = re.compile(r"^\s*(buy|shop|order)\s+", re.IGNORECASE)
+_STORE_SUFFIX_RE = re.compile(
+    r"\s+(online\s+at|at\s+best\s+price|online\s+in\s+india|price\s+in\s+india)(?!\w)", re.IGNORECASE)
+_DANGLING_WORDS = {"with", "for", "and", "&", "in", "of", "to", "the", "a", "-", "|"}
+
+
 def _clean_candidate_title(title: str, max_words: int = 12) -> str:
     """The part of a listing title that reads like a catalogue entry, not
     the SEO-stuffed spec dump after it -- see /api/resolve's docstring.
@@ -251,7 +295,15 @@ def _clean_candidate_title(title: str, max_words: int = 12) -> str:
     a real listing piles on beyond that.
     """
     head = _CLEAN_TITLE_RE.split(title, maxsplit=1)[0]
-    return " ".join(head.split()[:max_words])
+    # A web-search result carries the store page's <title>, not the listing
+    # name: "Buy boAt Stone 350 Bluetooth Speaker Online at Best Price".
+    head = _STORE_PREFIX_RE.sub("", head)
+    head = _STORE_SUFFIX_RE.split(head, maxsplit=1)[0]
+    words = head.split()[:max_words]
+    # A word cut can end on a connector ("... Speaker with"): drop it.
+    while len(words) > 1 and words[-1].lower() in _DANGLING_WORDS:
+        words.pop()
+    return " ".join(words)
 
 
 def _candidate_relevance(query: str, title: str) -> float:
@@ -500,7 +552,11 @@ def _live_family_clarify(query: str, relevant: list[tuple[str, str]],
         # its own separator ("iPhone 17 Pro (256GB) - Titanium" at 6 words
         # -> "...(256GB) -"), leaving a dangling mark a person did not write.
         label = _clean_candidate_title(title, max_words=6).rstrip(" -,:|")
-        chips.append({"label": label, "term": label})
+        # `query`: this chip already names the whole product, so it is run
+        # as-is. `term` alone is appended to what the user typed (the
+        # curated/category chips' contract), which here doubled the query:
+        # "Boat speaker Buy boAt Stone 350 Bluetooth Speaker".
+        chips.append({"label": label, "term": label, "query": label})
 
     return {"message": f"Which {query.strip().title()} do you have in mind?", "chips": chips}
 
@@ -519,9 +575,9 @@ def _family_lineup(query: str) -> list[str]:
         if skey == sq or skey in sq or sq in skey:
             return models
 
-    from src.intelligence.gemini import api_key, generate_json
+    from src.intelligence.gemini import any_api_key, generate_json
 
-    if not api_key():
+    if not any_api_key():
         return []
     try:
         parsed = generate_json(_FAMILY_LINEUP_SYSTEM_PROMPT, f"Product family: {query}")
@@ -1028,31 +1084,40 @@ VALIDATION = {
     # every justification was word-for-word identical across all three
     # "independent" annotators. 2026-09-02: a second, independent study on a
     # different 60-product set was checked mechanically for that exact
-    # failure BEFORE anything was computed (zero identical justifications,
-    # vs. 60/60 in a first, rejected resubmission) and found a real result --
-    # see docs/methodology.md sections 5-6 for the full analysis, including
-    # the per-factor breakdown, the E6 star-rating baseline comparison (now
-    # re-run: no difference demonstrated either way), and the E15 weight
-    # refit (now re-run: PASS, beats the shipped DEFAULT_WEIGHTS on
-    # held-out data -- not yet acted on in production). What is still open:
-    # section 6.5's error analysis has not been re-run against this data.
+    # failure BEFORE anything was computed and found a real result.
+    #
+    # UPDATED 2026-09-27 to the CURRENT figures, which this note had not
+    # followed since the 2026-09-09 weight refit and 2026-09-13 f1 fix (it
+    # still said rho = +0.34). Every number below is read from, and must
+    # stay in step with:
+    #   data/eval/e5_annotation.json    composite + per-factor rho, alpha
+    #   data/eval/e6_baselines.json     star rating / review count baselines
+    #   data/eval/e17_paired_bootstrap.json  paired differences, refit vs f6
+    # docs/methodology.md sections 5-6 are older than all three -- trust the
+    # JSON. data/eval/e17_error_analysis.json predates the second study, so
+    # the error analysis really is still open.
     "status": "Validated (partial)",
     "note": "An independent 60-product, 3-annotator human trustworthiness "
-            "study found the Trust Score correlates with blind human "
-            "judgement (Spearman rho = +0.34, 95% CI [+0.09, +0.56], "
-            "excluding zero) -- driven mainly by Evidence Sufficiency and "
-            "Temporal Consistency; the other four factors did not "
-            "individually clear significance. An earlier study was "
+            "study (inter-rater agreement alpha = 0.89) found the Trust Score "
+            "correlates with blind human judgement: Spearman rho = +0.42, "
+            "95% CI [+0.18, +0.62], n = 58, excluding zero. The correlation "
+            "comes mainly from Evidence Sufficiency (+0.71) and Temporal "
+            "Consistency (+0.48). Authenticity correlated negatively (-0.42, "
+            "interval excluding zero); the other three factors did not clear "
+            "significance. Two baselines matter: the raw star rating a "
+            "shopper already sees (+0.17) is not demonstrably worse, since "
+            "the paired difference's interval touches zero, and the plain "
+            "review count (+0.62) did at least as well as the Trust Score. "
+            "Re-fitting the weights on this data scores higher on held-out "
+            "products (+0.76), but mostly by moving weight onto Evidence "
+            "Sufficiency, which alone reaches +0.71; because that factor "
+            "measures how much evidence exists rather than whether it can "
+            "be believed, the refit is not adopted. An earlier study was "
             "retracted on 2026-08-29 because its annotators' independence "
             "could not be verified; this repeat was checked for that exact "
-            "failure before any number was computed. Also re-run: the "
-            "comparison against the raw star rating a shopper already sees "
-            "-- the two intervals fully overlap, so no difference is "
-            "demonstrated in either direction. A separate check found that "
-            "re-fitting the six factors' weights on this data beats the "
-            "shipped allocation on held-out products, which the shipped "
-            "score does not yet reflect. Still open: the per-product error "
-            "analysis has not been re-run against this verified data.",
+            "failure before any number was computed. Still open: the "
+            "per-product error analysis has not been re-run on this data, "
+            "and a pre-registered held-out study (E19) has not been rated yet.",
 }
 
 
@@ -1147,7 +1212,13 @@ def _aspect_breakdown(units, F, title: str = ""):
 
 
 _ASSESS_CACHE: dict[tuple[str, str], tuple[float, list, dict]] = {}
-_ASSESS_CACHE_TTL_S = 600
+# 6 hours (was 10 minutes until 2026-09-24). Past this, the next tab a user
+# opens on a product page -- Specs, Research, Ask, the gallery -- re-runs
+# the WHOLE assessment: every model again, and a live re-scrape too if the
+# 24h collection cache (src.db.collection_cache) can't serve it. Ten minutes
+# made that routine for anyone who read a page for a while. Memory is not
+# the constraint: one product's units are a few hundred KB.
+_ASSESS_CACHE_TTL_S = 6 * 60 * 60
 
 
 def _cache_get(product_id: str, title: str):
@@ -1173,7 +1244,50 @@ def _cache_put(product_id: str, title: str, units, result) -> None:
     _ASSESS_CACHE[(product_id, title)] = (time.monotonic(), units, result)
 
 
-def _assess(product_id: str, title: str, brand: Optional[str] = None):
+# The Amazon.in listing the user picked for a product (from /api/resolve),
+# remembered by the stream so a later re-collection (the assessment cache
+# expired, or another endpoint got there first) scores the same listing
+# instead of re-searching by title text.
+_PICKED_ASIN: dict[tuple[str, str], str] = {}
+
+# Which products each browser has opened: {session id: {(product_id,
+# title): (monotonic time, asin)}}. _ASSESS_CACHE is shared by every visitor
+# (one live collection per product, whoever asks), so "products you
+# checked" and the session rank must be filtered through this, never read
+# straight off the cache -- otherwise every visitor sees everyone's lookups.
+# The id is the `tsid` cookie set in src.api.main.
+_SESSION_VIEWS: dict[str, dict[tuple[str, str], tuple[float, Optional[str]]]] = {}
+
+
+def note_view(sid: Optional[str], product_id: str, title: str,
+              asin: Optional[str] = None) -> None:
+    import time
+
+    if sid:
+        _SESSION_VIEWS.setdefault(sid, {})[(product_id, title)] = (time.monotonic(), asin)
+
+
+def session_entries(sid: Optional[str]):
+    """[(product_id, title, units, result, asin)] still in _ASSESS_CACHE and
+    opened by this session. `sid=None` (the CLI and unit tests, which have
+    no browser) means every cached product."""
+    import time
+
+    now = time.monotonic()
+    views = None if sid is None else _SESSION_VIEWS.get(sid, {})
+    out = []
+    for (pid, title), (stamp, units, result) in list(_ASSESS_CACHE.items()):
+        if now - stamp > _ASSESS_CACHE_TTL_S:
+            continue
+        if views is not None and (pid, title) not in views:
+            continue
+        asin = (views or {}).get((pid, title), (0, None))[1] or _PICKED_ASIN.get((pid, title))
+        out.append((pid, title, units, result, asin))
+    return out
+
+
+def _assess(product_id: str, title: str, brand: Optional[str] = None,
+            asin: Optional[str] = None):
     """The one scoring path. See this module's own docstring on why
     there is exactly one, for collection as well as for scoring.
 
@@ -1190,10 +1304,16 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None):
     from src.trust.score import compute_trust_score
     import demo as D
 
-    units, video_meta = D.collect_live_units(product_id, title, brand)
+    clock = _StageClock()
+    if asin:
+        _PICKED_ASIN[(product_id, title)] = asin
+    asin = asin or _PICKED_ASIN.get((product_id, title))
+    units, video_meta = D.collect_live_units(product_id, title, brand, asin=asin)
+    clock.lap("collect")
     if not units:
         raise HTTPException(404, f"No evidence for product {product_id}")
     sentiment_mod.apply_sentiment(units)
+    clock.lap("sentiment")
     credibility.apply_credibility(units)
     heuristic_fabrication.apply_heuristic_fabrication(units)
     relevance.apply_relevance_filter(units)
@@ -1210,8 +1330,11 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None):
     from src.intelligence.aspect_taxonomy import detect_category, patterns_for
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
+    clock.lap("analysis")
     result = compute_trust_score(units)
+    clock.lap("scoring")
     _cache_put(product_id, title, units, result)
+    _TIMING_LOG.info("assess (non-stream) %s %r: %s", product_id, title, clock.summary())
     return units, result
 
 
@@ -1247,7 +1370,7 @@ def _amazon_spec_details(asin: str) -> dict:
     return details
 
 
-def _product_specs(title: str, units) -> dict:
+def _product_specs(title: str, units, allow_ai: bool = True) -> dict:
     """
     Full product details for the Details tab -- deliberately NOT the /ask
     RAG chat's job (that route stays evidence-only, see src/rag/retrieve.py's
@@ -1301,6 +1424,10 @@ def _product_specs(title: str, units) -> dict:
         result = attempt()
         if result:
             return result
+
+    if not allow_ai:
+        return {"available": False, "source": None, "groups": [], "about": [], "sources": [],
+                "reason": "No spec sheet found."}
 
     from src.intelligence.product_specs import generate_full_specs
 
@@ -1449,6 +1576,33 @@ def _amazon_spec_answer(units, question: str) -> Optional[dict]:
     return {"available": True, "items": items, "source": "amazon_listing", "asin": asin}
 
 
+def _product_score(units, result: dict, aspects, title: str) -> dict:
+    """The Product Score -- never fetches, never calls an LLM.
+
+    The flash.co-style verdict (src.intelligence.verdict) when one is cached
+    for this evidence; otherwise the old fixed-weight formula
+    (src.intelligence.product_score) with `method: "formula"`, which the
+    page shows until the verdict is ready (see GET .../product-score)."""
+    from src.collect.expert_reviews import cached_expert_reviews
+    from src.intelligence import verdict as V
+    from src.intelligence.product_score import compute_product_score
+
+    experts = cached_expert_reviews(title)
+    v = V.cached_verdict(title, units, experts)
+    if v and v.get("available"):
+        return v
+    formula = compute_product_score(units, result, aspects, experts=experts)
+    return {**formula, "method": "formula",
+            "verdict_reason": (v or {}).get("reason") or V.failure_reason(title, units, experts)}
+
+
+def _verdict_specs(title: str, units) -> Optional[dict]:
+    """_product_specs without its last step: the verdict only scores from a
+    real spec sheet, never the AI-generated one."""
+    spec = _product_specs(title, units, allow_ai=False)
+    return spec if spec.get("available") else None
+
+
 def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
     """
     Shapes one /api/product/{id} response. Pulled out of the route handler
@@ -1561,9 +1715,15 @@ def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
                           for k in ("positive", "neutral", "negative")},
             "sentiment_by_source": sentiment_by_source,
             "aspects": aspects,
-            "aspects_caveat": ASPECT_CAVEAT,
+            "aspects_caveat": _aspect_caveat(),
             "aspects_caveat_short": ASPECT_CAVEAT_SHORT,
             "evidence_quality": evidence_quality,
+            # EXPERIMENTAL, display-only -- "how good is it", beside the
+            # Trust Score's "can the reviews be believed", never inside it.
+            # Uses expert ratings only if they're already cached (no network
+            # here); the background prefetch fills them in, and
+            # GET /api/product/{id}/product-score recomputes once it has.
+            "product_score": _product_score(units, result, aspects, title),
             "verdict": verdict,
             "verdict_note": VERDICT_NOTE.get(verdict) if verdict else None,
             "validation": VALIDATION if verdict else None,
@@ -1624,7 +1784,25 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
         So a client that only reads the LAST event gets byte-identical JSON
         to a plain GET /api/product/{id} -- one response shape, whichever
         way it arrived.
+
+    CACHED RESULT FIRST (changed 2026-09-26)
+        When _ASSESS_CACHE already holds this product's result (the same one
+        every other endpoint serves), the stream sends it straight away as
+        the "complete" event instead of re-running the pipeline. Measured
+        before: every page reload, tab restore or shared link re-ran
+        sentiment + analysis + scoring, ~80 s, for a result computed
+        minutes earlier. The cache's own TTL (_ASSESS_CACHE_TTL_S) still
+        decides when a product is checked again from scratch.
     """
+    if asin:
+        _PICKED_ASIN[(product_id, title)] = asin
+    cached = _cache_get(product_id, title)
+    if cached is not None:
+        units, result = cached
+        yield _sse({"stage": "complete", "cached": True,
+                    "result": _product_payload(product_id, title, units, result)})
+        return
+
     from concurrent.futures import ThreadPoolExecutor
 
     from src.collect import amazon_in_live, reddit_live, youtube_live
@@ -1652,6 +1830,7 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
         _youtube_video_meta["value"] = yt_meta
         return yt_units
 
+    clock = _StageClock()
     units: list = []
     with ThreadPoolExecutor(max_workers=1) as youtube_pool:
         youtube_future = youtube_pool.submit(
@@ -1672,15 +1851,29 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
                 lambda ensure_fn=ensure_fn, extra_kwargs=extra_kwargs:
                     ensure_fn(product_id, title, brand, **extra_kwargs))
             units.extend(new_units)
-            yield (_sse({"stage": stage, "status": "done", "n": len(new_units)}) if new_units
-                   else _sse({"stage": stage, "status": "unavailable"}))
+            elapsed = clock.lap(stage)
+            yield (_sse({"stage": stage, "status": "done", "n": len(new_units), "elapsed_s": elapsed})
+                   if new_units else _sse({"stage": stage, "status": "unavailable", "elapsed_s": elapsed}))
 
         youtube_units = youtube_future.result()
+        # Only the time YouTube kept us waiting AFTER Reddit + Amazon.in --
+        # it ran alongside them.
+        elapsed = clock.lap("youtube_wait")
 
     video_meta = _youtube_video_meta.get("value", {})
     units.extend(youtube_units)
-    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units)}) if youtube_units
-           else _sse({"stage": "youtube", "status": "unavailable"}))
+    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units), "elapsed_s": elapsed})
+           if youtube_units else _sse({"stage": "youtube", "status": "unavailable", "elapsed_s": elapsed}))
+
+    # The creators' own spoken reviews -- the same step, and the same helper,
+    # demo.collect_live_units runs, so the stream and GET /api/product/{id}
+    # score a product from the same sources. Its own log line only: it is
+    # part of YouTube, so the progress rows don't gain a step.
+    yield _sse({"stage": "transcripts", "status": "running"})
+    transcript_units = D.collect_transcript_units(product_id, youtube_units, video_meta)
+    units.extend(transcript_units)
+    yield _sse({"stage": "transcripts", "status": "done", "n": len(transcript_units),
+                "elapsed_s": clock.lap("transcripts")})
 
     units = D._dedup_by_text(units)
     if not units:
@@ -1690,7 +1883,7 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
 
     yield _sse({"stage": "sentiment", "status": "running"})
     sentiment_mod.apply_sentiment(units)
-    yield _sse({"stage": "sentiment", "status": "done"})
+    yield _sse({"stage": "sentiment", "status": "done", "elapsed_s": clock.lap("sentiment")})
 
     yield _sse({"stage": "analysis", "status": "running"})
     credibility.apply_credibility(units)
@@ -1701,14 +1894,23 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
     from src.intelligence.aspect_taxonomy import detect_category, patterns_for
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
-    yield _sse({"stage": "analysis", "status": "done"})
+    yield _sse({"stage": "analysis", "status": "done", "elapsed_s": clock.lap("analysis")})
 
     yield _sse({"stage": "scoring", "status": "running"})
     result = compute_trust_score(units)
-    yield _sse({"stage": "scoring", "status": "done"})
+    yield _sse({"stage": "scoring", "status": "done", "elapsed_s": clock.lap("scoring")})
 
     _cache_put(product_id, title, units, result)
-    yield _sse({"stage": "complete",
-                "result": _product_payload(product_id, title, units, result)})
+    payload = _product_payload(product_id, title, units, result)
+    clock.lap("payload")
+    # Expert reviews for the Product Score, looked up in the background from
+    # here on -- see src.api.research.prefetch_experts. Only for a scored
+    # product: a refused one has no Product Score to feed.
+    if not result.get("refused"):
+        from src.api.research import prefetch_experts
+
+        prefetch_experts(title)
+    _TIMING_LOG.info("assess %s %r: %s", product_id, title, clock.summary())
+    yield _sse({"stage": "complete", "result": payload})
 
 

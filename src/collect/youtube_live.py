@@ -63,9 +63,12 @@ def ensure_youtube_collected(product_id: str, title: str, brand: str | None) -> 
         # ads, unrelated uploads mentioning the model in passing), not
         # specifically review content.
         query = build_search_query(title, brand)
+        from src.collect.reddit_opencli import thread_matcher
+
         units = collect_for_product(client, product_id, query,
                                     product_title=title, brand=brand,
-                                    author_channel_ids=author_channel_ids)
+                                    author_channel_ids=author_channel_ids,
+                                    about=thread_matcher(title, brand))
     except Exception as e:  # noqa: BLE001 - a page view must not 500 on this
         logger.warning("live youtube collection raised for %s: %s: %s",
                         product_id, type(e).__name__, e)

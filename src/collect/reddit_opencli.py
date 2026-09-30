@@ -81,6 +81,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from src.collect.bridge_lock import one_browser_job
 from src.collect.reddit_loader import (
     DELETED_AUTHORS,
     _dedup_key,
@@ -147,6 +148,7 @@ def _safe_arg(arg: str) -> str:
 # OpenCLI subprocess wrapper
 # ---------------------------------------------------------------------------
 
+@one_browser_job(busy_error=OpenCliError)
 def _run(args: list[str]) -> list[dict] | dict:
     """Run `opencli <args> -f json` and parse the result. Sleeps after every
     call -- this drives a real, logged-in browser session, not a stateless
@@ -253,8 +255,80 @@ def _comment_timestamp(comment: dict, post_timestamp: datetime) -> tuple[datetim
     return post_timestamp, True
 
 
+# Words a product title shares with half the catalogue -- never enough, on
+# their own, to say a Reddit thread is about THIS product.
+_GENERIC_NAME_WORDS = frozenset({
+    "the", "new", "pro", "plus", "max", "mini", "ultra", "lite", "wireless", "bluetooth",
+    "portable", "speaker", "speakers", "headphones", "headphone", "earbuds", "earphones", "neckband",
+    "phone", "smartphone", "mobile", "laptop", "watch", "smartwatch", "tws", "with", "and", "for",
+    "true", "black", "white", "blue", "red", "grey", "gray", "green", "silver", "gold",
+    # store-page words: a title copied from a web result can start "Buy ..."
+    "buy", "shop", "order", "online", "price", "best", "offer", "sale", "original", "india", "amazon",
+})
+
+
+NEAR = 2  # words between a bare model number and the name it goes with
+
+
+def thread_matcher(title: str, brand: Optional[str] = None):
+    """
+    A predicate: is this Reddit search result actually ABOUT the product?
+
+    Reddit's own search ranks on shared words, not products. CONFIRMED LIVE
+    2026-09-28: "boAt Stone 350 review" returned a Yeezy 350 haul, Bloons TD
+    6 patch notes and a boot-buying guide; "Stone 350 Plus 12W review" put 93
+    comments about Gamepass, Etsy and Nike into a speaker's Trust Score (54
+    of them past the relevance filter, which judges a COMMENT, not whether
+    its thread was about the product at all).
+
+    A thread counts only when its title or body NAMES the product, as a
+    phrase: a model CODE with letters and digits ("WH-1000XM5", "S24") on
+    its own; a bare model number ("350") only within NEAR words of the brand
+    or the product's own name word ("Stone 350", "boAt Stone 350"). With no
+    model number, the brand and the name word within NEAR words. "Anywhere
+    in the text" was not enough: a 3,000-word boot guide or a game's patch
+    notes contain "boat" and "350" somewhere (seen live the same day).
+    Checked BEFORE the thread is read, so an off-topic thread also costs no
+    browser call.
+    """
+    tokens = [t for t in re.sub(r"[^\w\s-]", " ", title).split() if t]
+    # The model number can sit anywhere ("Boat speaker Buy boAt Stone 350
+    # ..."): the first token with a digit that isn't a spec (12W, 5000mAh).
+    idx = next((i for i, t in enumerate(tokens[:12]) if any(c.isdigit() for c in t)
+                and not t.lower().endswith(("w", "mah", "gb", "tb", "hz", "hrs", "h", "mm"))), None)
+    model = tokens[idx].lower() if idx is not None else None
+    brand_l = (brand or "").split()[0].lower() if brand else None
+    names = [t.lower() for t in tokens[:12] if t.isalpha() and len(t) >= 3
+             and t.lower() not in _GENERIC_NAME_WORDS and t.lower() != brand_l]
+    # Prefer the word right before the model number ("Stone" in "Stone 350").
+    before = tokens[idx - 1].lower() if idx else None
+    name = before if before in names else (names[0] if names else None)
+    # "WH-1000XM5" names one product by itself; "350" needs a name next to it.
+    distinctive = bool(model) and any(c.isalpha() for c in model) and len(model) >= 3
+
+    anchors = {w for w in (brand_l, name) if w}
+
+    def near(words, a: str, others: set[str]) -> bool:
+        spots = [i for i, w in enumerate(words) if w == a]
+        return any(abs(i - j) <= NEAR for i in spots for j, w in enumerate(words) if w in others)
+
+    def about(post: dict) -> bool:
+        text = f"{post.get('title') or ''} {post.get('selftext') or ''}".lower()
+        words = re.findall(r"[\w-]+", text)
+        if model and distinctive:
+            return model in words
+        if model:
+            return near(words, model, anchors)
+        if brand_l and name:
+            return near(words, brand_l, {name})
+        return bool(anchors & set(words))
+
+    return about
+
+
 def collect_for_product(
     product_id: str, query: str, author_names: Optional[dict[str, str]] = None,
+    about=None,
 ) -> tuple[list[OpinionUnit], Optional[str]]:
     """
     Collect opinion units for one product.
@@ -277,6 +351,10 @@ def collect_for_product(
     username to look an account up (`opencli reddit user <username>`) and
     this is the one place it still exists after hashing. Callers that don't
     pass it get identical behaviour to before this parameter existed.
+
+    `about`, if given (thread_matcher), drops a search result whose thread
+    isn't about the product before it is read. The live path passes it;
+    the batch/evaluation sweep does not, so the frozen corpus is unchanged.
     """
     units: list[OpinionUnit] = []
     seen_ids: set[str] = set()
@@ -292,6 +370,9 @@ def collect_for_product(
         if not pid or pid in seen_ids:
             continue
         seen_ids.add(pid)
+        if about is not None and not about(post):
+            print(f"    skipped post {pid}: not about this product ({(post.get('title') or '')[:60]!r})")
+            continue
 
         post_ts = _post_timestamp(post)
         if post_ts is None:

@@ -78,7 +78,7 @@ class TestEnsureYoutubeCollected:
         collected = [_unit(text="a", author_hash=author_hash)]
 
         def fake_collect(client, product_id, title, product_title=None,
-                         brand=None, author_channel_ids=None):
+                         brand=None, author_channel_ids=None, about=None):
             if author_channel_ids is not None:
                 author_channel_ids[author_hash] = channel_id
             return collected
@@ -99,7 +99,7 @@ class TestEnsureYoutubeCollected:
         collected = [_unit(text="a", author_hash=author_hash)]
 
         def fake_collect(client, product_id, title, product_title=None,
-                         brand=None, author_channel_ids=None):
+                         brand=None, author_channel_ids=None, about=None):
             if author_channel_ids is not None:
                 author_channel_ids[author_hash] = "UCsomechannel"
             return collected

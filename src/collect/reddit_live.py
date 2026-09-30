@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 
 from src.collect.reddit_loader import build_query
-from src.collect.reddit_opencli import collect_for_product
+from src.collect.reddit_opencli import collect_for_product, thread_matcher
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,8 @@ def ensure_reddit_collected(product_id: str, title: str, brand: str | None) -> l
     query = build_query(title, brand)
     author_names: dict[str, str] = {}
     try:
-        units, error = collect_for_product(product_id, query, author_names=author_names)
+        units, error = collect_for_product(product_id, query, author_names=author_names,
+                                           about=thread_matcher(title, brand))
     except Exception as e:  # noqa: BLE001 - a page view must not 500 on this
         logger.warning("live reddit collection raised for %s: %s: %s",
                         product_id, type(e).__name__, e)

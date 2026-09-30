@@ -98,6 +98,57 @@ class TestArticleParsing:
         assert a["cons"] == ["No zoom"]
 
 
+class TestExpertRating:
+    """schema.org JSON-LD reviewRating -- the shapes seen on real review
+    pages on 2026-09-24 (string or number values, @graph arrays, missing
+    worstRating)."""
+
+    def _html(self, *blocks):
+        return "".join(f'<script type="application/ld+json">{b}</script>' for b in blocks)
+
+    def test_string_values_and_graph(self):
+        html = self._html('{"@context":"https://schema.org","@graph":[{"@type":"NewsArticle"},'
+                          '{"@type":"Review","reviewRating":{"@type":"Rating","ratingValue":"8.3",'
+                          '"bestRating":"10","worstRating":"0"},"itemReviewed":{"@type":"Product",'
+                          '"name":"Apple iPhone 17"}}]}')
+        assert E.extract_rating(html) == {"value": 8.3, "best": 10.0, "score": 83, "item": "Apple iPhone 17"}
+
+    def test_scale_floor_is_not_subtracted(self):
+        """The Verge: 8 on a 1-10 scale reads as 80, the way a reader takes it."""
+        html = self._html('{"@type":"Review","reviewRating":{"ratingValue":8,"bestRating":10,"worstRating":1}}')
+        assert E.extract_rating(html)["score"] == 80
+
+    def test_missing_scale_is_inferred(self):
+        assert E.extract_rating(self._html('{"@type":"Review","reviewRating":{"ratingValue":4.5}}'))["best"] == 5
+        assert E.extract_rating(self._html('{"@type":"Review","reviewRating":{"ratingValue":7}}'))["best"] == 10
+
+    def test_readers_average_is_never_taken(self):
+        html = self._html('{"@type":"Product","aggregateRating":{"ratingValue":4.9,"bestRating":5,'
+                          '"reviewRating":{"ratingValue":5,"bestRating":5}}}')
+        assert E.extract_rating(html) is None
+
+    def test_broken_or_out_of_range_is_skipped(self):
+        assert E.extract_rating(self._html("{not json")) is None
+        assert E.extract_rating(self._html('{"@type":"Review","reviewRating":{"ratingValue":12,"bestRating":10}}')) is None
+        assert E.extract_rating("<p>no markup</p>") is None
+
+    def test_rating_of_another_product_is_dropped(self):
+        hits = [{"url": "https://a.com/1", "domain": "pcmag.com", "tier": "HIGH", "search_title": ""}]
+        page = _page("<article><p>" + LONG + "</p></article>") + self._html(
+            '{"@type":"Review","reviewRating":{"ratingValue":4,"bestRating":5},"itemReviewed":{"name":"Apple iPhone 16"}}')
+        arts = E.fetch_articles(IPHONE, hits, fetch=lambda u: page, browser_fetch=lambda u: "")
+        assert arts and arts[0]["rating"] is None
+
+    def test_summary_in_the_payload(self):
+        art = {**E.parse_article(_page("<article><p>" + LONG + "</p></article>") + self._html(
+            '{"@type":"Review","reviewRating":{"ratingValue":4.5,"bestRating":5}}')),
+               "url": "https://www.pcmag.com/x", "domain": "pcmag.com", "tier": "HIGH", "search_title": ""}
+        data = E.assemble(IPHONE, [art], sentiment=lambda ts: ["positive"] * len(ts))
+        assert data["articles"][0]["rating"] == {"value": 4.5, "best": 5.0, "score": 90}
+        assert data["ratings"] == {"n": 1, "mean": 90, "items": [
+            {"outlet": "What Hi-Fi?", "value": 4.5, "best": 5.0, "score": 90}]}
+
+
 class TestIsAboutThisProduct:
     def test_real_titles_with_their_own_numbers(self):
         """Titles the matcher alone rejected, 2026-09-23 ('4', '91mobiles' read as models)."""
@@ -295,3 +346,44 @@ def client():
 
     from src.api.main import build_app
     return TestClient(build_app())
+
+
+class TestSearxSearch:
+    """2026-09-28: SearXNG first, the browser's Google search only when it
+    returns nothing; both queries at once; dead sites never accepted."""
+
+    def test_searxng_answer_is_used_without_the_browser(self, monkeypatch):
+        monkeypatch.setattr(E, "searx_search", lambda q: [{"title": "Sony WH-1000XM5 review", "url": "https://www.whathifi.com/reviews/sony-wh-1000xm5"}])
+        monkeypatch.setattr("src.collect.web_specs.google_search", lambda q: (_ for _ in ()).throw(AssertionError("browser used")))
+        assert E.default_search("sony wh-1000xm5 review")[0]["url"].startswith("https://www.whathifi.com")
+
+    def test_browser_is_the_fallback_when_searxng_is_empty(self, monkeypatch):
+        monkeypatch.setattr(E, "searx_search", lambda q: [])
+        monkeypatch.setattr("src.collect.web_specs.google_search", lambda q: [{"title": "t", "url": "u"}])
+        assert E.default_search("x") == [{"title": "t", "url": "u"}]
+
+    def test_dead_sites_are_never_accepted(self, monkeypatch):
+        monkeypatch.setattr(E, "load_sources", lambda: {"tiers": {"deadsite.com": "HIGH", "whathifi.com": "HIGH"},
+                                                         "reachability": {"sites": {"deadsite.com": "dead"}}})
+        assert E.tier_of("deadsite.com") is None
+        assert E.tier_of("whathifi.com") == "HIGH"
+
+
+class TestTavily:
+    def test_tavily_first_restricted_to_the_allowlist(self, monkeypatch):
+        seen = {}
+
+        def fake_tavily(query, include_domains=None):
+            seen["q"], seen["domains"] = query, include_domains
+            return [{"title": "Sony WH-1000XM5 review", "url": "https://www.whathifi.com/reviews/sony-wh-1000xm5"}]
+
+        monkeypatch.setattr(E, "tavily_search", fake_tavily)
+        monkeypatch.setattr(E, "default_search", lambda q: (_ for _ in ()).throw(AssertionError("fell back")))
+        hits = E.find_review_urls("Sony WH-1000XM5 Wireless Headphones", "Audio")
+        assert seen["q"] == "Sony WH-1000XM5 review"
+        assert seen["domains"][0] == "whathifi.com" and len(seen["domains"]) <= E.TAVILY_MAX_DOMAINS
+        assert hits and hits[0]["domain"] == "whathifi.com"
+
+    def test_no_key_means_no_call(self, monkeypatch):
+        monkeypatch.setattr(E, "_tavily_key", lambda: None)
+        assert E.tavily_search("x") == []

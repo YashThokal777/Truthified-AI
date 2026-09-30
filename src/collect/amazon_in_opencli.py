@@ -142,6 +142,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from src.collect.bridge_lock import one_browser_job
 from src.preprocess.schema import OpinionUnit
 from src.resolve.matcher import token_overlap, trigram_containment
 
@@ -149,7 +150,7 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PROGRESS = DATA_DIR / "amazon_in_opencli_progress.json"
 PROVENANCE = DATA_DIR / "amazon_in_opencli_PROVENANCE.md"
 
-REQUEST_SLEEP = 2.0        # seconds after every opencli call; real browser, real account
+REQUEST_SLEEP = 2.0        # seconds after every `open` (page load); real browser, real account
 CLI_TIMEOUT = 90           # seconds per opencli subprocess call
 MAX_CANDIDATES = 6         # search results checked before giving up on a query
 MIN_RELEVANCE = 0.3        # loose gate against Amazon's own top result -- see module docstring
@@ -202,7 +203,13 @@ def _browser_cmd(*args: str) -> dict:
     except subprocess.TimeoutExpired:
         raise OpenCliError(f"opencli timed out after {CLI_TIMEOUT}s: browser {' '.join(args)}")
     finally:
-        time.sleep(REQUEST_SLEEP)
+        # Pace only the command that makes the SITE load something. `open`
+        # navigates; `extract`/`eval`/`close` work on the page already in
+        # the tab, so waiting after them only slowed every fetch by ~4s
+        # without making us any gentler on the site: consecutive
+        # navigations are still at least REQUEST_SLEEP apart.
+        if args and args[0] == "open":
+            time.sleep(REQUEST_SLEEP)
 
     if proc.returncode != 0:
         raise OpenCliError(f"opencli failed (browser {' '.join(args)}): "
@@ -213,6 +220,7 @@ def _browser_cmd(*args: str) -> dict:
         raise OpenCliError(f"could not parse opencli output as JSON: {e}")
 
 
+@one_browser_job(busy_error=OpenCliError)
 def _fetch_reviews_page(url: str) -> str:
     """The review page's full Markdown, via a session-based open/extract/
     close rather than `web read` -- see module docstring for why. The tab is
@@ -755,6 +763,7 @@ def parse_gallery(result: dict) -> list[str]:
     return out[:MAX_GALLERY_IMAGES]
 
 
+@one_browser_job(busy_error=OpenCliError)
 def _fetch_listing_page(url: str) -> tuple[str, list[str]]:
     """The listing's Markdown and its photo gallery, from ONE open of the
     page -- same open/extract/close contract as _fetch_reviews_page, with a

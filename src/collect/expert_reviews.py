@@ -3,7 +3,7 @@ Expert (editorial) reviews for the dashboard's Research tab.
 
 WHAT IT DOES
     For one product: search the web for its reviews, keep only single-product
-    review pages from the editorial sites in data/expert_sources.json (built
+    review pages from the editorial sites in src/collect/expert_sources.json (built
     from the flash.co crawl -- see src/collect/build_expert_sources.py and
     docs/flash_research_sources.md), fetch each article, and pull out what
     the reviewer actually wrote:
@@ -27,22 +27,38 @@ DISPLAY ONLY -- IT NEVER FEEDS THE TRUST SCORE
     Research tab shows this evidence alongside the score, never inside it.
 
 HOW PAGES ARE FOUND AND FETCHED
-    Search: src.collect.web_specs.google_search (the OpenCLI browser bridge
-    the rest of this project already searches with). Plain-HTTP search was
-    tried and rejected on 2026-09-23: DuckDuckGo's HTML endpoint answers a
-    script with a 202 challenge page, and Bing answers with brand homepages
-    and the Wikipedia page for the raspberry fruit for "Raspberry Pi 5
-    review" -- a degraded result set, not a usable one. Two queries at most:
-    "<product> review", and the same restricted to the category's specialist
-    sites (data/expert_sources.json "specialists").
+    Search (changed 2026-09-28): Tavily when TAVILY_API_KEY is set -- one
+    search restricted to the allowlist via include_domains, free plan 1,000
+    a month with no card; else the self-hosted SearXNG (SEARXNG_URL, see
+    deploy/searxng/) first -- free, no key, ~3 s -- with both queries sent
+    at once; the OpenCLI browser's Google search (web_specs.google_search,
+    10-30 s and queued behind Reddit/Amazon.in for the one browser) only
+    when SearXNG returns nothing. No paid search API: Brave's needs a card
+    and Google's Custom Search JSON API is closed to new projects (a key
+    made 2026-09-28 answered 403 "does not have the access"). SearXNG's
+    free upstream engines rate-limit a BURST (~300 queries in 4 minutes got
+    DuckDuckGo CAPTCHAs and Brave 429s the same day), not this rate: two
+    queries per product, cached for days. Engines: EXPERT_ENGINES. Plain
+    DuckDuckGo-HTML/Bing scraping was rejected on 2026-09-23 (a 202
+    challenge page; brand homepages for "Raspberry Pi 5 review"); through
+    SearXNG, with several engines merged, the results are review pages.
+    Two queries at most: "<product> review", and the same restricted to the
+    category's specialist sites (src/collect/expert_sources.json
+    "specialists").
     Fetch: plain HTTP first, several articles in parallel -- measured on
     2026-09-23 against 14 real iPhone 17 review URLs, 12 returned the full
     article in 1-3 s. The two that answered 403 (cnn.com, gadgets360.com)
     are retried through web_specs._fetch_page, the real-browser tab, capped
     at MAX_BROWSER_FALLBACKS because each one costs several seconds.
+    Reachability (expert_sources.json "reachability", measured 2026-09-28 on
+    all 314 sites): 246 serve the page to a script, 39 block it (403 etc.),
+    21 need JavaScript, 8 are dead. Dead sites are never tried -- a dead
+    host only costs a timeout. Blocked and JavaScript sites are still tried
+    over HTTP (a refusal takes under a second, in parallel) and then go to
+    the browser fallback, HIGH tier first.
 
 WHICH PAGES ARE ACCEPTED
-    - the site is in data/expert_sources.json (editorial, HIGH or MED);
+    - the site is in src/collect/expert_sources.json (editorial, HIGH or MED);
     - the page looks like ONE product's review, not a "best under 2000"
       listicle or a comparison (looks_like_review);
     - the article's own title is about THIS product by
@@ -68,7 +84,9 @@ from typing import Callable, Optional
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES_PATH = ROOT / "data" / "expert_sources.json"
+# Tracked in git beside this module (data/ is git-ignored) -- built by
+# src.collect.build_expert_sources.
+SOURCES_PATH = Path(__file__).resolve().parent / "expert_sources.json"
 CACHE_PATH = ROOT / "data" / "expert_reviews_cache.jsonl"
 FOUND_TTL_S = 7 * 24 * 3600
 MISS_TTL_S = 24 * 3600
@@ -76,8 +94,14 @@ MISS_TTL_S = 24 * 3600
 MAX_ARTICLES = 6
 MAX_CANDIDATES = 10        # search hits fetched before giving up on more
 MAX_BROWSER_FALLBACKS = 2  # 403'd pages retried through the real browser
-HTTP_TIMEOUT_S = 15
-HTTP_WORKERS = 4
+ENOUGH_WITHOUT_BROWSER = 3  # readable reviews over HTTP before the browser is skipped
+HTTP_TIMEOUT_S = 8
+HTTP_WORKERS = 8
+SEARCH_TIMEOUT_S = 12
+# Free SearXNG engines that answered a script reliably on 2026-09-28; the
+# ones that were rate-limiting at the time (google, brave) are kept so they
+# add results once they recover -- an unresponsive engine is simply skipped.
+EXPERT_ENGINES = "bing,duckduckgo,yahoo,brave,google"
 MAX_QUOTES_PER_ARTICLE = 5
 MAX_QUOTES_PER_ASPECT = 2  # per article, so one aspect can't fill the card
 MAX_LIST_ITEMS = 6
@@ -92,7 +116,7 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 @lru_cache(maxsize=1)
 def load_sources() -> dict:
-    """data/expert_sources.json, or an empty catalogue if it is missing --
+    """src/collect/expert_sources.json, or an empty catalogue if it is missing --
     in which case nothing is accepted and the tab says so."""
     try:
         return json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
@@ -108,8 +132,16 @@ def domain_of(url: str) -> str:
     return re.sub(r"^(www\d?|m)\.", "", host.split("@")[-1].split(":")[0])
 
 
+def reachability(domain: str) -> Optional[str]:
+    """http / blocked / js / dead, as measured (see the module docstring)."""
+    return (load_sources().get("reachability") or {}).get("sites", {}).get(domain)
+
+
 def tier_of(domain: str) -> Optional[str]:
-    """HIGH / MED for an allowlisted editorial site, None for anything else."""
+    """HIGH / MED for an allowlisted editorial site that is reachable at
+    all, None for anything else (including the dead ones)."""
+    if reachability(domain) == "dead":
+        return None
     return load_sources().get("tiers", {}).get(domain)
 
 
@@ -155,7 +187,27 @@ def research_group(title: str) -> Optional[str]:
     return "Smartphones" if is_phone_title(title or "") else None
 
 
+_SPEC_TOKEN = re.compile(r"^\d+(gb|tb|mah|w|hz|mm|inch|hrs?|h)$", re.I)
+_TIER_AFTER = frozenset({"pro", "pro+", "max", "plus", "ultra", "lite", "mini", "se", "neo", "fe", "air"})
+
+
+def search_name(name: str) -> str:
+    """The name a reviewer would title the page with: brand + product +
+    model, stopping after the model number (and a tier word right after
+    it). "Noise Buds VS104 Truly Wireless Earbuds" searched as is returns
+    shops (2026-09-28); "Noise Buds VS104" returns reviews."""
+    tokens = re.sub(r"[(),|:–—]", " ", name).split()
+    for i, t in enumerate(tokens):
+        if any(c.isdigit() for c in t) and not _SPEC_TOKEN.match(t):
+            end = i + 1
+            if end < len(tokens) and tokens[end].lower() in _TIER_AFTER:
+                end += 1
+            return " ".join(tokens[:end])
+    return " ".join(tokens[:4])
+
+
 def search_queries(name: str, group: Optional[str]) -> list[str]:
+    name = search_name(name)
     queries = [f"{name} review"]
     specialists = load_sources().get("specialists", {}).get(group or "", [])
     if specialists:
@@ -169,7 +221,9 @@ def search_queries(name: str, group: Optional[str]) -> list[str]:
 _REVIEW_WORDS = re.compile(r"review|tested|hands[- ]on|verdict|long[- ]term|months? later|"
                            r"in[- ]depth|first look|impressions", re.I)
 _NOT_A_REVIEW = re.compile(r"\bbest\b|\btop[- ]?\d+|\bvs\.?\b|versus|\bdeals?\b|price in india|"
-                           r"buying guide|/compare|coupon|\bsale\b|alternatives", re.I)
+                           r"buying guide|/compare|coupon|\bsale\b|alternatives|"
+                           # catalogue pages: "Earphones: Specs, Reviews, Price" (gadgets360, 2026-09-28)
+                           r"\bspecs\b|specifications", re.I)
 
 
 def looks_like_review(title: str, url: str) -> bool:
@@ -177,15 +231,98 @@ def looks_like_review(title: str, url: str) -> bool:
     return bool(_REVIEW_WORDS.search(text)) and not _NOT_A_REVIEW.search(text)
 
 
+def searx_search(query: str, limit: int = 20) -> list[dict]:
+    """[{title, url}] from the self-hosted SearXNG, [] if it isn't configured
+    or answers nothing (all its engines rate-limited, a timeout)."""
+    import requests
+    from src.resolve.fast_search import _searxng_url
+
+    base = _searxng_url()
+    if not base:
+        return []
+    try:
+        r = requests.get(f"{base}/search", timeout=SEARCH_TIMEOUT_S,
+                         params={"q": query, "format": "json", "engines": EXPERT_ENGINES})
+        results = (r.json().get("results") or []) if r.status_code == 200 else []
+    except Exception:  # noqa: BLE001 -- a failed search is a miss
+        return []
+    return [{"title": x.get("title") or "", "url": x.get("url") or ""} for x in results[:limit]]
+
+
+TAVILY_URL = "https://api.tavily.com/search"
+TAVILY_MAX_DOMAINS = 300  # the API's own include_domains limit
+
+
+def _tavily_key() -> Optional[str]:
+    import os
+    from src.resolve.fast_search import _searxng_url
+
+    _searxng_url()  # loads .env once, the same way SEARXNG_URL is read
+    return (os.environ.get("TAVILY_API_KEY") or "").strip() or None
+
+
+def allowlist_domains(group: Optional[str]) -> list[str]:
+    """The reachable allowlisted sites, the category's specialists first,
+    then HIGH, then MED -- capped at TAVILY_MAX_DOMAINS."""
+    src = load_sources()
+    first = [d for d in src.get("specialists", {}).get(group or "", []) if tier_of(d)]
+    rest = sorted((d for d in src.get("tiers", {}) if tier_of(d) and d not in first),
+                  key=lambda d: (0 if tier_of(d) == "HIGH" else 1, d))
+    return (first + rest)[:TAVILY_MAX_DOMAINS]
+
+
+def tavily_search(query: str, include_domains: Optional[list[str]] = None) -> list[dict]:
+    """[{title, url}] from Tavily (free plan: 1,000 searches a month, no
+    card -- checked 2026-09-28), restricted to `include_domains`. [] when no
+    TAVILY_API_KEY is set or the call fails, so the caller falls back to
+    SearXNG."""
+    key = _tavily_key()
+    if not key:
+        return []
+    import requests
+
+    body = {"query": query, "search_depth": "basic", "max_results": 20}
+    if include_domains:
+        body["include_domains"] = include_domains[:TAVILY_MAX_DOMAINS]
+    try:
+        r = requests.post(TAVILY_URL, json=body, timeout=SEARCH_TIMEOUT_S,
+                          headers={"Authorization": f"Bearer {key}"})
+        results = (r.json().get("results") or []) if r.status_code == 200 else []
+    except Exception:  # noqa: BLE001 -- fall back to SearXNG
+        return []
+    return [{"title": x.get("title") or "", "url": x.get("url") or ""} for x in results]
+
+
+def default_search(query: str) -> list[dict]:
+    """SearXNG, else the browser's Google search -- see the module docstring."""
+    hits = searx_search(query)
+    if hits:
+        return hits
+    from src.collect.web_specs import google_search
+
+    return google_search(query)
+
+
 def find_review_urls(name: str, group: Optional[str],
                      search: Optional[Callable[[str], list[dict]]] = None) -> list[dict]:
     """[{url, domain, tier, search_title}] -- allowlisted, review-shaped,
-    one per site, HIGH-tier sites first, then in search order."""
+    one per site, HIGH-tier sites first, then in search order. Both queries
+    run at once; results are merged in query order."""
+    results = []
     if search is None:
-        from src.collect.web_specs import google_search as search
+        # Tavily first when a key is set: ONE search already restricted to
+        # the allowlist (1 credit), so the specialist query isn't needed.
+        tv = tavily_search(f"{search_name(name)} review", allowlist_domains(group))
+        if tv:
+            results = [tv]
+    if not results:
+        search = search or default_search
+        queries = search_queries(name, group)
+        with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+            results = list(pool.map(lambda q: search(q) or [], queries))
     seen_domains, seen_urls, hits = set(), set(), []
-    for q in search_queries(name, group):
-        for r in search(q) or []:
+    for rs in results:
+        for r in rs:
             url = (r.get("url") or "").split("#")[0]
             d = domain_of(url)
             tier = tier_of(d)
@@ -602,6 +739,74 @@ def fetch_html(url: str) -> str:
         return ""
 
 
+# ------------------------------------------------------------ expert rating
+#
+# Review sites publish their verdict score as schema.org JSON-LD
+# (`Review.reviewRating`) for search engines -- checked 2026-09-24 on six
+# real iPhone 17 reviews, all six had one: 91mobiles 8.3/10, PCMag 4.5/5,
+# The Verge 8/10, TrustedReviews 4.5/5, What Hi-Fi? 5/5, WIRED 9/10. It is
+# read from the page this module already downloads, so it costs nothing
+# extra, and it is the reviewer's own number, not something inferred from
+# their wording. Only a Review's `reviewRating` is read -- never an
+# `aggregateRating`, which is the site's readers' average, not the review.
+
+_LD_JSON_RE = re.compile(r"<script[^>]*type=[\"']?application/ld\+json[\"']?[^>]*>(.*?)</script>", re.I | re.S)
+
+
+def _as_float(v) -> Optional[float]:
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _types(obj: dict) -> set[str]:
+    t = obj.get("@type")
+    return {x.lower() for x in (t if isinstance(t, list) else [t]) if isinstance(x, str)}
+
+
+def extract_rating(html_text: str) -> Optional[dict]:
+    """{value, best, score (0-100), item} from the page's JSON-LD Review, or
+    None. `score` is value/best -- "8/10" reads as 80, the way a reader
+    takes it, whatever the scale's floor. `item` is the reviewed product's
+    name when the markup gives one, so the caller can check it's THIS
+    product."""
+    found: list[dict] = []
+
+    def walk(obj):
+        if isinstance(obj, list):
+            for x in obj:
+                walk(x)
+        elif isinstance(obj, dict):
+            rr = obj.get("reviewRating")
+            if isinstance(rr, dict) and ("review" in _types(obj) or not _types(obj)):
+                found.append(obj)
+            for k, v in obj.items():
+                if k != "aggregateRating":
+                    walk(v)
+
+    for block in _LD_JSON_RE.findall(html_text or ""):
+        try:
+            walk(json.loads(block.strip().removeprefix("<!--").removesuffix("-->")))
+        except (json.JSONDecodeError, ValueError):
+            continue
+    for review in found:
+        rr = review["reviewRating"]
+        value = _as_float(rr.get("ratingValue"))
+        best = _as_float(rr.get("bestRating"))
+        if value is None:
+            continue
+        if best is None:  # no stated scale: the smallest common one that fits
+            best = next((b for b in (5.0, 10.0, 100.0) if value <= b), None)
+        if not best or best <= 0 or not 0 <= value <= best:
+            continue
+        item = review.get("itemReviewed")
+        item = item.get("name") if isinstance(item, dict) else None
+        return {"value": value, "best": best, "score": round(100 * value / best),
+                "item": item if isinstance(item, str) else None}
+    return None
+
+
 def parse_article(html_text: str) -> dict:
     parser = _BlockParser()
     try:
@@ -618,14 +823,15 @@ def parse_article(html_text: str) -> dict:
     site = re.sub(r"[\s|:\-–]+$", "", parser.meta.get("og:site_name", "")).strip()
     return {"title": title, "site_name": site,
             "paragraphs": [t for k, t, _l in main if k == "p"],
-            "pros": pros, "cons": cons, "verdict": verdict}
+            "pros": pros, "cons": cons, "verdict": verdict,
+            "rating": extract_rating(html_text)}
 
 
 def parse_markdown_article(md: str) -> dict:
     blocks, title = _markdown_blocks(md)
     pros, cons, verdict = extract_pros_cons_verdict(blocks)
     return {"title": title, "site_name": "", "paragraphs": [t for k, t, _l in blocks if k == "p"],
-            "pros": pros, "cons": cons, "verdict": verdict}
+            "pros": pros, "cons": cons, "verdict": verdict, "rating": None}
 
 
 def _is_about(article_title: str, name: str) -> bool:
@@ -671,19 +877,34 @@ def fetch_articles(name: str, hits: list[dict],
     with ThreadPoolExecutor(max_workers=HTTP_WORKERS) as pool:
         pages = list(pool.map(lambda h: fetch(h["url"]), hits))
 
-    articles, fallbacks = [], 0
-    for hit, page in zip(hits, pages):
+    parsed = [parse_article(page) if page else None for page in pages]
+    # The browser is slow and capped: spend it on the HIGH-tier pages that
+    # plain HTTP couldn't read, in search order.
+    need = [i for i, a in enumerate(parsed) if (not a or not a["paragraphs"])
+            and (not hits[i]["search_title"] or _is_about(hits[i]["search_title"], name))]
+    need.sort(key=lambda i: 0 if hits[i]["tier"] == "HIGH" else 1)
+    # ...and only when plain HTTP came back short: each browser page costs
+    # ~10 s in series, which was most of a 23-30 s lookup for products that
+    # already had 4-5 readable reviews (Sony WH-1000XM5, iPhone 15, 2026-09-28).
+    usable = sum(1 for h, a in zip(hits, parsed)
+                 if a and a["paragraphs"] and _is_about(a["title"] or h["search_title"], name))
+    if usable >= ENOUGH_WITHOUT_BROWSER:
+        need = []
+    for i in need[:MAX_BROWSER_FALLBACKS]:
+        md = browser_fetch(hits[i]["url"])
+        parsed[i] = parse_markdown_article(md) if md else None
+
+    articles = []
+    for hit, art in zip(hits, parsed):
         if len(articles) >= MAX_ARTICLES:
             break
-        art = parse_article(page) if page else None
-        if (not art or not art["paragraphs"]) and fallbacks < MAX_BROWSER_FALLBACKS:
-            fallbacks += 1
-            md = browser_fetch(hit["url"])
-            art = parse_markdown_article(md) if md else None
         if not art or not (art["paragraphs"] or art["pros"] or art["cons"]):
             continue
         if not _is_about(art["title"] or hit["search_title"], name):
             continue
+        rating = art.get("rating")
+        if rating and rating.get("item") and not _is_about(rating["item"], name):
+            art = {**art, "rating": None}  # the markup rates some other product
         articles.append({**art, **hit})
     return articles
 
@@ -775,11 +996,22 @@ def assemble(title: str, articles: list[dict],
     shown = [{"outlet": _outlet_name(a), "domain": a["domain"], "url": a["url"],
               "title": a.get("title") or a.get("search_title", ""), "tier": a["tier"],
               "verdict": a.get("verdict", ""), "pros": a.get("pros", []), "cons": a.get("cons", []),
-              "quotes": a["quotes"]} for a in articles]
+              "quotes": a["quotes"],
+              "rating": ({k: a["rating"][k] for k in ("value", "best", "score")} if a.get("rating") else None)}
+             for a in articles]
     return {"available": bool(shown),
             "reason": None if shown else "No editorial review of this product was found.",
             "articles": shown,
-            "highlights": build_highlights(articles, patterns, labels)}
+            "highlights": build_highlights(articles, patterns, labels),
+            "ratings": expert_ratings(shown)}
+
+
+def expert_ratings(shown: list[dict]) -> dict:
+    """{n, mean (0-100) or None, items: [{outlet, value, best, score}]} --
+    the reviewers' own published scores, for the Product Score."""
+    items = [{"outlet": a["outlet"], **a["rating"]} for a in shown if a.get("rating")]
+    mean = round(sum(i["score"] for i in items) / len(items)) if items else None
+    return {"n": len(items), "mean": mean, "items": items}
 
 
 # ------------------------------------------------------------------ cache
@@ -819,21 +1051,42 @@ def _cache_put(key: str, data: dict) -> None:
 
 def _miss(reason: str) -> dict:
     return {"available": False, "reason": reason, "articles": [],
-            "highlights": {"liked": [], "disliked": [], "from_lists": False, "n_reviews": 0}}
+            "highlights": {"liked": [], "disliked": [], "from_lists": False, "n_reviews": 0},
+            "ratings": {"n": 0, "mean": None, "items": []}}
 
 
 # ----------------------------------------------------------------- public
 
-def collect_expert_reviews(title: str) -> dict:
-    """
-    {available, reason, articles: [{outlet, domain, url, title, tier,
-    verdict, pros, cons, quotes: [{text, aspect, aspect_label, sentiment}]}],
-    highlights: {liked, disliked}, group}. Cached; never raises.
-    """
+# Bumped when the cached payload's shape changes, so an older entry is
+# refetched instead of served without the new fields (v2, 2026-09-24:
+# per-article `rating` and the `ratings` summary).
+CACHE_VERSION = "v3"  # v3: SearXNG search (2026-09-28); re-look products a v2 miss skipped
+
+
+def _cache_key(title: str) -> tuple[str, Optional[str]]:
     from src.collect.web_specs import _key, short_title
 
     name = short_title(title or "")
     key = _key(name)
+    return name, (f"{CACHE_VERSION}:{key}" if key else None)
+
+
+def cached_expert_reviews(title: str) -> Optional[dict]:
+    """Whatever collect_expert_reviews has cached for this product, or None
+    -- never searches or fetches. For callers that must stay instant (the
+    Product Score) and just use expert data once it exists."""
+    _name, key = _cache_key(title)
+    return _cache_get(key) if key else None
+
+
+def collect_expert_reviews(title: str) -> dict:
+    """
+    {available, reason, articles: [{outlet, domain, url, title, tier,
+    verdict, pros, cons, rating, quotes: [{text, aspect, aspect_label,
+    sentiment}]}], highlights: {liked, disliked}, ratings: {n, mean, items},
+    group}. Cached; never raises.
+    """
+    name, key = _cache_key(title)
     if not key:
         return _miss("No product name to search for.")
     cached = _cache_get(key)

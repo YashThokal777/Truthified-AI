@@ -1,0 +1,22 @@
+# SearXNG for Truthified's /api/resolve (see src/resolve/fast_search.py).
+# Local-only instance: JSON output on, rate limiter off, bound to localhost
+# by docker-compose.searxng.yml.
+use_default_settings: true
+
+server:
+  # Overridden by SEARXNG_SECRET in docker-compose.searxng.yml.
+  secret_key: "change-me"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  default_lang: "en-IN"
+  # json is off by default; /search?format=json returns 403 without it.
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 3.0
+  max_request_timeout: 5.0

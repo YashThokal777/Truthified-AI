@@ -1,17 +1,19 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from typing import Optional
-from src.api.services import _assess, _product_payload, _assess_events
+from src.api.services import _assess, _product_payload, _assess_events, note_view
 
 router = APIRouter()
 
 @router.get("/api/product/{product_id}")
-def product(product_id: str, title: str = Query(...)):
+def product(request: Request, product_id: str, title: str = Query(...),
+            asin: Optional[str] = Query(None)):
     """FR35: score, CI, band, six contributions, sources, refusal path."""
-    units, result = _assess(product_id, title)
+    note_view(getattr(request.state, "sid", None), product_id, title, asin)
+    units, result = _assess(product_id, title, asin=asin)
     return _product_payload(product_id, title, units, result)
 
 @router.get("/api/product/{product_id}/assess-stream")
-def assess_stream(product_id: str, title: str = Query(...),
+def assess_stream(request: Request, product_id: str, title: str = Query(...),
                    asin: Optional[str] = Query(None)):
     """
     Same result as GET /api/product/{id}, plus REAL progress events on
@@ -22,6 +24,8 @@ def assess_stream(product_id: str, title: str = Query(...),
     collect_for_query's own docstrings for why passing it through matters.
     """
     from fastapi.responses import StreamingResponse
+
+    note_view(getattr(request.state, "sid", None), product_id, title, asin)
 
     return StreamingResponse(_assess_events(product_id, title, asin),
                               media_type="text/event-stream")

@@ -2,11 +2,18 @@
 Suite-wide fixtures.
 """
 
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from src.preprocess.schema import OpinionUnit
+
+# The optional local models (src/intelligence/local_models.py) stay off for
+# the whole suite: loading ~3 GB of weights would make every assess-path test
+# slow and dependent on what happens to be downloaded. Tests of those
+# features inject small fakes; src/eval/ml_smoke.py exercises the real ones.
+os.environ["TRUTHIFIED_LOCAL_ML"] = "off"
 
 # Ten distinct, review-like sentences reused (with a per-source prefix so
 # text never collides ACROSS sources -- demo._dedup_by_text works on text
@@ -153,6 +160,30 @@ def _no_live_expert_reviews_in_tests(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _no_background_or_wiki_lookups_in_tests(tmp_path_factory):
+    """
+    Two more network paths added 2026-09-24, both off for the whole suite:
+      - src.api.research's background expert-review prefetch, which every
+        finished assessment would otherwise start in a worker thread that
+        outlives the test that triggered it;
+      - src.collect.wiki_facts (Wikipedia / Wikidata over plain HTTP) --
+        its one network function returns nothing and its cache is a
+        throwaway file, never the real data/wiki_facts_cache.jsonl.
+    tests/test_wiki_facts.py and tests/test_product_score.py switch each
+    back on locally with fakes.
+    """
+    from src.api import research
+    from src.collect import wiki_facts
+
+    originals = (research.PREFETCH_ENABLED, wiki_facts.http_json, wiki_facts.CACHE_PATH)
+    research.PREFETCH_ENABLED = False
+    wiki_facts.http_json = lambda *a, **k: None
+    wiki_facts.CACHE_PATH = tmp_path_factory.mktemp("wiki_facts") / "cache.jsonl"
+    yield
+    research.PREFETCH_ENABLED, wiki_facts.http_json, wiki_facts.CACHE_PATH = originals
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _no_live_amazon_listing_in_tests(tmp_path_factory):
     """
     The product page's photo gallery (src.api.product_profile.build_images)
@@ -194,7 +225,7 @@ def _no_live_llm_calls_in_tests():
     api_key, ...` at their OWN module level, binding their own separate
     name -- patching gemini.api_key here does NOT reach those; they stay
     protected exactly as before, by their own test files' explicit
-    per-test `patch("src.intelligence.product_specs.api_key", ...)` calls.
+    per-test `patch("src.intelligence.product_specs.any_api_key", ...)` calls.
 
     api_key() forced to None (not a network stub) so any caller's own "not
     configured" branch runs exactly as it would with no key in the
@@ -206,10 +237,16 @@ def _no_live_llm_calls_in_tests():
     """
     from src.intelligence import gemini
 
-    original = gemini.api_key
-    gemini.api_key = lambda: None
+    names = ("api_key", "_groq_api_key", "_anthropic_api_key", "_openai_api_key")
+    originals = {n: getattr(gemini, n) for n in names}
+    # All four, not just Gemini's: callers gate on gemini.any_api_key(), so a
+    # real GROQ/ANTHROPIC/OPENAI key in a developer's .env must not reach a
+    # provider either.
+    for n in names:
+        setattr(gemini, n, lambda: None)
     yield
-    gemini.api_key = original
+    for n, fn in originals.items():
+        setattr(gemini, n, fn)
 
 
 @pytest.fixture(autouse=True)
@@ -234,6 +271,47 @@ def _no_persistent_identity_cache_in_tests(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_searxng_or_resolve_cache_in_tests(tmp_path):
+    """
+    src/resolve/fast_search.py never reaches a real SearXNG instance or a
+    real Amazon.in product page in tests (SEARXNG_URL from the real .env
+    would otherwise be picked up), and
+    its query/preview caches are per-test throwaway files: /api/resolve tests
+    monkeypatch search_amazon_in / fetch_preview with different results for
+    the same query, and a cached hit from an earlier test would hide them.
+    """
+    from src.resolve import fast_search
+
+    fast_search.AMAZON_HTTP_SEARCH = False
+    originals = (fast_search._searxng_url, fast_search._fetch_listing_http,
+                 fast_search.SEARCH_CACHE_PATH, fast_search.PREVIEW_CACHE_PATH,
+                 fast_search.LISTING_CACHE_PATH)
+    fast_search._searxng_url = lambda: None
+    fast_search._fetch_listing_http = lambda asin: None
+    fast_search.SEARCH_CACHE_PATH = tmp_path / "resolve_search_cache.jsonl"
+    fast_search.PREVIEW_CACHE_PATH = tmp_path / "resolve_preview_cache.jsonl"
+    fast_search.LISTING_CACHE_PATH = tmp_path / "resolve_listing_cache.jsonl"
+    yield
+    (fast_search._searxng_url, fast_search._fetch_listing_http,
+     fast_search.SEARCH_CACHE_PATH, fast_search.PREVIEW_CACHE_PATH,
+     fast_search.LISTING_CACHE_PATH) = originals
+    fast_search.AMAZON_HTTP_SEARCH = True
+
+
+@pytest.fixture(autouse=True)
+def _verdict_cache_in_tmp(tmp_path):
+    """src/intelligence/verdict.py's cache is a per-test throwaway file and
+    its in-memory state starts empty, so no test sees another's verdict."""
+    from src.intelligence import verdict
+
+    original = verdict.CACHE_PATH
+    verdict.CACHE_PATH = tmp_path / "verdict_cache.jsonl"
+    verdict._MEM.clear(); verdict._JOBS.clear(); verdict._FAILED.clear()
+    yield
+    verdict.CACHE_PATH = original
+
+
+@pytest.fixture(autouse=True)
 def _clear_assess_cache():
     """
     src/api/services.py's _ASSESS_CACHE is process-wide (see its own docstring
@@ -251,3 +329,29 @@ def _clear_assess_cache():
     api_services._ASSESS_CACHE.clear()
     yield
     api_services._ASSESS_CACHE.clear()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _similar_products_store_in_tmp(tmp_path_factory):
+    """The insights endpoint records every product it sees for the
+    "similar products" k-NN (src/intelligence/similar_products.py). Tests
+    must never append to the real data/product_profiles.jsonl."""
+    from src.intelligence import similar_products
+
+    original = similar_products.STORE
+    similar_products.STORE = tmp_path_factory.mktemp("profiles") / "product_profiles.jsonl"
+    yield
+    similar_products.STORE = original
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_tavily_in_tests():
+    """Tavily (src.collect.expert_reviews.tavily_search) spends the free
+    monthly credits -- never from a test, even with TAVILY_API_KEY in .env.
+    tests/test_expert_reviews.py patches tavily_search itself where needed."""
+    from src.collect import expert_reviews
+
+    original = expert_reviews._tavily_key
+    expert_reviews._tavily_key = lambda: None
+    yield
+    expert_reviews._tavily_key = original

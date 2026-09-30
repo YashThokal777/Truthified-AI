@@ -45,7 +45,9 @@ class TestBestFor:
         assert tags == [{"tag": "Media hoarders", "aspect": None, "score": None,
                          "reason": "256 GB of storage, from the listing title"}]
         # 256 GB is small for a laptop.
-        assert PP.best_for("ASUS Vivobook 15 Laptop (16GB RAM, 512GB SSD)", []) == []
+        # (16GB RAM earns its own spec tag since 2026-09-26 -- see TestSpecTags.)
+        small = PP.best_for("ASUS Vivobook 15 Laptop (16GB RAM, 512GB SSD)", [])
+        assert "Media hoarders" not in [t["tag"] for t in small]
         assert PP.best_for("ASUS Vivobook 15 Laptop (16GB RAM, 1TB SSD)", [])[0]["reason"].startswith("1 TB")
 
     def test_category_specific_names_and_cap(self):
@@ -56,21 +58,35 @@ class TestBestFor:
 
 
 class TestSessionRank:
+    """Ranked by Product Score (src.intelligence.product_score), among the
+    same research group, reliable scores only."""
+
     def _seed(self, rows):
         from src.api import services
-        now = time.monotonic()
-        for pid, title, score in rows:
-            services._ASSESS_CACHE[(pid, title)] = (now, [], {"trust_score": score, "refused": False,
-                                                            "display_number": True})
+        from tests.conftest import fake_units
 
-    def test_ranks_within_the_same_group_only(self):
-        self._seed([("P1", "Apple iPhone 17", 72.0), ("P2", "Samsung Galaxy S25 5G", 81.0),
-                    ("P3", "boAt Airdopes 141 Earbuds", 90.0)])
-        assert PP.session_rank("P1", "Apple iPhone 17") == {"rank": 2, "of": 2, "group": "Smartphones"}
+        now = time.monotonic()
+        for pid, title, n_pos, band in rows:
+            units = fake_units("reddit", 20, product_id=pid)
+            for i, u in enumerate(units):
+                u.sentiment_label = "positive" if i < n_pos else "negative"
+            services._ASSESS_CACHE[(pid, title)] = (now, units, {
+                "trust_score": 70.0, "band": band, "refused": False, "display_number": True})
+
+    def test_ranks_within_the_same_group_by_product_score(self):
+        self._seed([("P1", "Apple iPhone 17", 12, "Strong"), ("P2", "Samsung Galaxy S25 5G", 18, "Strong"),
+                    ("P3", "boAt Airdopes 141 Earbuds", 20, "Strong")])
+        assert PP.session_rank("P1", "Apple iPhone 17") == {
+            "rank": 2, "of": 2, "group": "Smartphones", "by": "product score"}
+
+    def test_untrustworthy_reviews_never_rank(self):
+        self._seed([("P1", "Apple iPhone 17", 12, "Strong"),
+                    ("P2", "Samsung Galaxy S25 5G", 20, "Low - treat with caution")])
+        assert PP.session_rank("P1", "Apple iPhone 17") is None  # alone once P2 is excluded
 
     def test_alone_or_refused_means_no_rank(self):
         from src.api import services
-        self._seed([("P1", "Apple iPhone 17", 72.0)])
+        self._seed([("P1", "Apple iPhone 17", 12, "Strong")])
         services._ASSESS_CACHE[("P9", "Nothing Phone 3")] = (time.monotonic(), [], {"trust_score": None,
                                                                                     "refused": True})
         assert PP.session_rank("P1", "Apple iPhone 17") is None
@@ -130,3 +146,29 @@ class TestEndpoints:
     def test_images_without_a_listing_degrade(self, client):
         r = client.get("/api/product/LIVE-img-none/images", params={"title": "Some Gadget"})
         assert r.status_code == 200 and r.json()["available"] is False and r.json()["images"] == []
+
+
+class TestSpecTags:
+    """Best-for tags from the listing title fill in when reviews earn too few."""
+
+    def test_laptop_title_with_no_review_tags_still_gets_spec_tags(self):
+        from src.api.product_profile import best_for
+        title = ('Galaxy Book4 (Gray, 16GB RAM, 512GB SSD)| 15.6" Full HD Screen| '
+                 'Windows 11 Home| MS Office 2021| RJ45 LAN Port')
+        tags = best_for(title, [])
+        assert [t["tag"] for t in tags] == [
+            "Office multitasking", "Peripheral-heavy setups", "Students & office work"]
+        assert all(t["reason"].endswith("from the listing title") for t in tags)
+        assert tags[0]["reason"].startswith("16 GB RAM")
+
+    def test_review_tags_come_first_and_cap_is_kept(self):
+        from src.api.product_profile import MAX_BEST_FOR, best_for
+        title = "Samsung Galaxy M35 5G 6000mAh Battery, 120Hz sAMOLED Display, 25W fast charging"
+        aspects = [{"aspect": "camera", "label": "Camera", "score": 80, "n_units": 20}]
+        tags = best_for(title, aspects)
+        assert tags[0]["tag"] == "Content creators"
+        assert len(tags) == MAX_BEST_FOR
+
+    def test_8gb_ram_is_not_multitasking(self):
+        from src.api.product_profile import best_for
+        assert best_for("Lenovo IdeaPad Slim 3 Laptop 8GB RAM 512GB SSD", []) == []

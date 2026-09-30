@@ -162,13 +162,18 @@ class TestResolve:
                 "image_url": f"https://m.media-amazon.com/{url.rsplit('/', 1)[-1]}.jpg",
                 "source_url": url})
 
+        from src.resolve import fast_search
+
         r = client.get("/api/resolve", params={"q": "boat rockerz 255 pro"})
         body = r.json()
         assert "clarify" not in body
         assert len(body["candidates"]) == 2
         first = body["candidates"][0]
         assert first["title"] == "Boat Rockerz 255 Pro+ (Black)"
-        assert first["image_url"] == "https://m.media-amazon.com/B0CKRC958Z.jpg"
+        # No page fetch on /api/resolve any more: the ASIN-keyed CDN image
+        # (see fast_search.asin_image_url); price comes from /api/resolve/details.
+        assert first["image_url"] == fast_search.asin_image_url("B0CKRC958Z")
+        assert first["price"] is None
         assert first["source_url"] == "https://www.amazon.in/dp/B0CKRC958Z"
         assert first["product_id"]  # minted, never blank
         # Round-tripped into assess-stream's own asin param -- see
@@ -603,12 +608,48 @@ class TestAssessStreamUsesTheCollectionCache:
         monkeypatch.setattr("src.collect.youtube_live.ensure_youtube_collected",
                             lambda *a, **k: (fake_units("youtube"), {}))
 
+        from src.api.services import _ASSESS_CACHE
+
         r1 = client.get(f"/api/product/{pid}/assess-stream", params={"title": title})
+        # Drop the in-process result cache so the second call really runs the
+        # collection step -- otherwise it is served from _ASSESS_CACHE (see
+        # TestAssessStreamServesTheCachedResult) and never reaches the
+        # collection cache this test is about.
+        _ASSESS_CACHE.clear()
         r2 = client.get(f"/api/product/{pid}/assess-stream", params={"title": title})
 
         assert r1.status_code == 200
         assert r2.status_code == 200
         assert call_counts == {"reddit": 1, "amazon": 1, "youtube": 1}
+
+
+class TestAssessStreamServesTheCachedResult:
+    """A reload of a product checked minutes ago gets the cached result as
+    the one and only event, without re-running sentiment/analysis/scoring."""
+
+    def test_second_stream_is_a_single_cached_complete_event(self, client, monkeypatch):
+        import json
+
+        pid, title = "LIVE-reload-check", "Reload Check Product"
+        monkeypatch.setattr("src.collect.reddit_live.ensure_reddit_collected",
+                            lambda *a, **k: fake_units("reddit"))
+        monkeypatch.setattr("src.collect.amazon_in_live.ensure_amazon_in_collected",
+                            lambda *a, **k: fake_units("amazon"))
+        monkeypatch.setattr("src.collect.youtube_live.ensure_youtube_collected",
+                            lambda *a, **k: (fake_units("youtube"), {}))
+
+        first = client.get(f"/api/product/{pid}/assess-stream", params={"title": title}).text
+
+        def must_not_run(*a, **k):
+            raise AssertionError("pipeline re-ran on a cached product")
+        monkeypatch.setattr("src.intelligence.sentiment.apply_sentiment", must_not_run)
+        second = client.get(f"/api/product/{pid}/assess-stream", params={"title": title}).text
+
+        events = [json.loads(line[len("data: "):]) for line in second.splitlines() if line.startswith("data: ")]
+        assert [e["stage"] for e in events] == ["complete"]
+        assert events[0]["cached"] is True
+        final_first = [json.loads(l[len("data: "):]) for l in first.splitlines() if l.startswith("data: ")][-1]
+        assert events[0]["result"]["trust_score"] == final_first["result"]["trust_score"]
 
 
 class TestAssessStreamForwardsAsin:

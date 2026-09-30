@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from src.intelligence.gemini import MODEL_NAME, api_key, generate_json
+from src.intelligence.gemini import MODEL_NAME, any_api_key, consume_model_used, generate_json
 
 _SYSTEM_PROMPT = (
     "You summarize product reviews for a research dashboard that measures "
@@ -99,10 +99,11 @@ def generate_summary(band: Optional[str], band_blurb: Optional[str], sentiment: 
     every outcome, so a caller never has to tell "nothing went wrong, there's
     just no summary" apart from a real failure.
     """
-    if not api_key():
-        return {"available": False,
-                "reason": "GEMINI_API_KEY is not configured.",
-                "summary": None, "pros": [], "cons": [], "model": None}
+    if not any_api_key():
+        return _local_or({"available": False,
+                          "reason": "No AI provider key is configured (GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).",
+                          "summary": None, "pros": [], "cons": [], "model": None},
+                         aspects, sample_quotes)
 
     prompt = _build_prompt(band, band_blurb, sentiment, aspects, sample_quotes)
     try:
@@ -112,11 +113,24 @@ def generate_summary(band: Optional[str], band_blurb: Optional[str], sentiment: 
             "summary": parsed.get("summary"),
             "pros": parsed.get("pros") or [],
             "cons": parsed.get("cons") or [],
-            "model": MODEL_NAME,
+            "model": consume_model_used(),
         }
     except Exception as e:  # noqa: BLE001 -- must degrade, never 500 the dashboard
-        return {"available": False, "reason": f"{type(e).__name__}: {e}",
-                "summary": None, "pros": [], "cons": [], "model": None}
+        return _local_or({"available": False, "reason": f"{type(e).__name__}: {e}",
+                          "summary": None, "pros": [], "cons": [], "model": None},
+                         aspects, sample_quotes)
+
+
+def _local_or(unavailable: dict, aspects: Sequence[dict], sample_quotes: Sequence[str]) -> dict:
+    """
+    The local Flan-T5 fallback (src/intelligence/local_summary.py) when it
+    is installed and produces something grounded; otherwise `unavailable`
+    exactly as before, so the original reason still reaches the UI.
+    """
+    from src.intelligence.local_summary import generate_local_summary
+
+    local = generate_local_summary(aspects, sample_quotes)
+    return local if local["available"] else unavailable
 
 
 def get_or_generate_summary(session, product_id: str, n_credible: int,

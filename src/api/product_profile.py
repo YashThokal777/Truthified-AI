@@ -13,22 +13,28 @@ BEST FOR -- FROM THE REVIEWS, NOT INVENTED
     BEST_FOR_MIN_SCORE % of them positive -- the same 65 line the dashboard
     already colours green (highlightBarColor / meterColor in App.jsx). Each
     tag carries that reason, so "Content creators" always says "Camera: 82%
-    of 44 mentions positive" beside it. The one tag not from reviews is
-    storage ("Media hoarders"), read off the listing title, because
-    reviewers rarely mention it; its reason says so.
+    of 44 mentions positive" beside it.
+
+    SPEC TAGS FILL THE GAPS: when fewer than MAX_BEST_FOR tags are earned
+    from reviews, the rest come from the listing title's own specs
+    (_SPEC_TAGS: RAM, ports, OLED, battery size, ANC, ...), each with a
+    reason ending "from the listing title" so it never passes as a review
+    finding. Storage ("Media hoarders") was the first of these. Added
+    2026-09-26: a Galaxy Book4 with 171 reviews earned no review tag (no
+    feature reached 65% on 5+ mentions), so the section didn't show at all.
 
 RANK -- ONLY WHAT WAS CHECKED
     There is no catalogue to rank against (see /api/session/recent's
     docstring), so "Rank 2 of 5" is among the products of the same kind
-    checked in this server session, by trust score -- and the payload says
-    exactly that, for the label to repeat. Fewer than two such products: no
-    rank at all.
+    checked in this server session, by Product Score (since 2026-09-24; it
+    was the Trust Score before the Product Score existed) -- and the payload
+    says exactly that, for the label to repeat. Fewer than two such
+    products: no rank at all.
 """
 
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 BEST_FOR_MIN_SCORE = 65
@@ -102,6 +108,58 @@ def storage_gb(title: str) -> Optional[int]:
     return best
 
 
+# (categories, pattern on the title, tag, reason). Matched case-insensitively;
+# the reason can quote the pattern's groups ({0}) or the whole match ({m}).
+_SPEC_TAGS: list[tuple[set[str], str, str, str]] = [
+    ({"laptop"}, r"\b(16|24|32|64)\s*GB\s*(?:DDR\d\w*\s*)?RAM\b", "Office multitasking", "{0} GB RAM"),
+    ({"laptop"}, r"\b(?:RJ45|LAN port|Thunderbolt|HDMI)\b", "Peripheral-heavy setups", "{m} port"),
+    ({"laptop"}, r"\b(?:RTX|GTX|Radeon RX)\s*\d", "Gaming", "Dedicated graphics card"),
+    ({"laptop"}, r"\bMS Office|Office 20\d\d|Office Home", "Students & office work", "Microsoft Office included"),
+    ({"laptop", "phone", "tablet"}, r"\b(?:s|Super\s*)?(?:AMOLED|OLED)\b", "Media consumption", "OLED display"),
+    ({"laptop"}, r"\b(?:thin|light(?:weight)?)\b", "Frequent travelers", "Thin and light design"),
+    ({"phone", "tablet"}, r"\b(1[2-6]\d)\s*Hz\b", "Smooth scrolling & games", "{0} Hz display"),
+    ({"phone", "powerbank"}, r"\b([5-9]\d{3}|[1-4]\d{4})\s*mAh\b", "All-day heavy use", "{0} mAh battery"),
+    ({"phone"}, r"\b(\d{2,3})\s*W\b.{0,20}(?:charg|fast)", "People always on the go", "{0} W fast charging"),
+    ({"audio"}, r"\b(?:ANC|Active Noise Cancell?ation|Noise Cancell?ing)\b", "Noisy commutes", "Active noise cancellation"),
+    ({"audio", "speaker", "smartwatch"}, r"\b(?:IPX?[4-8]|IP6[78])\b", "Workouts & outdoors", "Water resistance rating"),
+    ({"audio", "speaker"}, r"\b([3-9]\d|1\d\d)\s*(?:hrs?|hours?)\b", "Long outings", "{0} hours of playback"),
+]
+
+
+def _spec_category(title: str, category: str) -> str:
+    """detect_category, or the research group when that says more: a title
+    like "Galaxy Book4 (16GB RAM, 512GB SSD) | Windows 11" never says
+    "laptop", so detect_category calls it universal, while research_group
+    (the same one category_path uses) files it under Laptops & PCs."""
+    if category != "universal":
+        return category
+    from src.collect.expert_reviews import research_group
+
+    group = (research_group(title) or "").lower()
+    for key, cat in (("laptop", "laptop"), ("phone", "phone"), ("tablet", "tablet"),
+                     ("audio", "audio"), ("headphone", "audio"), ("speaker", "speaker"),
+                     ("watch", "smartwatch"), ("power bank", "powerbank")):
+        if key in group:
+            return cat
+    return category
+
+
+def spec_tags(title: str, category: str) -> list[dict]:
+    """Best-for tags read off the listing title's specs -- see SPEC TAGS FILL
+    THE GAPS in the module docstring."""
+    category = _spec_category(title, category)
+    out: list[dict] = []
+    for cats, pattern, tag, reason in _SPEC_TAGS:
+        if category not in cats:
+            continue
+        m = re.search(pattern, title or "", re.I)
+        if m and not any(t["tag"] == tag for t in out):
+            detail = reason.format(*m.groups(), m=m.group(0))
+            out.append({"tag": tag, "aspect": None, "score": None,
+                        "reason": f"{detail}, from the listing title"})
+    return out
+
+
 def best_for(title: str, aspects: list[dict]) -> list[dict]:
     """[{tag, reason, aspect, score}], strongest first, at most MAX_BEST_FOR."""
     from src.intelligence.aspect_taxonomy import detect_category
@@ -126,46 +184,63 @@ def best_for(title: str, aspects: list[dict]) -> list[dict]:
         size = f"{gb // 1024} TB" if gb >= 1024 and gb % 1024 == 0 else f"{gb} GB"
         tags.append({"tag": "Media hoarders", "aspect": None, "score": None,
                      "reason": f"{size} of storage, from the listing title"})
+
+    for t in spec_tags(title, category):
+        if len(tags) >= MAX_BEST_FOR:
+            break
+        if not any(x["tag"] == t["tag"] for x in tags):
+            tags.append(t)
     return tags
 
 
-def session_rank(product_id: str, title: str) -> Optional[dict]:
-    """{rank, of, group} among this session's scored products in the same
-    research group, or None when there is nothing to rank against."""
-    from src.api.services import _ASSESS_CACHE, _ASSESS_CACHE_TTL_S
+def session_rank(product_id: str, title: str, sid: Optional[str] = None) -> Optional[dict]:
+    """{rank, of, group, by} among the products this session opened
+    (services.session_entries) in the same research group, by Product
+    Score -- only products whose Product Score is available AND reliable
+    (trust not Low) are ranked, so a product with untrustworthy reviews never
+    tops a list. Only scores from the SAME method are compared: a verdict
+    (LLM category average) and the fallback formula are different scales,
+    so a product still on the formula is never ranked against verdicts.
+    None when fewer than two."""
+    from src.api.services import _aspect_breakdown, _product_score, session_entries
     from src.collect.expert_reviews import research_group
+    from src.trust import factors as F
 
     group = research_group(title)
     if not group:
         return None
-    now = time.monotonic()
-    scores: dict[str, float] = {}
-    for (pid, t), (stamp, _units, result) in list(_ASSESS_CACHE.items()):
-        if now - stamp > _ASSESS_CACHE_TTL_S or result.get("refused"):
+    scores: dict[str, tuple[float, str]] = {}
+    for pid, t, units, result, _asin in session_entries(sid):
+        if result.get("refused") or research_group(t) != group:
             continue
-        if result.get("trust_score") is None or not result.get("display_number", True):
-            continue
-        if research_group(t) != group:
-            continue
-        scores[pid] = max(scores.get(pid, float("-inf")), result["trust_score"])
-    if product_id not in scores or len(scores) < 2:
+        ps = _product_score(units, result, _aspect_breakdown(units, F, t), t)
+        if ps.get("available") and ps.get("reliable"):
+            method = ps.get("method", "formula")
+            if pid not in scores or ps["score"] > scores[pid][0]:
+                scores[pid] = (ps["score"], method)
+    if product_id not in scores:
         return None
-    ordered = sorted(scores, key=lambda pid: -scores[pid])
-    return {"rank": ordered.index(product_id) + 1, "of": len(ordered), "group": group}
+    method = scores[product_id][1]
+    same = {pid: s for pid, (s, m) in scores.items() if m == method}
+    if len(same) < 2:
+        return None
+    ordered = sorted(same, key=lambda pid: -same[pid])
+    return {"rank": ordered.index(product_id) + 1, "of": len(ordered), "group": group,
+            "by": "product score"}
 
-
-def build_profile(product_id: str, title: str) -> dict:
+def build_profile(product_id: str, title: str, asin: Optional[str] = None,
+                  sid: Optional[str] = None) -> dict:
     from src.api.services import _aspect_breakdown, _assess
     from src.trust import factors as F
 
-    units, result = _assess(product_id, title)
+    units, result = _assess(product_id, title, asin=asin)
     aspects = [] if result.get("refused") else _aspect_breakdown(units, F, title)
     return {
         "product_id": product_id,
         "title": title,
         "category": category_path(title),
         "best_for": best_for(title, aspects),
-        "rank": session_rank(product_id, title),
+        "rank": session_rank(product_id, title, sid),
     }
 
 
@@ -177,7 +252,7 @@ def build_images(product_id: str, title: str, asin: Optional[str] = None) -> dic
 
     try:
         if not asin:
-            units, _result = _assess(product_id, title)
+            units, _result = _assess(product_id, title)  # no picked listing to pin
             asin = _matched_asin(units)
         if not asin:
             return {"available": False, "images": [], "source_url": None,

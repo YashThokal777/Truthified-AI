@@ -1,7 +1,7 @@
 """
-Builds data/expert_sources.json -- the editorial-site allowlist the Research
+Builds src/collect/expert_sources.json -- the editorial-site allowlist the Research
 tab (src/collect/expert_reviews.py) reads -- from the flash.co crawl in
-data/flash_research_sources.json (see docs/flash_research_sources.md for how
+docs/flash_research_sources.json (see docs/flash_research_sources.md for how
 that crawl was taken and what it does and does not cover).
 
 WHAT COMES OUT
@@ -39,8 +39,10 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "data" / "flash_research_sources.json"
-OUT = ROOT / "data" / "expert_sources.json"
+# Both tracked in git (data/ is not): the Research tab needs the allowlist
+# at runtime, so a fresh clone must have it.
+SRC = ROOT / "docs" / "flash_research_sources.json"
+OUT = Path(__file__).resolve().parent / "expert_sources.json"
 
 # Never an independent review: storefronts, price-comparison and B2B
 # listings, and the manufacturers' own pages.
@@ -123,7 +125,7 @@ def build() -> dict:
 
     return {
         "generated": date.today().isoformat(),
-        "from": "data/flash_research_sources.json (docs/flash_research_sources.md)",
+        "from": "docs/flash_research_sources.json (docs/flash_research_sources.md)",
         "tiers": dict(sorted(tiers.items())),
         "specialists": specialists,
     }
@@ -131,6 +133,14 @@ def build() -> dict:
 
 if __name__ == "__main__":
     out = build()
+    # Keep the measured reachability (added by hand from a crawl test,
+    # 2026-09-28) -- it is not derived from the flash.co data.
+    try:
+        out["reachability"] = json.loads(OUT.read_text(encoding="utf-8")).get("reachability")
+    except (OSError, json.JSONDecodeError):
+        pass
+    if out.get("reachability") is None:
+        out.pop("reachability", None)
     OUT.write_text(json.dumps(out, indent=1), encoding="utf-8")
     c = collections.Counter(out["tiers"].values())
     print(f"{len(out['tiers'])} sites ({dict(c)}) -> {OUT}")

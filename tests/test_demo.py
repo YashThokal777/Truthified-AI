@@ -66,7 +66,7 @@ class TestCollectLiveUnits:
             D.collect_live_units("P1", "some title", "guessedbrand")
             thunks["amazon"]()
 
-        mock_amazon.assert_called_once_with("P1", "some title", "guessedbrand")
+        mock_amazon.assert_called_once_with("P1", "some title", "guessedbrand", asin=None)
 
     def test_youtube_thunk_calls_ensure_youtube_collected_and_captures_video_meta(self):
         """The YouTube thunk is special: it must both return units to

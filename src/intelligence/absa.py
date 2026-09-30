@@ -45,6 +45,7 @@ WHAT THE OFFICIAL TEST SET WOULD ADD, AND WHY IT IS ABSENT
 from __future__ import annotations
 
 import re
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -282,14 +283,28 @@ ABSA_MODEL = "deberta"
 
 
 _DEBERTA_CACHE: list = []
+# Which model the last default apply_absa actually used -- ABSA_MODEL names
+# the wish, this the outcome (a missing DeBERTa download falls back to the
+# baseline). services reads it to show the matching accuracy caveat.
+_ACTIVE: dict = {"model": None}
+
+
+def active_model() -> str | None:
+    """"deberta", "finetuned" or "baseline" -- the model the last default
+    scoring run used -- or None before any has run in this process."""
+    return _ACTIVE["model"]
+_DEBERTA_LOCK = threading.Lock()
 
 
 def _cached_deberta():
-    """Load the ~740 MB DeBERTa once per process, not once per product."""
-    if not _DEBERTA_CACHE:
-        from src.intelligence.absa_deberta import load_deberta
+    """Load the ~740 MB DeBERTa once per process, not once per product --
+    under a lock, so the startup warm-up (src.api.warmup) and a first
+    request arriving together can't load it twice."""
+    with _DEBERTA_LOCK:
+        if not _DEBERTA_CACHE:
+            from src.intelligence.absa_deberta import load_deberta
 
-        _DEBERTA_CACHE.append(load_deberta())
+            _DEBERTA_CACHE.append(load_deberta())
     return _DEBERTA_CACHE[0]
 
 
@@ -304,6 +319,7 @@ def _default_analyse(batch: int):
 
         loaded = _cached_deberta()
         if loaded is not None:
+            _ACTIVE["model"] = "deberta"
             return make_pair_analyse(*loaded, batch_size=min(batch, 16))
 
     if ABSA_MODEL == "finetuned":
@@ -312,9 +328,12 @@ def _default_analyse(batch: int):
         loaded = load_finetuned()
         if loaded is not None:
             model, tokenizer = loaded
+            _ACTIVE["model"] = "finetuned"
             return make_analyse(model, tokenizer, batch_size=batch)
 
     from src.intelligence.sentiment import analyze_sentiment_batch
+
+    _ACTIVE["model"] = "baseline"
 
     def analyse(texts):
         return analyze_sentiment_batch(texts, batch_size=batch)
@@ -332,7 +351,8 @@ def apply_absa(units: Sequence, analyse=None, batch: int = 64,
     looking at the pipeline rather than being a hidden default.
 
     `analyse` injected explicitly (tests, absa_model.py's own evaluation)
-    always wins; with none given, ABSA_MODEL picks baseline or finetuned.
+    always wins; with none given, ABSA_MODEL picks deberta (the default),
+    finetuned or baseline -- see _default_analyse for the fallback.
     `patterns` picks the aspect taxonomy every unit in this call is scored
     against (see polarities_for_unit) -- callers score a whole product's
     units in one apply_absa call, so this is set ONCE per call, from that

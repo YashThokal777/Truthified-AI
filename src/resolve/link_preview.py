@@ -69,7 +69,9 @@ import shutil
 import subprocess
 import time
 
-REQUEST_SLEEP = 2.0        # seconds after every opencli call; real browser, real account
+from src.collect.bridge_lock import one_browser_job
+
+REQUEST_SLEEP = 2.0        # seconds after every `open` (page load); real browser, real account
 CLI_TIMEOUT = 90           # seconds per opencli subprocess call
 
 # Fixed, dedicated session -- deliberately NOT amazon_in_opencli.py's own
@@ -181,7 +183,13 @@ def _browser_cmd(*args: str) -> dict:
     except subprocess.TimeoutExpired:
         raise LinkPreviewError(f"opencli timed out after {CLI_TIMEOUT}s: browser {' '.join(args)}")
     finally:
-        time.sleep(REQUEST_SLEEP)
+        # Pace only the command that makes the SITE load something. `open`
+        # navigates; `extract`/`eval`/`close` work on the page already in
+        # the tab, so waiting after them only slowed every fetch by ~4s
+        # without making us any gentler on the site: consecutive
+        # navigations are still at least REQUEST_SLEEP apart.
+        if args and args[0] == "open":
+            time.sleep(REQUEST_SLEEP)
 
     if proc.returncode != 0:
         raise LinkPreviewError(f"opencli failed (browser {' '.join(args)}): "
@@ -192,6 +200,12 @@ def _browser_cmd(*args: str) -> dict:
         raise LinkPreviewError(f"could not parse opencli output as JSON: {e}")
 
 
+def _busy_preview(url: str, *, title_fallback: str | None = None) -> dict:
+    return {"available": False, "reason": "the browser is busy with another page -- try again",
+            "title": title_fallback or url, "image_url": None, "price": None, "source_url": url}
+
+
+@one_browser_job(on_busy=_busy_preview)
 def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
     """
     Best-effort preview for ANY url: {available, title, image_url, price,

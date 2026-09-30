@@ -86,7 +86,7 @@ class TestQueryBuilding:
         assert len(q.split()) <= 7  # 6-token cap + the fixed "review" suffix
 
     def test_keyword_stuffed_title_is_truncated(self):
-        long_title = " ".join(["Ultra"] * 40)
+        long_title = " ".join(["Widget"] * 40)
         assert len(build_query(long_title).split()) <= 7
 
     def test_punctuation_stripped(self):
@@ -111,7 +111,7 @@ class TestQueryBuilding:
     def test_review_suffix_is_not_counted_against_the_word_cap(self):
         """The 6-token cap bounds the product-identifying phrase; "review"
         is appended after, not one of the 6 competing keywords."""
-        long_title = " ".join(["Ultra"] * 40)
+        long_title = " ".join(["Widget"] * 40)
         q = build_query(long_title)
         assert q.endswith(" review")
         assert len(q[: -len(" review")].split()) <= 6

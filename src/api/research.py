@@ -20,6 +20,8 @@ inventing a HIGH/MED/LOW badge for it.
 from __future__ import annotations
 
 import re
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Optional
 from urllib.parse import unquote
 
@@ -97,14 +99,82 @@ def reddit_sources(units, credible_ids: set) -> list[dict]:
     return out[:MAX_REDDIT]
 
 
-def build_research(product_id: str, title: str) -> dict:
+# ------------------------------------------------------ expert prefetch
+#
+# Expert reviews are looked up in the background as soon as an assessment
+# finishes (services._assess_events calls prefetch_experts), so the Product
+# Score can include the reviewers' own ratings without anyone opening the
+# Research tab first. One worker: the lookup's Google search goes through
+# the OpenCLI browser bridge (serialised anyway by bridge_lock), and a
+# product's lookup is cached 7 days, so each product costs its ~2 searches
+# once a week at most. If the Research tab asks while the prefetch is still
+# running, it waits for that same lookup instead of starting a second one.
+
+PREFETCH_ENABLED = True  # tests switch this off (tests/conftest.py)
+PREFETCH_WAIT_S = 180
+
+_PREFETCH_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="expert-prefetch")
+_PREFETCH: dict[str, Future] = {}
+_PREFETCH_LOCK = threading.Lock()
+
+
+def prefetch_experts(title: str) -> Optional[Future]:
+    """Start the expert-review lookup for `title` in the background unless
+    it's cached or already running. Never raises."""
+    from src.collect.expert_reviews import _cache_key, cached_expert_reviews, collect_expert_reviews
+
+    if not PREFETCH_ENABLED:
+        return None
+    try:
+        _name, key = _cache_key(title)
+        if not key or cached_expert_reviews(title) is not None:
+            return None
+        with _PREFETCH_LOCK:
+            running = _PREFETCH.get(key)
+            if running is not None and not running.done():
+                return running
+            future = _PREFETCH_POOL.submit(collect_expert_reviews, title)
+            _PREFETCH[key] = future
+            return future
+    except Exception:  # noqa: BLE001 -- a prefetch is an optimisation, never a failure
+        return None
+
+
+def expert_status(title: str) -> str:
+    """"ready" (cached), "pending" (being looked up now) or "not_started"."""
+    from src.collect.expert_reviews import _cache_key, cached_expert_reviews
+
+    if cached_expert_reviews(title) is not None:
+        return "ready"
+    _name, key = _cache_key(title)
+    with _PREFETCH_LOCK:
+        running = _PREFETCH.get(key) if key else None
+    return "pending" if running is not None and not running.done() else "not_started"
+
+
+def experts_for(title: str) -> dict:
+    """The Research tab's expert data: the in-flight prefetch's result if one
+    is running, otherwise a normal (cached) lookup."""
+    from src.collect.expert_reviews import _cache_key, collect_expert_reviews
+
+    _name, key = _cache_key(title)
+    with _PREFETCH_LOCK:
+        running = _PREFETCH.get(key) if key else None
+    if running is not None and not running.done():
+        try:
+            return running.result(timeout=PREFETCH_WAIT_S)
+        except Exception:  # noqa: BLE001 -- fall through to a direct lookup
+            pass
+    return collect_expert_reviews(title)
+
+
+def build_research(product_id: str, title: str, asin: Optional[str] = None) -> dict:
     from src.api.services import _assess
-    from src.collect.expert_reviews import collect_expert_reviews
     from src.trust import factors as F
 
-    units, _result = _assess(product_id, title)
+    units, _result = _assess(product_id, title, asin=asin)
     credible_ids = set(map(id, F.credible_subset(units)))
-    experts = collect_expert_reviews(title)
+    experts = experts_for(title)
     youtube = youtube_sources(units, credible_ids)
     reddit = reddit_sources(units, credible_ids)
     return {
