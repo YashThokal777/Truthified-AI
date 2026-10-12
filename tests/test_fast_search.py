@@ -233,3 +233,21 @@ def test_search_page_is_tried_first_and_primes_the_listing_cache(monkeypatch):
     assert hits[0] == ("Noise Buds VS104 (Snow White) & Quad Mic", "B09Y5MK1KB")
     assert FS.cached_listing("B09Y5MK1KB")["price"] == "₹899"
     assert FS.cached_listing("B0NOPRICE0") is None  # no price on the card: left for the details round
+
+
+def test_irrelevant_searxng_hits_fall_through_to_the_browser_search(monkeypatch, tmp_path):
+    """Live 2026-10-12: "oneplus 13s 5g" got one unrelated SearXNG hit in 2.8s
+    and the browser search never ran."""
+    from src.collect import amazon_in_opencli
+
+    monkeypatch.setattr(FS, "SEARCH_CACHE_PATH", tmp_path / "s.jsonl")
+    monkeypatch.setattr(FS, "AMAZON_HTTP_SEARCH", False)
+    monkeypatch.setattr(FS, "search_searxng", lambda q: [("Totally Unrelated Kettle 1.5L", "B000000001")])
+    browser = [("OnePlus 13s Snapdragon 8 Elite Smartphone", "B000000002")]
+    monkeypatch.setattr(amazon_in_opencli, "search_amazon_in", lambda q: browser)
+    assert FS.search_candidates("oneplus 13s") == browser
+
+    # ...and when the browser finds nothing either, the web hits still answer.
+    monkeypatch.setattr(FS, "SEARCH_CACHE_PATH", tmp_path / "s2.jsonl")
+    monkeypatch.setattr(amazon_in_opencli, "search_amazon_in", lambda q: [])
+    assert FS.search_candidates("oneplus 13s") == [("Totally Unrelated Kettle 1.5L", "B000000001")]

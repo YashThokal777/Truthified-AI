@@ -269,6 +269,13 @@ def search_amazon_http(query: str) -> list[dict]:
     return cards
 
 
+def _any_relevant(query: str, hits: list[tuple[str, str]]) -> bool:
+    """True when at least one hit clears /api/resolve's own relevance bar.
+    Imported at call time: services pulls in far more than the search path."""
+    from src.api.services import _CANDIDATE_MIN_RELEVANCE, _candidate_relevance
+    return any(_candidate_relevance(query, t) >= _CANDIDATE_MIN_RELEVANCE for t, _ in hits)
+
+
 def search_candidates(query: str) -> list[tuple[str, str]]:
     """[(title, asin), ...] for `query`: cache -> Amazon.in search page over
     plain HTTP -> SearXNG -> browser search.
@@ -286,11 +293,22 @@ def search_candidates(query: str) -> list[tuple[str, str]]:
     hits = [(c["title"], c["asin"]) for c in search_amazon_http(query)]
     if not hits:
         hits = search_searxng(query)
+        # Web search often answers a niche model with a store page or a
+        # sibling product ("oneplus 13s 5g" -> one unrelated listing, 2.8s).
+        # Fast but wrong is worse than slow and right: with nothing relevant
+        # the browser search still runs, and these hits are only the
+        # fallback if it finds nothing.
+        if hits and not _any_relevant(query, hits):
+            web_hits, hits = hits, []
+        else:
+            web_hits = []
+    else:
+        web_hits = []
     if not hits:
         # Looked up on the module at call time, not imported by name, so a
         # monkeypatched search_amazon_in (tests) is the one that runs.
         from src.collect import amazon_in_opencli
-        hits = amazon_in_opencli.search_amazon_in(query)
+        hits = amazon_in_opencli.search_amazon_in(query) or web_hits
 
     if hits:
         _put(SEARCH_CACHE_PATH, key, [list(h) for h in hits])
