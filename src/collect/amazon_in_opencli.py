@@ -144,7 +144,7 @@ from typing import Optional
 
 from src.collect.bridge_lock import one_browser_job
 from src.preprocess.schema import OpinionUnit
-from src.resolve.matcher import token_overlap, trigram_containment
+from src.resolve.matcher import model_number, tier_markers, token_overlap, trigram_containment
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PROGRESS = DATA_DIR / "amazon_in_opencli_progress.json"
@@ -307,6 +307,24 @@ def _reviews_url(asin: str) -> str:
     return f"https://www.amazon.in/product-reviews/{asin}"
 
 
+def _identity_conflict(query: str, title: str) -> bool:
+    """True when `title` is visibly a DIFFERENT product from `query`: the query
+    names a tier ("pro", "max", ...) the title does not carry exactly, or both
+    name a model number and they differ. The loose relevance gate below cannot
+    see this -- CONFIRMED LIVE 2026-10-13: "iphone 17 pro" passed it for the
+    first hit, an iPhone 16, and the whole product page (photos, specs,
+    reviews) was that phone's. A query that names no tier or model is
+    untouched, so a generic query still takes Amazon's top result. Judged on
+    the head of the title, before the first ":" or ",": the spec list after
+    it carries tokens ("IPX7", "A18") that are not the model."""
+    head = re.split(r"[:|,]", title, maxsplit=1)[0]
+    qt = tier_markers(query)
+    if qt and qt != tier_markers(head):
+        return True
+    qm, tm = model_number(query), model_number(head)
+    return bool(qm and tm and qm.value != tm.value)
+
+
 def find_listing(query: str) -> Optional[tuple[str, str, str]]:
     """Search Amazon.in for `query`; return (title, asin, reviews_url) of the
     first candidate whose title clears a loose relevance bar against the
@@ -329,7 +347,7 @@ def find_listing(query: str) -> Optional[tuple[str, str, str]]:
 
     for title, asin in results[:MAX_CANDIDATES]:
         relevance = max(trigram_containment(query, title), token_overlap(query, title))
-        if relevance < MIN_RELEVANCE:
+        if relevance < MIN_RELEVANCE or _identity_conflict(query, title):
             continue
         return title, asin, _reviews_url(asin)
     return None

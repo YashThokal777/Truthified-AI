@@ -115,3 +115,19 @@ def test_spec_list_after_comma_does_not_veto_the_exact_listing():
     title = "boAt Rockerz 255 Pro+, 60H Battery, Fast Charge, IPX7, Dual Pair"
     assert _clean_candidate_title(title) == "boAt Rockerz 255 Pro+"
     assert _candidate_relevance("boat rockerz 255 pro", title) >= 0.55
+
+
+def test_find_listing_skips_a_different_model_or_tier(monkeypatch):
+    """Live 2026-10-13: "iphone 17 pro" took Amazon's first hit, an iPhone 16,
+    and the page showed that phone's photos, specs and reviews."""
+    from src.collect import amazon_in_opencli as A
+
+    hits = [("iPhone 16 128 GB: 5G Mobile Phone, A18 Chip", "B0DGJH8RYG"),
+            ("iPhone 17 512 GB: A19 Chip", "B0FQG1YHYR"),
+            ("iPhone 17 Pro (256 GB) - Cosmic Orange", "B0REALPRO01")]
+    monkeypatch.setattr(A, "search_amazon_in", lambda q: hits)
+    assert A.find_listing("iphone 17 pro")[1] == "B0REALPRO01"
+    monkeypatch.setattr(A, "search_amazon_in", lambda q: hits[:2])
+    assert A.find_listing("iphone 17 pro") is None
+    # a query naming no tier or model still takes the top result
+    assert A.find_listing("iphone")[1] == "B0DGJH8RYG"
