@@ -102,6 +102,9 @@ img { max-width: 100%; display: block; }
 @media (max-width: 720px) {
   .topbar { padding-inline: 16px; }
   .topbar .right { gap: 16px; }
+  .topbar:not(.withseg) { grid-template-columns: auto 1fr; gap: 8px; }
+  .topbar:not(.withseg) > div:empty { display: none; }
+  .topbar .right { min-width: 0; }
   .topbar.withseg {
     height: auto; padding-block: 10px; row-gap: 10px;
     grid-template-columns: 1fr auto; grid-template-areas: "l r" "s s";
@@ -110,6 +113,12 @@ img { max-width: 100%; display: block; }
   .topbar.withseg .right { grid-area: r; }
   .topbar.withseg .seg { grid-area: s; width: 100%; }
   .topbar.withseg .seg button, .topbar.withseg .seg a { flex: 1; min-width: 0; padding: 0 6px; }
+}
+
+@media (max-width: 480px) {
+  .topbar .right { gap: 14px; }
+  .topbar .navlink { font-size: 14px; }
+  .topbar .right .navlink:first-child:nth-last-child(3) { display: none; }
 }
 
 /* ----------------------------------------------------------------- page */
@@ -253,6 +262,7 @@ a.row { color: inherit; }
 .confirm .q { font-size: 15px; color: var(--label-2); margin-bottom: 14px; }
 .confirm .chips { justify-content: center; }
 .candgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; text-align: left; }
+@media (max-width: 560px) { .candgrid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
 .cand {
   background: #fff; border-radius: 16px; box-shadow: var(--shadow); padding: 12px;
   display: flex; flex-direction: column; gap: 10px; text-align: left;
@@ -883,6 +893,10 @@ a.rq-aspect { color: var(--blue); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-transparency: reduce) {
   .topbar { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* home: walkthrough video */
+.videoframe { max-width: 960px; margin: 32px auto 0; border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow); background: #0A0A0C; aspect-ratio: 16 / 9; }
+.videoframe video { display: block; width: 100%; height: 100%; }
 
 /* home: two scores, two questions */
 .twoscores { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 960px; margin: 32px auto 0; }

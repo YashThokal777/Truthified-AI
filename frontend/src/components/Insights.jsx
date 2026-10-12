@@ -197,9 +197,10 @@ function Sarcasm({ s }) {
       <p className="smallnote" style={{ marginTop: 12 }}>
         <Icon.info size={14} />
         <span>
-          Flagged only when an irony model is confident and the review also has a
-          low star rating or a complaint in its text. Their sentiment is not
-          changed in the scores yet.
+          Flagged when an irony model is confident and the review also has a low
+          star rating or a complaint, or when it praises the product while
+          reporting an early failure. Their sentiment is not changed in the
+          scores yet.
         </span>
       </p>
     </section>

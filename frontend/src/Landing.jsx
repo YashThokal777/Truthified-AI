@@ -105,6 +105,21 @@ function CandImage({ src, fallback }) {
               onLoad={e => { if (e.currentTarget.naturalWidth < 10) markBad() }} />
 }
 
+// A cold search can take 20-30s (browser fallback), so the wait says what is
+// happening and that it is normal, instead of one unchanging spinner.
+function SearchingStatus() {
+  const [secs, setSecs] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setSecs(n => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const msg = secs < 4 ? 'Finding the product…'
+    : secs < 12 ? 'Searching Amazon.in…'
+    : secs < 40 ? 'Still searching. A first lookup can take up to 30 seconds.'
+    : 'This is taking longer than usual. You can keep waiting or try another name.'
+  return <div className="searching" role="status" aria-live="polite"><span className="spin" /> {msg}</div>
+}
+
 function AssessSearch({ onPick, examples }) {
   const [saved] = useState(loadSavedSearch)
   const [q, setQ] = useState(saved.q || '')
@@ -226,7 +241,7 @@ function AssessSearch({ onPick, examples }) {
                                   disabled={state.loading || !q.trim()}>Explore</button>} />
 
       {state.loading && (
-        <div className="searching" role="status"><span className="spin" /> Finding the product…</div>
+        <SearchingStatus />
       )}
 
       {!state.loading && !confirming && examples?.length > 0 && (
@@ -366,6 +381,26 @@ function WhySection() {
   )
 }
 
+// A 3-minute walkthrough of one real check (Sony WH-1000XM5). preload="none"
+// so the 16 MB file is only fetched when someone presses play.
+function VideoSection() {
+  return (
+    <section aria-labelledby="see-it" style={{ marginTop: 96 }}>
+      <div className="sectionhead2">
+        <h2 id="see-it">See it in action</h2>
+        <p className="sub">One real product, start to finish: what gets read, what gets set aside, and what you see at the end.</p>
+      </div>
+      <div className="videoframe">
+        <video controls playsInline preload="none"
+               poster="/video/truthified-explainer-poster.jpg"
+               aria-label="Truthified walkthrough video">
+          <source src="/video/truthified-explainer.mp4" type="video/mp4" />
+        </video>
+      </div>
+    </section>
+  )
+}
+
 // The two numbers every product page shows, and the question each answers --
 // kept to plain language because this is also the page search engines read.
 function TwoScoresSection() {
@@ -417,7 +452,7 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
 
       <main className="page">
         <section className="hero fadein">
-          <h1 className="display">Know if the reviews<br />are telling the <SquigglyText>truth</SquigglyText>.</h1>
+          <h1 className="display">Know if the reviews<br />are telling the <span style={{ whiteSpace: 'nowrap' }}><SquigglyText>truth</SquigglyText>.</span></h1>
           <p className="lede">
             We read Amazon.in, Reddit and YouTube, set aside likely fakes, and
             tell you how much of the rest you can trust.
@@ -426,6 +461,8 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
         </section>
 
         <EvidenceFlow />
+
+        <VideoSection />
 
         <TwoScoresSection />
 
