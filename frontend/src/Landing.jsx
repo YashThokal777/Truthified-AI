@@ -25,7 +25,7 @@ const SEARCH_PLACEHOLDERS = [
   'Product name or link',
   'Try "boat rockerz 255 pro"',
   'Try "noise buds vs104"',
-  'Paste a product link from any store',
+  'Paste a link from any store',
 ]
 
 const EXAMPLES = ['boAt Airdopes 141', 'Noise Buds VS104', 'OnePlus 13s']

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import Landing from './Landing.jsx'
+import { PrivacyPage, TermsPage, SiteFooter } from './Legal.jsx'
 import { useOpenProduct } from './routes.js'
 import { usePageMeta } from './seo.js'
 
@@ -54,8 +55,11 @@ export default function Root() {
           <Route path="/browse" element={<BrowsePage />} />
           <Route path="/methodology" element={<MethodologyPage />} />
           <Route path="/product/:productId/:tab?" element={<ProductPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        <SiteFooter />
       </Suspense>
     </BrowserRouter>
   )

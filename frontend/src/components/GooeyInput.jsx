@@ -32,7 +32,7 @@ function GooFilter({ id, blur }) {
 }
 
 // The landing page's search, built like Aceternity's gooey-input demo at
-// hero size: a dark pill with the search icon and placeholder; focus it and
+// hero size: a dark rounded field with the search icon and placeholder; focus it and
 // it stretches wide while the icon pops off its left end into its own round
 // bubble. The demo's proportions are kept (bubble = pill height, 10px gap
 // between them, blur 5): with a gap that size the goo bridges the two only
@@ -40,7 +40,7 @@ function GooFilter({ id, blur }) {
 // filter, as its own button. `input` is the real <input> (the search logic
 // stays in Landing.jsx); it opens on focus, so tabbing to it works too.
 export function GooeyField({ open, input, button, onSubmit, height = 52,
-                             collapsedWidth = 260, gap = 10, blur = 5 }) {
+                             collapsedWidth = 560, gap = 10, blur = 5 }) {
   const reduced = useReducedMotion()
   const filterId = `gooey-field-${useId().replace(/:/g, '')}`
   const spring = reduced ? { duration: 0 } : { type: 'spring', duration: 0.45, bounce: 0.25 }
@@ -55,7 +55,10 @@ export function GooeyField({ open, input, button, onSubmit, height = 52,
   useLayoutEffect(() => {
     const fit = () => {
       const row = rowRef.current, btn = btnRef.current
-      if (row && btn) setRoom(row.clientWidth - btn.offsetWidth - 12 - (height + gap))
+      // On a phone the button wraps onto its own line (see .gfield in
+      // index.css), so the field gets the whole row.
+      const stacked = window.matchMedia('(max-width: 480px)').matches
+      if (row && btn) setRoom(row.clientWidth - (stacked ? 0 : btn.offsetWidth + 12) - (height + gap))
     }
     fit()
     window.addEventListener('resize', fit)
@@ -73,7 +76,7 @@ export function GooeyField({ open, input, button, onSubmit, height = 52,
       <div className="gfield-goo" style={{ filter: `url(#${filterId})`, height }}>
         {room != null && <>
         <motion.div className="gfield-pill" initial={false}
-                    style={{ height, borderRadius: height / 2 }}
+                    style={{ height, borderRadius: 14 }}
                     onClick={e => e.currentTarget.querySelector('input')?.focus()}
                     animate={open ? { width: expanded, marginLeft: height + gap }
                                   : { width: collapsed, marginLeft: 0 }}

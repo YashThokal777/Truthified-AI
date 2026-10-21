@@ -147,7 +147,7 @@ function plural(n, word) {
 }
 
 function fmtTime(s) {
-  if (s == null) return '—'
+  if (s == null) return '–'
   const m = Math.floor(s / 60), sec = Math.floor(s % 60)
   return `${m}:${String(sec).padStart(2, '0')}`
 }
@@ -200,16 +200,16 @@ function BackLink({ label, onClick }) {
 // spoken reviews once the videos are known.
 const CHECK_ROWS = [
   { keys: ['reddit'], label: 'Reddit', source: true },
-  { keys: ['amazon_in'], label: 'Amazon.in', source: true, waits: 'Starts after Reddit (they share one browser)' },
+  { keys: ['amazon_in'], label: 'Amazon.in', source: true, waits: 'Starts after Reddit' },
   { keys: ['youtube'], label: 'YouTube comments', source: true },
   { keys: ['transcripts'], label: 'YouTube creator reviews', source: true, waits: 'Starts once the videos are found',
     running: 'Reading what the creators say' },
-  { keys: ['sentiment'], label: 'Sentiment analysis',
+  { keys: ['sentiment'], label: 'Reading the tone',
     blurb: 'Scoring positive, neutral and negative tone in every collected review.' },
-  { keys: ['analysis'], label: 'Credibility, fabrication & sponsorship checks',
+  { keys: ['analysis'], label: 'Spotting fakes and paid reviews',
     blurb: 'Checking for duplicate text, rating mismatches, undisclosed sponsorship and unnatural review timing.' },
-  { keys: ['scoring'], label: 'Computing the trust score',
-    blurb: 'Combining six factors into one weighted score, with a bootstrap confidence range.' },
+  { keys: ['scoring'], label: 'Working out the scores',
+    blurb: 'Combining the six checks into the Review Trust, with its likely range.' },
 ]
 
 function rowState(row, stages) {
@@ -248,7 +248,7 @@ const SOURCE_STAGE_LABEL = { amazon_in: 'Amazon.in', reddit: 'Reddit', youtube: 
 function logLineFor(msg) {
   const src = SOURCE_STAGE_LABEL[msg.stage]
   if (src) {
-    if (msg.status === 'collecting') return { text: `Connecting to ${src} via Agent Reach…`, tone: 'run' }
+    if (msg.status === 'collecting') return { text: `Connecting to ${src}…`, tone: 'run' }
     if (msg.status === 'done') return { text: `${src}: ${plural(msg.n, 'review')} collected`, tone: 'ok' }
     if (msg.status === 'unavailable') return { text: `${src}: nothing usable found this time`, tone: 'dim' }
     return null
@@ -333,7 +333,7 @@ function PipeRow({ r }) {
   )
 }
 
-function Checking({ stages, log, title, productId }) {
+function Checking({ stages, log, title }) {
   const bodyRef = useRef(null)
   const rows = CHECK_ROWS.map(r => ({ ...r, ...rowState(r, stages) }))
   const done = rows.filter(r => r.state === 'done' || r.state === 'skip').length
@@ -360,11 +360,9 @@ function Checking({ stages, log, title, productId }) {
         <span className="checking-sep">·</span>
         <span>Elapsed {elapsed}s</span>
       </div>
-      <h1 title={title}>Assessing the evidence…</h1>
+      <h1 title={title}>Checking the reviews…</h1>
       <p className="sub">
-        Auditing <b>{shortTitle(title) || title}</b>
-        <span className="checking-sep">·</span>
-        <span className="checking-session" title={productId}>ID: {productId}</span>
+        Checking <b>{shortTitle(title) || title}</b>
       </p>
       <p className="sub" style={{ marginTop: 4 }}>
         A first check reads every source live and usually takes 2 to 5
@@ -377,18 +375,22 @@ function Checking({ stages, log, title, productId }) {
 
       <div className="pipe-card">
         <div className="pipe-head">
-          <span>Verification pipeline</span>
+          <span>Progress</span>
           <span className="pipe-stage">{done} of {rows.length} done</span>
         </div>
         {rows.map(r => <PipeRow key={r.label} r={r} />)}
       </div>
 
+      {/* The raw log is for the curious, not the default view: closed
+          until someone asks for it. */}
+      <details className="term-details">
+        <summary>Live log</summary>
       <div className="term-window">
         <div className="term-bar">
           <span className="term-dot term-dot-red" />
           <span className="term-dot term-dot-yellow" />
           <span className="term-dot term-dot-green" />
-          <span className="term-title">LIVE ASSESSMENT (AGENT-REACH:ACTIVE)</span>
+          <span className="term-title">Live log</span>
           <span className="term-live"><span className="term-live-dot" />LIVE</span>
           {log.length > 0 && (
             <button className="term-copy" onClick={copyLog} type="button">
@@ -397,20 +399,20 @@ function Checking({ stages, log, title, productId }) {
           )}
         </div>
         <div className="term-body" aria-live="polite" ref={bodyRef}>
-          <div className="term-prompt">$ truthified check "{shortTitle(title) || title}"</div>
           {log.length === 0 && <div className="term-line"><span className="term-msg term-dim">waiting for the first response…</span></div>}
           {log.map((l, i) => <TermLogLine key={i} {...l} />)}
           <div className="term-line"><span className="term-cursor" /></div>
         </div>
       </div>
+      </details>
 
       <div className="term-note">
         <StatusIcon tone="ok" size={22} />
         <div>
           <div className="term-note-title">Real progress, not a script</div>
           <p>
-            Every line above is this exact check, happening now — real
-            sources, real counts, timestamped as they arrive. If there
+            Every step and count shown is this exact check, happening
+            now. Open the live log to see each one as it arrives. If there
             isn't enough credible evidence when it finishes, the result
             says so instead of guessing.
           </p>
@@ -427,7 +429,7 @@ function ProductHeader({ p }) {
   return (
     <header className="prodhead">
       <div className="prodmeta">
-        {names.join(' · ')}{names.length > 0 && ' — '}
+        {names.join(' · ')}{names.length > 0 && ', '}
         {plural(p.n_total, 'review')} found{p.n_credible != null && `, ${p.n_credible} used`}
       </div>
       <h1 className="prodtitle" title={p.title}>{shortTitle(p.title) || p.product_id}</h1>
@@ -532,7 +534,7 @@ function ProductHero({ p, ps, productId, title, asin, seed }) {
         </p>
       )}
       <div className="heromet">
-        {names.join(' · ')}{names.length > 0 && ' — '}
+        {names.join(' · ')}{names.length > 0 && ', '}
         {plural(p.n_total, 'review')} found{p.n_credible != null && `, ${p.n_credible} used`}
       </div>
       {(seed?.price || gallery?.source_url) && (
@@ -1038,11 +1040,11 @@ function ProductScoreBreakdown({ ps }) {
 }
 
 const TRUST_LEVELS = [
-  ['80–100', 'Strong', 'The reviews look genuine and agree across sites — go by what they say.'],
+  ['80–100', 'Strong', 'The reviews look genuine and agree across sites, so go by what they say.'],
   ['60–79', 'Reasonably trustworthy', 'Mostly reliable; read the caveats.'],
   ['40–59', 'Mixed', 'Real warning signs, such as review bursts or sites disagreeing. Don’t rely on the star rating alone.'],
   ['0–39', 'Low', 'The reviews can’t be trusted; check elsewhere before buying.'],
-  ['—', 'No score', 'Too few reviews to judge, so we decline rather than guess.'],
+  ['–', 'No score', 'Too few reviews to judge, so we decline rather than guess.'],
 ]
 const PRODUCT_LEVELS = [
   ['80–100', 'Excellent'], ['65–79', 'Good'], ['50–64', 'Average'], ['35–49', 'Below average'], ['0–34', 'Poor'],
@@ -1055,18 +1057,18 @@ function ScoreMeaning() {
       <div className="body meaning">
         <div className="meaninggrid">
           <div>
-            <h3>Review Trust — can you believe the reviews?</h3>
+            <h3>Review Trust: can you believe the reviews?</h3>
             <p>How far the reviews themselves can be relied on. It says nothing about whether the product is good.</p>
             <table className="leveltable">
               <tbody>
                 {TRUST_LEVELS.map(([range, name, text]) => (
-                  <tr key={name}><td>{range}</td><td><b>{name}</b> — {text}</td></tr>
+                  <tr key={name}><td>{range}</td><td><b>{name}</b>: {text}</td></tr>
                 ))}
               </tbody>
             </table>
           </div>
           <div>
-            <h3>Product Score — how good is it?</h3>
+            <h3>Product Score: how good is it?</h3>
             <p>How good the product is, scored by category from findings that two independent sources agree on.
               Buyer reviews count only after the fake, paid and off-topic filters. Experimental.</p>
             <table className="leveltable">
@@ -1085,9 +1087,9 @@ function ScoreMeaning() {
         </ul>
         <h3>What neither score tells you</h3>
         <ul className="meaninglist">
-          <li>Whether it suits you — see “What it’s good for” and the feature scores.</li>
+          <li>Whether it suits you. See “What it’s good for” and the feature scores.</li>
           <li>Whether it’s good value for money.</li>
-          <li>That every single review is genuine — both are overall readings.</li>
+          <li>That every single review is genuine. Both are overall readings.</li>
         </ul>
       </div>
     </details>
@@ -1171,7 +1173,7 @@ function RecentlyChecked({ productId, onPick }) {
         {items.map(it => (
           <button className="row" key={it.product_id} onClick={() => onPick(it.product_id, it.title, it.asin)}>
             <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
-              {it.trust_score != null ? Math.round(it.trust_score) : '—'}
+              {it.trust_score != null ? Math.round(it.trust_score) : '–'}
             </span>
             <span className="grow">
               <span className="rowtitle clamp1">{it.title}</span>
@@ -1273,7 +1275,7 @@ function Browse({ onBack, onPick }) {
                 <div className="browsefoot">
                   <span className="browsescore" title="Experimental Product Score">
                     <span className={`scorechip ${it.product_score?.reliable ? 'blue' : 'gray'}`}>
-                      {it.product_score ? it.product_score.score : '—'}
+                      {it.product_score ? it.product_score.score : '–'}
                     </span>
                     <span>{it.product_score ? it.product_score.band : 'Not rated'}</span>
                   </span>
@@ -1323,9 +1325,9 @@ function AtAGlance({ p }) {
   const nPlatforms = eq.n_platforms ?? platformNames(p.per_source).length
   const tiles = [
     { v: p.n_total, l: 'Reviews found' },
-    { v: p.n_credible ?? '—', l: 'Used for the score' },
+    { v: p.n_credible ?? '–', l: 'Used for the score' },
     { v: nPlatforms, l: nPlatforms === 1 ? 'Platform' : 'Platforms' },
-    { v: <>{eq.aspect_coverage ?? 0}{' '}<small>of {eq.aspect_coverage_total ?? '—'}</small></>,
+    { v: <>{eq.aspect_coverage ?? 0}{' '}<small>of {eq.aspect_coverage_total ?? '–'}</small></>,
       l: 'Features discussed' },
   ]
   return (
@@ -1403,7 +1405,7 @@ function AspectHighlights({ aspects }) {
           {positives.map(a => (
             <div className="check" key={a.aspect}>
               <StatusIcon tone="ok" size={18} />
-              <span>{a.label} — {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+              <span>{a.label}: {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
             </div>
           ))}
         </div>
@@ -1415,7 +1417,7 @@ function AspectHighlights({ aspects }) {
           {negatives.map(a => (
             <div className="check" key={a.aspect}>
               <StatusIcon tone="warn" size={18} />
-              <span>{a.label} — only {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+              <span>{a.label}: only {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
             </div>
           ))}
         </div>
@@ -1832,7 +1834,7 @@ function Specs({ productId, title }) {
     return (
       <div className="card narrowcol">
         <p className="muted" style={{ fontSize: 15 }}>
-          No specs available for this product{d.reason ? ` — ${d.reason}` : '.'}
+          No specs available for this product{d.reason ? `: ${d.reason}` : '.'}
         </p>
       </div>
     )
@@ -1852,7 +1854,7 @@ function Specs({ productId, title }) {
         <span className="dot" />
         {live ? 'From the Amazon.in listing'
           : fromWeb ? `Found by web search · ${webSources.map(s => s.name).join(' · ')}`
-          : 'AI estimate — not from a live listing'}
+          : 'AI estimate, not from a live listing'}
       </span>
 
       {about.length > 0 && (
@@ -1902,7 +1904,7 @@ function Specs({ productId, title }) {
           <Icon.info size={14} />
           <span>
             Amazon.in had no spec table for this product, so these come from public web pages
-            {webSources.some(s => s.name === 'GSMArena') ? ' — GSMArena through its search listing, plus the best spec page found' : ''}.
+            {webSources.some(s => s.name === 'GSMArena') ? ', GSMArena through its search listing, plus the best spec page found' : ''}.
             Details can differ by region or variant.
           </span>
         </p>
@@ -2224,7 +2226,7 @@ function BurstPanel({ b }) {
               </span>
             ) : (
               <span className="trail faint">
-                under {b.min_units} reviews — not measured
+                under {b.min_units} reviews, not measured
               </span>
             )}
           </div>
@@ -2234,7 +2236,7 @@ function BurstPanel({ b }) {
         <Icon.info size={14} />
         <span>
           1.0× is exactly as concentrated as chance predicts. Concentrated
-          arrival is not proof of a campaign — launches and sales are real,
+          arrival is not proof of a campaign: launches and sales are real,
           and bunch reviews on their own.
         </span>
       </p>
@@ -2333,7 +2335,7 @@ function SponsorshipSection({ s }) {
               )}
               {m.spoken_only > 0 && (
                 <> {m.spoken_only === 1 ? 'One' : m.spoken_only} disclosed on camera
-                {' '}without ticking the box — YouTube’s own flag misses
+                {' '}without ticking the box. YouTube’s own flag misses
                 {' '}{m.spoken_only === 1 ? 'it' : 'them'}.</>
               )}
             </p>
@@ -2361,7 +2363,7 @@ function SponsorshipSection({ s }) {
             {' '}so only individually checkable cases are listed. </>
           )}
           A creator who takes money and ticks nothing is invisible to this
-          check — “no declared sponsorship” never means “no sponsorship”.
+          check. “No declared sponsorship” never means “no sponsorship”.
         </span>
       </p>
     </section>
@@ -2559,7 +2561,7 @@ function ReviewCell({ u }) {
       {disc && (
         <div className="infocard guess">
           <div className="lab">The creator disclosed a paid relationship ({disc.kind})</div>
-          <div>It still counts, at a lower weight — disclosed isn't the same as fake.</div>
+          <div>It still counts, at a lower weight: disclosed isn't the same as fake.</div>
           {disc.quote && <div style={{ marginTop: 6, fontStyle: 'italic' }}>"{disc.quote}"</div>}
           {u.source_url && (
             <a className="textlink sm" style={{ marginTop: 6 }} href={ytAt(u.source_url, disc.start)}
@@ -2593,7 +2595,7 @@ function ReviewCell({ u }) {
                 {u.source_url
                   ? <a href={ytAt(u.source_url, ps.start)} target="_blank" rel="noreferrer">{fmtTime(ps.start)}</a>
                   : <b>{fmtTime(ps.start)}</b>}
-                {' — '}{ps.text.length > 160 ? `${ps.text.slice(0, 160)}…` : ps.text}
+                {': '}{ps.text.length > 160 ? `${ps.text.slice(0, 160)}…` : ps.text}
               </span>
             </div>
           ))}
@@ -2601,7 +2603,7 @@ function ReviewCell({ u }) {
             <div className="tl muted" key={`d${j}`}>
               <StatusIcon tone="off" size={16} />
               <span>
-                <b>{fmtTime(ps.start)}</b> ({DROP_LABEL[ps.reason] || ps.reason}){' — '}
+                <b>{fmtTime(ps.start)}</b> ({DROP_LABEL[ps.reason] || ps.reason}){': '}
                 {ps.text.length > 120 ? `${ps.text.slice(0, 120)}…` : ps.text}
               </span>
             </div>
@@ -2921,14 +2923,14 @@ function Research({ productId, title }) {
           <p className="smallnote" style={{ marginTop: 14 }}>
             <Icon.info size={14} />
             <span>
-              Expert ratings average <b>{experts.ratings.mean}/100</b> across {plural(experts.ratings.n, 'review')} —
+              Expert ratings average <b>{experts.ratings.mean}/100</b> across {plural(experts.ratings.n, 'review')},
               part of the Product Score, never of Review Trust.
             </span>
           </p>
         )}
         {!experts.available && experts.reason && (
           <p className="smallnote" style={{ marginTop: 14 }}>
-            <Icon.info size={14} /><span>No expert reviews shown — {experts.reason}.</span>
+            <Icon.info size={14} /><span>No expert reviews shown: {experts.reason}.</span>
           </p>
         )}
       </section>
@@ -2987,7 +2989,7 @@ const PIPELINE_STAGES = [
 const COMPONENT_VALIDATION = [
   {
     name: 'Sentiment classifier', status: 'Validated',
-    body: 'A pre-trained transformer (cardiffnlp/twitter-roberta-base-sentiment-latest), evaluated against weak labels drawn from Amazon star ratings (3-star discarded as ambiguous) on 17,466 units: 94.0% accuracy, 94.0% macro F1. This is a weak-label check, not a human-annotated one — star ratings are a real but imperfect proxy for sentiment.',
+    body: 'A pre-trained transformer (cardiffnlp/twitter-roberta-base-sentiment-latest), evaluated against weak labels drawn from Amazon star ratings (3-star discarded as ambiguous) on 17,466 units: 94.0% accuracy, 94.0% macro F1. This is a weak-label check, not a human-annotated one; star ratings are a real but imperfect proxy for sentiment.',
   },
   {
     name: 'Aspect-based sentiment (ABSA)', status: 'Validated',
@@ -3000,18 +3002,18 @@ const COMPONENT_VALIDATION = [
   { name: 'Informativeness classifier', status: 'Experimental', body: null },
   {
     name: 'Fabrication / suspicion detector', status: 'Validated',
-    body: 'A supervised classifier trained to detect machine-generated text scored well in-domain (94.6% accuracy) but failed a cross-domain transfer test against an independent, external deception-detection benchmark (Ott et al., n = 1,600 hotel reviews): 50.1% accuracy, ROC-AUC ≈ 0.52 — indistinguishable from chance. This is a validated finding of failure, and it is why the live system uses label-free, rule-based suspicion signals (duplicate clustering, rating/sentiment mismatches, arrival bursts) instead of this classifier.',
+    body: 'A supervised classifier trained to detect machine-generated text scored well in-domain (94.6% accuracy) but failed a cross-domain transfer test against an independent, external deception-detection benchmark (Ott et al., n = 1,600 hotel reviews): 50.1% accuracy, ROC-AUC ≈ 0.52, indistinguishable from chance. This is a validated finding of failure, and it is why the live system uses label-free, rule-based suspicion signals (duplicate clustering, rating/sentiment mismatches, arrival bursts) instead of this classifier.',
   },
 ]
 
 const SYSTEM_DESIGN_CHECKS = [
   {
     name: 'Refusal gates', status: 'Descriptive',
-    body: 'The system declines to score with fewer than 20 credible units, when no single source has at least 10, or when fewer than 3 of the 6 factors are computable. Motivated by a real case: a product with 402 single-platform reviews and no other qualifying factor scored a perfect 100 with a zero-width confidence interval — a number that meant "there are a lot of reviews," not "the evidence is trustworthy."',
+    body: 'The system declines to score with fewer than 20 credible units, when no single source has at least 10, or when fewer than 3 of the 6 factors are computable. Motivated by a real case: a product with 402 single-platform reviews and no other qualifying factor scored a perfect 100 with a zero-width confidence interval: a number that meant "there are a lot of reviews," not "the evidence is trustworthy."',
   },
   {
     name: 'Product matching', status: 'Descriptive',
-    body: 'Two product names are matched using brand, model-tier ("Pro"/"Max"/"Ultra") and model-number rules, deliberately capping the score low when a model number disagrees ("Rockerz 450" vs. "Rockerz 510") even when everything else about the names matches — the failure mode this guards against is silently merging evidence for two different products.',
+    body: 'Two product names are matched using brand, model-tier ("Pro"/"Max"/"Ultra") and model-number rules, deliberately capping the score low when a model number disagrees ("Rockerz 450" vs. "Rockerz 510") even when everything else about the names matches. The failure mode this guards against is silently merging evidence for two different products.',
   },
   {
     name: 'Cross-platform calibration', status: 'Descriptive',
@@ -3152,7 +3154,7 @@ function Methodology({ p, onBack, backLabel }) {
             </div>
             <p className="blurb" style={{ marginBottom: 14 }}>
               The Review Trust answers “can I believe these reviews?”. The Product Score answers a different
-              question — “what do the believable ones say about the product?” — and never feeds the Review Trust.
+              question (“what do the believable ones say about the product?”) and never feeds the Review Trust.
             </p>
             <div className="list tblwrap">
               <table className="tbl">
@@ -3294,6 +3296,8 @@ function Assessment({ productId, title, asin, slug, seed }) {
   const [visited, setVisited] = useState(() => new Set([tab]))
   const [factor, setFactor] = useState(null)
   const [pendingQuestion, setPendingQuestion] = useState(null)
+  // Bumped by "Try again" on the error card to re-open the stream.
+  const [attempt, setAttempt] = useState(0)
   const tabRef = useRef(tab)
   tabRef.current = tab
   // Lifted here so the Overview's dials and the side column's chip show the
@@ -3313,27 +3317,43 @@ function Assessment({ productId, title, asin, slug, seed }) {
     // collection instead of letting it re-search by title text alone. See
     // collect_for_query's own docstring for why that distinction matters
     // once more than one real variant is on screen at once.
-    const es = new EventSource(
-      `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`
-      + (asin ? `&asin=${encodeURIComponent(asin)}` : ''))
-    es.onmessage = (e) => {
-      let msg
-      try { msg = JSON.parse(e.data) } catch { return }
-      if (msg.stage === 'error') { done = true; setErr(msg.detail); es.close(); return }
-      if (msg.stage === 'complete') { done = true; setP(msg.result); es.close(); return }
-      setStages(s => ({ ...s, [msg.stage]: msg }))
-      // A real, timestamped line per SSE event -- see logLineFor's own
-      // comment on why nothing here is invented the way a demo terminal
-      // usually is.
-      const line = logLineFor(msg)
-      if (line) setLog(l => [...l, { ...line, time: new Date() }])
+    const url = `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`
+      + (asin ? `&asin=${encodeURIComponent(asin)}` : '')
+    // A check runs for minutes, so one dropped connection (Wi-Fi blip,
+    // laptop sleep) shouldn't end it: reopen the stream up to twice. Sources
+    // already collected come back from the 24h cache, so a reopen picks up
+    // roughly where it left off instead of starting over.
+    let es, retryTimer, retries = 0
+    const open = () => {
+      es = new EventSource(url)
+      es.onmessage = (e) => {
+        let msg
+        try { msg = JSON.parse(e.data) } catch { return }
+        retries = 0
+        if (msg.stage === 'error') { done = true; setErr(msg.detail); es.close(); return }
+        if (msg.stage === 'complete') { done = true; setP(msg.result); es.close(); return }
+        setStages(s => ({ ...s, [msg.stage]: msg }))
+        // A real, timestamped line per SSE event -- see logLineFor's own
+        // comment on why nothing here is invented the way a demo terminal
+        // usually is.
+        const line = logLineFor(msg)
+        if (line) setLog(l => [...l, { ...line, time: new Date() }])
+      }
+      es.onerror = () => {
+        es.close()
+        if (done) return
+        if (retries < 2) {
+          retries += 1
+          setLog(l => [...l, { text: 'Connection dropped. Reconnecting…', tone: 'warn', time: new Date() }])
+          retryTimer = setTimeout(open, 3000)
+          return
+        }
+        setErr('Lost connection to the server while checking. Try again.')
+      }
     }
-    es.onerror = () => {
-      es.close()
-      if (!done) setErr('Lost connection to the server while checking. Try again.')
-    }
-    return () => { done = true; es.close() }
-  }, [productId, title, asin])
+    open()
+    return () => { done = true; clearTimeout(retryTimer); es.close() }
+  }, [productId, title, asin, attempt])
 
   const pathFor = s => productPath(productId, title, asin, s)
   const go = s => navigate(pathFor(s), { state: seed })
@@ -3354,7 +3374,10 @@ function Assessment({ productId, title, asin, slug, seed }) {
             <StatusIcon tone="no" size={36} />
             <h1 style={{ fontSize: 22, fontWeight: 600, marginTop: 16 }}>Couldn't check this product</h1>
             <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>{err}</p>
-            <div className="btnrow"><button className="btn btn-primary sm" onClick={onBack}>Back to search</button></div>
+            <div className="btnrow">
+              <button className="btn btn-primary sm" onClick={() => setAttempt(a => a + 1)}>Try again</button>
+              <button className="btn btn-gray sm" onClick={onBack}>Back to search</button>
+            </div>
           </div>
         </main>
       </div>
@@ -3365,7 +3388,7 @@ function Assessment({ productId, title, asin, slug, seed }) {
     return (
       <div>
         <TopBar left={back} right={methodLink} />
-        <main className="page"><Checking stages={stages} log={log} title={title} productId={productId} /></main>
+        <main className="page"><Checking stages={stages} log={log} title={title} /></main>
       </div>
     )
   }
@@ -3432,14 +3455,14 @@ function Assessment({ productId, title, asin, slug, seed }) {
 export function BrowsePage() {
   const navigate = useNavigate()
   const openProduct = useOpenProduct()
-  usePageMeta({ title: 'Products you checked — Truthified', noindex: true })
+  usePageMeta({ title: 'Products you checked | Truthified', noindex: true })
   return <Browse onBack={() => navigate('/')} onPick={(id, t, a) => openProduct(id, t, a)} />
 }
 
 export function MethodologyPage() {
   const navigate = useNavigate()
   usePageMeta({
-    title: 'How the scores work — Truthified',
+    title: 'How the scores work | Truthified',
     description: 'How Truthified scores reviews: six independent checks for the Trust Score, what the '
       + 'experimental Product Score is built from, what each can and cannot tell you, and how they were validated.',
     path: '/methodology',
@@ -3453,7 +3476,7 @@ export function ProductPage() {
   const { state } = useLocation()
   const title = params.get('title')
   const asin = params.get('asin') || null
-  usePageMeta({ title: title ? `${shortTitle(title)} — Truthified` : 'Truthified', noindex: true })
+  usePageMeta({ title: title ? `${shortTitle(title)} | Truthified` : 'Truthified', noindex: true })
 
   if (!title) return <NotFound what="That product link is missing the product name." />
   if (!tab || !(tab in SLUG_TAB || tab === 'methodology')) {
@@ -3464,7 +3487,7 @@ export function ProductPage() {
 
 export function NotFound({ what = "There's no page at this address." }) {
   const navigate = useNavigate()
-  usePageMeta({ title: 'Page not found — Truthified', noindex: true })
+  usePageMeta({ title: 'Page not found | Truthified', noindex: true })
   return (
     <div>
       <TopBar left={<BackLink label="Home" onClick={() => navigate('/')} />} />
