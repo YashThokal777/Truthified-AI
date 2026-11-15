@@ -1,5 +1,7 @@
 # Truthified AI — Methodology
 
+> **2026-11-15:** an opt-in Trust Score v2 (topicality filter + sufficiency gate) reaches ρ = +0.784 on the same 58 products (exploratory). It is documented in `docs/trust_v2_results.md` and pre-registered for held-out testing in `docs/e19_amendment_2_trust_v2.md`; this file still describes v1.
+
 > **Numbers refreshed 2026-09-30** from `data/eval/*.json` (e5_weights, e6_baselines): composite ρ = +0.422 [+0.178, +0.619], n = 58; refit out-of-fold ρ = +0.762 vs. +0.477 baseline. Narrative around the old +0.340 run may still describe that earlier state.
 
 *Draft for the research paper. Every number in this document is either read

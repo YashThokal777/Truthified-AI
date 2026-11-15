@@ -241,6 +241,17 @@ Retrieval-Augmented Generation, Confidence Calibration.
 
 ## Current status notes — read before submitting
 
+**0. Update 2026-11-15: Trust Score v2 (opt-in, exploratory).** A revised
+score adds a label-free topicality filter and turns Evidence Sufficiency into
+a gate (`S = 100 · g · Σ w'ᵢ fᵢ`). On the same 58 rated products it agrees
+with the human ratings at ρ = +0.784 [+0.654, +0.870], against +0.422 for the
+shipped score (Δρ = +0.362, CI [+0.151, +0.591]), and significantly beats the
+star rating and review count. It was designed on these 58 products, so quote
+it as exploratory; the confirmatory test (H3, 90 held-out products) is
+pre-registered in `docs/e19_amendment_2_trust_v2.md`. The shipped default is
+still v1, and every abstract below still describes v1. See
+`docs/trust_v2_results.md`.
+
 *Replaces the 2026-07-28 draft's "Decisions taken" and "What is deliberately
 NOT claimed" sections below, which described concerns (Reddit's access
 status, f3/f4/f5 data contamination, unfitted weights) that have since been

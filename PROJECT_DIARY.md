@@ -144,6 +144,22 @@ departure from the original sanctioned-API plan):
 
 ---
 
+### Entry 4 - November 2026
+
+| Aspect | Details |
+|--------|---------|
+| Month | November 2026 |
+| Project Status | **Revised Trust Score (v2) built as opt-in, pre-registered for a held-out test** |
+| Key Activities | - Read the annotators' one-sentence reasons next to v1's per-factor breakdown and located two faults: off-topic Reddit threads counted as evidence, and Evidence Sufficiency was only an additive 12% term<br>- Built a topicality filter, calibrated without human labels on 173 products outside both annotation sets (E28)<br>- Turned sufficiency into a gate, `S = 100 · g · Σ w'f`, with no new fitted constant (E29)<br>- Ran label-free manipulation stress tests on 75 unrated products (E30)<br>- Registered H3 (amendment 2) before any held-out product was rated; 19 files hash-locked<br>- Revised the 6-page IEEE paper with the v2 results |
+| Milestones Achieved | - v2 ρ = **+0.784** [+0.654, +0.870] vs v1 +0.422 (Δρ = +0.362, CI [+0.151, +0.591])<br>- v2 significantly beats the star rating (Δρ = +0.673) and review count (+0.170) |
+| **Headline result** | Fixing what the explainable breakdown pointed to nearly doubled agreement with human ratings. **Exploratory**: v2 was designed on the same 58 products, so only H3 can confirm it. |
+| Risks & Issues | - v2 does not beat its own gate alone (Δρ = −0.027, n.s.)<br>- A patient campaign of generic verified reviews raises v2 by +11.5 points (v1 +6.0)<br>- v2 refuses 11 of 58 products, including two YouTube-only phones |
+| Decisions Made | - v2 ships **opt-in only** (`TRUTHIFIED_TRUST_MODEL=v2`); the default stays v1 because of the held-out freeze |
+| Signature | _________________ |
+| Date | November 2026 |
+
+---
+
 ## What the validation found
 
 *(Rewritten 2026-09-05. Entry 2 above reported a null result on an
@@ -186,6 +202,7 @@ analysis, which has not yet been re-run against this verified dataset.
 3. **Corpus-scale transcript rescore** once fetching completes (381 of 452
    known videos remain, rate-limit-bounded)
 4. **Final report** and **demo rehearsal**
+5. **Run H3**: rate the 90 held-out products and test Trust Score v2 on them (pre-registered 2026-11-15)
 
 Descoped, each with a stated reason: the recommendation engine (SRS cut
 list; the live "compare with products you've looked up this session"

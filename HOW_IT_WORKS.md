@@ -305,6 +305,17 @@ A dedicated experiment ([src/eval/e5_weights.py](src/eval/e5_weights.py)) tested
 
 ---
 
+> **Superseded:** the null result above was the retracted first study. The verified repeat found ρ = +0.422 [+0.178, +0.619] for the shipped score (see `README.md`).
+
+### 5.7 Trust Score v2 — opt-in (2026-11-15)
+
+Setting `TRUTHIFIED_TRUST_MODEL=v2` switches the API to a revised score (`src/trust/score_v2.py`). Two changes, both located by reading v1's per-factor breakdown next to the annotators' reasons:
+
+1. **Topicality filter** ([src/intelligence/topicality.py](src/intelligence/topicality.py)). Reddit threads and YouTube videos whose text does not match the product title are dropped, and the remaining Reddit and YouTube-comment units get a soft relevance weight. The constants (`tau_group` = 0.245, logistic a, b) were calibrated by `src/eval/e28_topicality.py` on 9,367 marketplace reviews of 173 products that neither annotation set contains — no human label. On the 58 rated products it removes 2,751 of 10,610 units.
+2. **Sufficiency as a gate.** Instead of adding f6 with a 12% weight, v2 multiplies: `S = 100 · g · Σ w'ᵢ fᵢ`, where `g` uses v1's `N_eff` and `KAPPA` and `w'` are v1's weights renormalised over f1–f5. No new constant was fitted. The breakdown stays exact (`g · w'ᵢ · fᵢ` sums to S) and S stays in [0, 100]. Products with fewer than 20 on-topic credible units are refused.
+
+Result (E29, `data/eval/e29_trust_v2.json`): ρ = +0.784 [+0.654, +0.870] against v1's +0.422; v2 is no better than its own gate alone (Δρ = −0.027, n.s.), so the gain comes from measuring *how much usable evidence exists*, not its quality. Manipulation tests (E30): v2 ignores off-topic injections and falls when evidence is removed, but a patient campaign of generic verified reviews lifts it by +11.5 (v1: +6.0). Exploratory — confirmatory test H3 is pre-registered and hash-locks the files involved. Full details: [docs/trust_v2_results.md](docs/trust_v2_results.md).
+
 ## 6. Retrieval-augmented chat ("Ask Truthified AI")
 
 [src/rag/retrieve.py](src/rag/retrieve.py) lets a user ask a free-text question ("what do people say about the battery?") and get an answer grounded in real, cited evidence. It's a genuine two-stage retrieval pipeline, though it's worth being precise about what "vector search" means here: embeddings are **hashed TF-IDF vectors** (512-dimensional), not a learned neural embedding model — a deliberate, disclosed engineering tradeoff for short review text, not a hidden limitation.

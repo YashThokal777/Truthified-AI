@@ -5,6 +5,37 @@ with a confidence interval and a per-factor breakdown, computed from Amazon,
 Flipkart, YouTube and (live, ad hoc) Reddit opinion for a product, plus a
 retrieval-grounded evidence assistant and a React dashboard.
 
+## Update (2026-11-15): Trust Score v2, opt-in
+
+The breakdown of the shipped score (v1) pointed to two faults: off-topic
+Reddit threads counted as evidence, and Evidence Sufficiency was only an
+additive 12% term, so a product with three reviews could still score 60+.
+**Trust Score v2** (`TRUTHIFIED_TRUST_MODEL=v2`, default stays v1) fixes both:
+
+- a **topicality filter** (`src/intelligence/topicality.py`) drops off-topic
+  threads and videos; its constants were calibrated without any human label
+  (E28, 9,367 reviews of 173 products outside both annotation sets);
+- **sufficiency becomes a gate**, `S = 100 · g · Σ w'ᵢ fᵢ`
+  (`src/trust/score_v2.py`), with no new fitted constant; the score stays in
+  [0, 100] and its breakdown stays exact.
+
+On the 58 rated products, agreement with the human ratings rises from
+**ρ = +0.422 to +0.784** [+0.654, +0.870] (Δρ = +0.362, CI [+0.151, +0.591]).
+v2 also beats the star rating (+0.673) and review count (+0.170), but not
+its own gate alone (Δρ = −0.027, n.s.), and it refuses 11 of 58 products.
+**This is exploratory**: v2 was designed on these 58 products after about 81
+variants. The confirmatory test is H3 on the 90 held-out products,
+pre-registered in [`docs/e19_amendment_2_trust_v2.md`](docs/e19_amendment_2_trust_v2.md)
+before any of them was rated, which hash-locks 19 files.
+
+Label-free manipulation tests (E30, 75 unrated products): v2 ignores an
+off-topic thread (+0.3 vs +0.7 for v1) and falls when 75% of the evidence is
+removed (−21.9 vs +0.6), but a patient campaign of generic verified reviews
+lifts it further than v1 (+11.5 vs +6.0) — an open weakness.
+
+Full write-up: [`docs/trust_v2_results.md`](docs/trust_v2_results.md). Paper:
+`paper/truthified_ai_paper_6p_v2.tex` (6 pages).
+
 ## Status (2026-09-02)
 
 The pipeline runs end to end on a real historical corpus — **330 scorable
