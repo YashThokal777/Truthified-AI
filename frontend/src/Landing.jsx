@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { BrandLogo } from './components/BrandLogo.jsx'
 import { Icon } from './components/icons.jsx'
 import { StickyReveal } from './components/StickyReveal.jsx'
@@ -29,23 +30,6 @@ const SEARCH_PLACEHOLDERS = [
 ]
 
 const EXAMPLES = ['boAt Airdopes 141', 'Noise Buds VS104', 'OnePlus 13s']
-
-// Abstract, not a scored example: what the six factors MEAN, mirrored
-// verbatim from src/trust/constants.py's FACTOR_NAMES/FACTOR_MEANING (the
-// same strings the real Evidence tab and the chatbot's own prompt use) --
-// copied rather than fetched, since this renders before any product has
-// been picked and nothing here is product-specific. Replaces an earlier
-// version of this section that showed one real product's scored result
-// (a specific number felt like a claim about THAT product, not an
-// explanation of the system -- this is deliberately number-free).
-const FACTOR_CHECKS = [
-  { key: 'f1', name: 'Authenticity', meaning: 'Proportion of the evidence believed genuine' },
-  { key: 'f2', name: 'Reviewer Credibility', meaning: 'Reliability of those whose opinion is counted' },
-  { key: 'f3', name: 'Sponsorship Independence', meaning: 'Freedom of the evidence from commercial influence' },
-  { key: 'f4', name: 'Cross-Platform Agreement', meaning: 'Degree to which independent sources corroborate one another' },
-  { key: 'f5', name: 'Temporal Consistency', meaning: 'Absence of coordinated review campaigns' },
-  { key: 'f6', name: 'Evidence Sufficiency', meaning: 'Whether sufficient evidence exists to support a judgement' },
-]
 
 // The three things that actually separate this from a star rating --
 // mirrors the app's own real behaviour, never a claim it doesn't back up
@@ -253,6 +237,12 @@ function AssessSearch({ onPick, examples }) {
         </div>
       )}
 
+      {!state.loading && !confirming && (
+        <p className="shortcut-hint">
+          Shopping on Amazon.in? <Link to="/shortcut">Check from the product page in one click</Link>
+        </p>
+      )}
+
       {state.error && <p className="inlineerror" role="alert">{state.error}</p>}
 
       {clarify && (
@@ -319,37 +309,16 @@ function scrollToSearch() {
   el?.focus()
 }
 
-// The six real checks (src/trust/constants.py FACTOR_NAMES/FACTOR_MEANING),
-// number-free and abstract on purpose -- a peek at the mechanism, not a
-// scored example. The full detail (what each one is weak at, exact
-// weights, validation status) lives one click away on Methodology; this is
-// deliberately "not fully", just what each one is FOR.
-function WhatWeCheckSection({ onMethodology }) {
+// The page's closing call to action. The six checks themselves are already
+// listed twice above (EvidenceFlow and StickyReveal); their full detail
+// lives on Methodology, one click away.
+function ClosingCta({ onMethodology }) {
   return (
-    <section style={{ marginTop: 96 }}>
-      <div className="sectionhead2">
-        <h2>What we actually check</h2>
-        <p className="sub">Six independent checks feed the Review Trust, never one black-box number.</p>
-      </div>
-
-      <div className="pipeline" style={{ marginTop: 32 }}>
-        {FACTOR_CHECKS.map(f => (
-          <div className="card" key={f.key} style={{ padding: 20 }}>
-            <div className="n">{f.key}</div>
-            <h3>{f.name}</h3>
-            <p>{f.meaning}</p>
-          </div>
-        ))}
-      </div>
-
-      <p className="smallnote center" style={{ marginTop: 20 }}>
-        <Icon.info size={14} />
-        <span>A product without enough evidence for a check simply doesn't get one.</span>
-      </p>
-
-      <div className="btnrow" style={{ marginTop: 4 }}>
-        <button className="btn btn-primary" onClick={scrollToSearch}>Check your own product</button>
-        <button className="btn btn-gray" onClick={onMethodology}>See the full detail</button>
+    <section className="closingcta" aria-labelledby="closing-cta">
+      <h2 id="closing-cta">See what the reviews really say</h2>
+      <div className="btnrow">
+        <button className="btn btn-primary" onClick={scrollToSearch}>Check a product</button>
+        <button className="btn btn-gray" onClick={onMethodology}>How the scores work</button>
       </div>
     </section>
   )
@@ -466,15 +435,11 @@ export default function Landing({ onPick, onMethodology, onBrowse }) {
 
         <TwoScoresSection />
 
-        <WhatWeCheckSection onMethodology={onMethodology} />
-
         <StickyReveal />
 
         <WhySection />
 
-        <p className="smallnote center homefoot">
-          <Icon.info size={14} /> Review Trust describes the evidence behind a product; the experimental Product Score describes what trusted reviewers say about it.
-        </p>
+        <ClosingCta onMethodology={onMethodology} />
       </main>
     </div>
   )

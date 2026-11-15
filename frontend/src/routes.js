@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 //   /                              search
 //   /browse                        products checked this session
 //   /methodology                   how the scores work
+//   /compare?ids=a,b               two products from this session, side by side
 //   /product/:id/:tab?title=&asin= one product; tab = overview | verdict | ask
 //                                  | specs | research | evidence | methodology
 // A product id is minted per search, so the title (and the picked listing's
@@ -41,4 +42,10 @@ export function asinQs() {
 
 export function pickedAsin() {
   return new URLSearchParams(window.location.search).get('asin') || undefined
+}
+
+// Two product ids from this session, side by side. Titles and ASINs are
+// looked up from /api/session/recent, so the URL stays short.
+export function comparePath(a, b) {
+  return `/compare?${new URLSearchParams({ ids: `${a},${b}` })}`
 }

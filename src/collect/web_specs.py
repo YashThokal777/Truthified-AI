@@ -52,6 +52,8 @@ import html
 import json
 import re
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -148,7 +150,7 @@ def google_search(query: str, limit: int = 8) -> list[dict]:
     if not q:
         return []
     try:
-        proc = subprocess.run([_OPENCLI, "google", "search", q, "-f", "json"],
+        proc = subprocess.run([_OPENCLI, "google", "search", q, "-f", "json", *OPENCLI_WINDOW_ARGS],
                               capture_output=True, timeout=CLI_TIMEOUT, shell=False,
                               encoding="utf-8", errors="replace")
         data = json.loads(proc.stdout)
@@ -165,7 +167,7 @@ def _browser(*args: str) -> dict:
     if _OPENCLI is None:
         raise OpenCliError("opencli not found on PATH")
     try:
-        proc = subprocess.run([_OPENCLI, "browser", SESSION, *args], capture_output=True,
+        proc = subprocess.run([_OPENCLI, "browser", SESSION, *args, *OPENCLI_WINDOW_ARGS], capture_output=True,
                               timeout=CLI_TIMEOUT, shell=False, encoding="utf-8",
                               errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:

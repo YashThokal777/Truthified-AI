@@ -313,15 +313,41 @@ class TestSarcasm:
     def test_low_irony_is_not_flagged(self):
         from src.intelligence.sarcasm import flag_sarcasm
 
-        out = flag_sarcasm([unit("great, died in 2 days", rating=1.0, sentiment_label="positive")],
+        # No early failure and one praise word, so the rule route stays quiet too.
+        out = flag_sarcasm([unit("great, it died", rating=1.0, sentiment_label="positive")],
                            clf=self._clf(0.3))
         assert out["flagged"] == []
 
-    def test_missing_model_is_reported(self):
+    def test_missing_model_falls_back_to_rules(self, monkeypatch):
+        from src.intelligence import local_models
         from src.intelligence.sarcasm import flag_sarcasm
 
-        out = flag_sarcasm([unit("great", sentiment_label="positive")])
-        assert not out["available"]
+        monkeypatch.setattr(local_models, "get", lambda *a, **k: None)
+        out = flag_sarcasm([unit("great", sentiment_label="positive"),
+                            unit("Superb... lasted exactly 2 days", i=1,
+                                 sentiment_label="positive")])
+        assert out["available"] and "not installed" in out["reason"]
+        assert [f["route"] for f in out["flagged"]] == ["rule"]
+
+    def test_rule_catches_deadpan_sarcasm_the_model_misses(self):
+        from src.intelligence.sarcasm import flag_sarcasm
+
+        out = flag_sarcasm([unit("Great sound, just perfect, returned it after it died on day three",
+                                 rating=1.0, sentiment_label="positive")], clf=self._clf(0.09))
+        assert out["flagged"][0]["route"] == "rule"
+        assert out["flagged"][0]["irony"] == 0.09
+
+    def test_rule_leaves_mixed_and_negated_reviews_alone(self):
+        from types import SimpleNamespace as N
+
+        from src.intelligence.sarcasm import rule_signal
+
+        for text, rating in [("Great sound but battery died after a month", None),
+                             ("Excellent battery, lasts 2 days on one charge", 5.0),
+                             ("not worth the money, refund please", 1.0),
+                             ("old one was perfect, this one is useless", 1.0)]:
+            assert rule_signal(N(text=text, rating=rating)) is None, text
+        assert rule_signal(N(text="Oh great, broke in a week. Thanks boAt.", rating=None))
 
 
 # ---------------------------------------------------- similar products

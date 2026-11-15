@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.api.routers import scoring, collection, chat, details, research
@@ -40,8 +40,29 @@ SESSION_COOKIE_MAX_AGE = 6 * 60 * 60  # same as services._ASSESS_CACHE_TTL_S
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 
+def _product_preview_html(html: str, path: str, title: str, origin: str) -> str:
+    """index.html with og:/twitter: title and image pointed at this product
+    (GET /api/product/{id}/share.png, which only ever draws from cache)."""
+    from html import escape
+    from urllib.parse import quote
+
+    product_id = path.split("/")[1]
+    image = f"{origin}/api/product/{quote(product_id)}/share.png?title={quote(title)}"
+    heading = f"{title}: can you trust the reviews?"
+
+    def meta(html: str, attr: str, key: str, value: str) -> str:
+        return re.sub(rf'(<meta {attr}="{re.escape(key)}" content=")[^"]*(")',
+                      lambda m: m.group(1) + escape(value, quote=True) + m.group(2), html, count=1)
+
+    for attr, key, value in (("property", "og:title", heading), ("name", "twitter:title", heading),
+                             ("property", "og:image", image), ("name", "twitter:image", image),
+                             ("property", "og:image:alt", f"Review Trust and Product Score for {title}")):
+        html = meta(html, attr, key, value)
+    return html
+
+
 def _serve_frontend(app: FastAPI, dist: Path) -> None:
-    from fastapi.responses import FileResponse
+    from fastapi.responses import FileResponse, HTMLResponse
     from fastapi.staticfiles import StaticFiles
 
     dist = dist.resolve()
@@ -50,7 +71,7 @@ def _serve_frontend(app: FastAPI, dist: Path) -> None:
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str):
+    def spa(path: str, request: Request):
         if path == "api" or path.startswith("api/"):
             raise HTTPException(404, "Not found")
         target = (dist / path).resolve()
@@ -59,6 +80,13 @@ def _serve_frontend(app: FastAPI, dist: Path) -> None:
         headers = {"Cache-Control": "no-cache"}
         if path.startswith(_NOINDEX_PREFIXES):
             headers["X-Robots-Tag"] = "noindex, nofollow"
+        title = request.query_params.get("title")
+        if path.startswith("product/") and title:
+            # Link previews don't run JavaScript, so a shared product link
+            # gets its own title and score image in the HTML itself.
+            html = _product_preview_html((dist / "index.html").read_text(encoding="utf-8"),
+                                         path, title, str(request.base_url).rstrip("/"))
+            return HTMLResponse(html, headers=headers)
         return FileResponse(dist / "index.html", headers=headers)
 
 

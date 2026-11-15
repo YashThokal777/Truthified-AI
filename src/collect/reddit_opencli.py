@@ -76,6 +76,8 @@ import json
 import re
 import shutil
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -161,7 +163,7 @@ def _run(args: list[str]) -> list[dict] | dict:
             "Then connect the browser extension and log into reddit.com; "
             "verify with `opencli doctor`."
         )
-    cmd = [_OPENCLI, *(_safe_arg(a) for a in args), "-f", "json"]
+    cmd = [_OPENCLI, *(_safe_arg(a) for a in args), "-f", "json", *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             # shell=False. It was shell=True with a LIST, which is two bugs:

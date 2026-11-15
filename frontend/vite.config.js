@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 // Public pages a search engine may index. Everything else is either
 // session-specific (/browse) or starts a LIVE SCRAPE when opened (/product/...),
 // which a crawler must never trigger.
-const INDEXABLE = ['/', '/methodology', '/privacy', '/terms']
+const INDEXABLE = ['/', '/methodology', '/privacy', '/terms', '/shortcut']
 
 // SITE_URL (e.g. https://truthified.example) is the deployed origin, used for
 // absolute link-preview image URLs, the sitemap and robots.txt. Unset (local

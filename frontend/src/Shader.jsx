@@ -17,10 +17,10 @@ export function ShieldLogo({ size = 28, filter }) {
   return (
     <svg width={size} height={size} viewBox="0 0 28 28" fill="none"
          xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="28" height="28" rx="7.5" fill="#1D1D1F" />
+      <rect width="28" height="28" rx="7.5" style={{ fill: 'var(--logo, #1D1D1F)' }} />
       <g filter={filter}>
         <path d={MARK_PATHS.bubble} fill="#FFFFFF" />
-        <path d={MARK_PATHS.check} stroke="#1D1D1F" strokeWidth="2.1"
+        <path d={MARK_PATHS.check} style={{ stroke: 'var(--logo, #1D1D1F)' }} strokeWidth="2.1"
               strokeLinecap="round" strokeLinejoin="round" />
       </g>
     </svg>

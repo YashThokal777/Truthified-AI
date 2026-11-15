@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import Landing from './Landing.jsx'
 import { PrivacyPage, TermsPage, SiteFooter } from './Legal.jsx'
+import { ShortcutPage } from './Shortcut.jsx'
 import { useOpenProduct } from './routes.js'
 import { usePageMeta } from './seo.js'
 
@@ -14,6 +15,7 @@ const page = name => lazy(() => loadDashboard().then(m => ({ default: m[name] })
 const ProductPage = page('ProductPage')
 const BrowsePage = page('BrowsePage')
 const MethodologyPage = page('MethodologyPage')
+const ComparePage = page('ComparePage')
 const NotFound = page('NotFound')
 
 // Every new page starts at the top -- including a tab switch, which is a
@@ -54,9 +56,11 @@ export default function Root() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/browse" element={<BrowsePage />} />
           <Route path="/methodology" element={<MethodologyPage />} />
+          <Route path="/compare" element={<ComparePage />} />
           <Route path="/product/:productId/:tab?" element={<ProductPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
+          <Route path="/shortcut" element={<ShortcutPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         <SiteFooter />

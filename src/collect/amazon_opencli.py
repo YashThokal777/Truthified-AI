@@ -57,6 +57,8 @@ import json
 import re
 import shutil
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -104,7 +106,7 @@ def _run(args: list[str]) -> list | dict:
             "agent-reach install --system --channels amazon\n"
             "Then connect the browser extension; verify with `opencli doctor`."
         )
-    cmd = [_OPENCLI, *(_safe_arg(a) for a in args), "-f", "json"]
+    cmd = [_OPENCLI, *(_safe_arg(a) for a in args), "-f", "json", *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,

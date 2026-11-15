@@ -142,9 +142,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from src.collect.bridge_lock import one_browser_job
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS, one_browser_job
 from src.preprocess.schema import OpinionUnit
-from src.resolve.matcher import model_number, tier_markers, token_overlap, trigram_containment
+from src.resolve.matcher import (accessory_markers, model_number, tier_markers, token_overlap,
+                                 trigram_containment)
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PROGRESS = DATA_DIR / "amazon_in_opencli_progress.json"
@@ -192,7 +193,7 @@ def _browser_cmd(*args: str) -> dict:
     -- unlike `web read`, these subcommands print JSON by default, no
     `-f json` needed (confirmed live)."""
     _require_opencli()
-    cmd = [_OPENCLI, "browser", _SESSION, *args]
+    cmd = [_OPENCLI, "browser", _SESSION, *args, *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
@@ -318,6 +319,18 @@ def _identity_conflict(query: str, title: str) -> bool:
     the head of the title, before the first ":" or ",": the spec list after
     it carries tokens ("IPX7", "A18") that are not the model."""
     head = re.split(r"[:|,]", title, maxsplit=1)[0]
+    # An accessory is not the product it is made for ("Micro HDMI to HDMI
+    # Cable ... for Raspberry Pi 4/400" for the query "raspberry pi 400").
+    # Confirmed live 2026-10-16: the cable's page, photos and reviews were
+    # shown as the Pi's. An accessory noun in the title's head that the query
+    # lacks is a conflict, unless it is only bundled ("earbuds with charging
+    # case"), or the query itself asks for the accessory.
+    hw = re.findall(r"[a-z0-9]+", head.lower())
+    bundled = {w for i, w in enumerate(hw)
+               if {"with", "and", "plus"} & set(hw[max(0, i - 3):i])}
+    foreign = ((accessory_markers(head) - {"kit"}) | ({"supply"} & set(hw))) - bundled
+    if foreign - accessory_markers(query) - set(re.findall(r"[a-z0-9]+", query.lower())):
+        return True
     qt = tier_markers(query)
     if qt and qt != tier_markers(head):
         return True

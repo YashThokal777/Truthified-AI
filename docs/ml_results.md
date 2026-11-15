@@ -16,7 +16,7 @@ Raw numbers live in `data/eval/` (`e25_deberta_f1.json`, `e25_run.log`, `ml_smok
 | 2 | Hindi and Hinglish sentiment | Lingua + Hinglish word list; XLM-RoBERTa sentiment | Language correct on **12 of 12** samples. English model read **6 of 6** non-English reviews as "neutral"; XLM-R got **6 of 6** right. |
 | 3 | Semantic search in chat | paraphrase-multilingual-MiniLM-L12-v2 | Held-out pairs: **4 of 4** matches correct, **4 of 8** paraphrases found. |
 | 4 | Topic discovery | Sentence embeddings + HDBSCAN + class-based TF-IDF | On 300 real boAt Rockerz 510 reviews: 8 topics, including ones the feature list lacks ("ear pain", "wired / wireless"). |
-| 5 | Sarcasm flags | cardiffnlp twitter-roberta-base-irony + an unhappy-signal rule | **1 of 2** sarcastic samples caught, **0 of 2** sincere reviews wrongly flagged. |
+| 5 | Sarcasm flags | cardiffnlp twitter-roberta-base-irony + an unhappy-signal rule, plus a praise + early-failure rule (2026-10-11) | **4 of 4** sarcastic samples caught, **0 of 4** sincere reviews wrongly flagged (was 1 of 2 before the rule). |
 | 6 | Unusual reviewer behaviour | Isolation Forest, no labels | Runs on real data; flags only reviews with a reason a person can check. No labelled accuracy figure exists. |
 | 7 | Similar products | k-nearest neighbours on per-feature scores | Working; needs several checked products per category before it shows anything. |
 | 8 | Local summary fallback | Flan-T5-base | Grounded but short ("super sound quality"); pros and cons come from the feature analysis. |
@@ -168,6 +168,22 @@ Rows without a feature in brackets are topics the feature list does not cover. S
 - On 300 real boAt reviews: 0 flagged.
 - Flags never change a review's sentiment in the scores.
 
+**Update 2026-10-11: rule route for deadpan sarcasm.** The irony model scored the missed review 0.09 and "Superb quality... lasted exactly 2 days. Totally worth the money!" 0.07. Tweet-trained irony needs cues like "Oh great" or "Love it.", so no threshold could catch these. A second route now flags a positive-labelled review that (a) praises the product, (b) has no contrast word (but, however, otherwise, ...), and (c) reports an early failure ("lasted exactly 2 days", "died on day three", "broke in a week"), or has a complaint, a rating of 2 or below and at least two praise words. Negated praise ("not worth") does not count. It needs no model.
+
+| Review | Flagged | Expected |
+|---|---|---|
+| Wow, amazing, the left earbud stopped working after a week. Love it. | yes (model) | yes |
+| Great sound, just perfect, returned it after it died on day three (1 star) | yes (rule) | yes |
+| Best purchase ever!! Sound is superb | no | no |
+| Excellent product, very happy with the bass | no | no |
+| Superb quality... lasted exactly 2 days. Totally worth the money! | yes (rule) | yes |
+| Oh great, another charger that broke in a week. Thanks boAt. | yes (model) | yes |
+| Great sound but battery died after a month, otherwise good | no | no |
+| Amazing earphones, works perfectly fine | no | no |
+
+- The four new rows were written before running. The two misses that motivated the rule are in the set, so this is not a held-out estimate.
+- False-flag check, rule route only, on 8,247 real cached reviews (Flipkart + phone): 3 hits. Two are real sarcasm ("Excellent condition? What a joke!"). One is a sincere 1-star review with an edit. In use the rule only sees reviews the sentiment model labelled positive, so live hits will be fewer.
+
 ---
 
 ## 6. Unusual reviewer behaviour (Isolation Forest)
@@ -210,7 +226,7 @@ In the final grounded pipeline, the boAt summary was kept ("super sound quality"
 
 - **E25** is measured on hotel reviews, not electronics.
 - **Semantic search** finds about half of paraphrases, by design.
-- **Sarcasm** misses some sarcasm (1 of 2 in the smoke set).
+- **Sarcasm** catches 4 of 4 in the 8-review smoke set after the 2026-10-11 rule route. That set includes the cases the rule was written for, so real recall is unmeasured. Sarcasm with no failure-over-time phrase and no irony cue ("Great, exactly what I wanted, a paperweight") is still missed.
 - **Local summaries** are one short sentence at best.
 - **Speed:** the insights panel took 30 to 60 seconds on CPU for about 250 reviews in testing, loaded separately from the main page.
 - **Languages:** the multilingual sentiment switch is off, so Hindi and Hinglish reviews still count as "neutral" in the Trust Score until the E19 freeze lifts.

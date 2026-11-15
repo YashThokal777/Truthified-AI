@@ -36,6 +36,11 @@ SARCASM = [
     ("Great sound, just perfect, returned it after it died on day three", 1.0, True),
     ("Best purchase ever!! Sound is superb", 5.0, False),
     ("Excellent product, very happy with the bass", 5.0, False),
+    # Added 2026-10-11 with the rule route, labels written before running.
+    ("Superb quality... lasted exactly 2 days. Totally worth the money!", None, True),
+    ("Oh great, another charger that broke in a week. Thanks boAt.", None, True),
+    ("Great sound but battery died after a month, otherwise good", None, False),
+    ("Amazing earphones, works perfectly fine", 5.0, False),
 ]
 
 

@@ -22,6 +22,8 @@ degrade path handles it with no new failure mode.
 
 from __future__ import annotations
 
+import os
+
 import threading
 from contextlib import contextmanager
 
@@ -62,3 +64,10 @@ def one_browser_job(busy_error: type[Exception] = RuntimeError, on_busy=None, wa
                 _LOCK.release()
         return wrapper
     return decorate
+
+
+# Every opencli call opens a real Chrome window. Left at its default it pops
+# over whatever the user is looking at -- the dashboard, during a demo -- on
+# every collection step. `--window background` keeps it behind. Set
+# TRUTHIFIED_OPENCLI_WINDOW=foreground to watch the browser work while debugging.
+OPENCLI_WINDOW_ARGS: list[str] = ["--window", os.environ.get("TRUTHIFIED_OPENCLI_WINDOW", "background")]

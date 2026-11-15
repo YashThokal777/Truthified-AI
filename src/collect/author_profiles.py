@@ -58,6 +58,8 @@ import logging
 import re
 import shutil
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -100,7 +102,7 @@ def _run_reddit_user(username: str) -> dict:
             "--channels reddit\nThen connect the browser extension; verify "
             "with `opencli doctor`."
         )
-    cmd = [_OPENCLI, "reddit", "user", _safe_arg(username), "-f", "json"]
+    cmd = [_OPENCLI, "reddit", "user", _safe_arg(username), "-f", "json", *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,

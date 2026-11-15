@@ -36,7 +36,7 @@ function AmazonMark() {
   return (
     <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
       <text x="16" y="19" textAnchor="middle" fontFamily="Arial, Helvetica, sans-serif"
-            fontSize="18" fontWeight="700" fill="#1D1D1F">a</text>
+            fontSize="18" fontWeight="700" style={{ fill: 'var(--label)' }}>a</text>
       <path d="M8 22.5c4.8 2.6 11.2 2.6 16 0" fill="none" stroke="#FF9900" strokeWidth="2.2" strokeLinecap="round" />
       <path d="M21.6 21.2l2.6 1.2-.9 2.6" fill="none" stroke="#FF9900" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Navigate, Link, useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom'
-import { TABS, TAB_SLUG, SLUG_TAB, productPath, useOpenProduct, asinQs, pickedAsin } from './routes.js'
+import { TABS, TAB_SLUG, SLUG_TAB, productPath, comparePath, useOpenProduct, asinQs, pickedAsin } from './routes.js'
 import { usePageMeta } from './seo.js'
 import { motion, useReducedMotion } from './motion-kit.jsx'
 import { AiSummary } from './components/AiSummary.jsx'
@@ -333,12 +333,61 @@ function PipeRow({ r }) {
   )
 }
 
+// What the check has found so far, from the real progress events: reviews
+// collected per source, one short quote from each, the tone split once
+// sentiment finishes and the credible count once the fake/paid checks do.
+// Turns the wait into something to read instead of a spinner.
+function SoFar({ stages }) {
+  const sources = ['amazon_in', 'reddit', 'youtube']
+    .map(k => ({ k, label: SOURCE_STAGE_LABEL[k], s: stages[k] }))
+    .filter(x => x.s?.status === 'done' && x.s.n)
+  const total = sources.reduce((n, x) => n + x.s.n, 0) + (stages.transcripts?.n || 0)
+  if (!total) return null
+  const split = stages.sentiment?.split
+  const an = stages.analysis?.status === 'done' ? stages.analysis : null
+  const quotes = sources.filter(x => x.s.sample)
+  return (
+    <section className="sofar fadein" aria-live="polite">
+      <div className="pipe-head"><span>So far</span></div>
+      <div className="sofar-body">
+        <p className="sofar-num"><b>{total}</b> {total === 1 ? 'review' : 'reviews'} collected
+          {sources.length > 0 && <> from {sources.map(x => x.label).join(', ')}</>}</p>
+        {split && (
+          <div className="sofar-split">
+            <SentimentBar dist={split} small />
+            <span>{pct(split.positive / Math.max(1, split.positive + split.neutral + split.negative))}% positive in tone</span>
+          </div>
+        )}
+        {an?.n_total > 0 && (
+          <p className="sofar-cred">{an.n_credible} of {an.n_total} look credible. The rest are set aside before scoring.</p>
+        )}
+        {quotes.length > 0 && (
+          <div className="sofar-quotes">
+            {quotes.map(x => (
+              <blockquote key={x.k}>“{x.s.sample}”<cite>{x.label}</cite></blockquote>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// The tab title follows the check, so it can run in a background tab:
+// "(3/7) Checking …" while it works. Assessment sets it back (or to
+// "Ready: …" if it finished unseen) once the result arrives.
+function useTitleProgress(done, total, title) {
+  const name = shortTitle(title) || title
+  useEffect(() => { document.title = `(${done}/${total}) Checking ${name}` }, [done, total, name])
+}
+
 function Checking({ stages, log, title }) {
   const bodyRef = useRef(null)
   const rows = CHECK_ROWS.map(r => ({ ...r, ...rowState(r, stages) }))
   const done = rows.filter(r => r.state === 'done' || r.state === 'skip').length
   const [copied, setCopied] = useState(false)
   const elapsed = useElapsedSeconds()
+  useTitleProgress(done, rows.length, title)
 
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' })
@@ -372,6 +421,8 @@ function Checking({ stages, log, title }) {
            aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={done}>
         <i style={{ width: `${Math.max(3, (done / rows.length) * 100)}%` }} />
       </div>
+
+      <SoFar stages={stages} />
 
       <div className="pipe-card">
         <div className="pipe-head">
@@ -548,6 +599,8 @@ function ProductHero({ p, ps, productId, title, asin, seed }) {
         </div>
       )}
 
+      <ShareButton title={shortTitle(p.title) || title} />
+
       {facts?.available && (
         <p className="herosource">
           {facts.predecessor?.name && <>Previous model: {facts.predecessor.name} · </>}
@@ -557,6 +610,31 @@ function ProductHero({ p, ps, productId, title, asin, seed }) {
       )}
 
     </aside>
+  )
+}
+
+// The phone's own share sheet where there is one, else copy the link. The
+// URL already carries the title (and picked listing), so it reopens the
+// same product, and the server gives it a preview card with its scores.
+function ShareButton({ title }) {
+  const [copied, setCopied] = useState(false)
+  async function share() {
+    const url = window.location.href
+    const text = `Can you trust the reviews for ${title}? Here's what Truthified found.`
+    if (navigator.share) {
+      try { await navigator.share({ title: `${title} | Truthified`, text, url }); return }
+      catch (e) { if (e?.name === 'AbortError') return }
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch { window.prompt('Copy this link', url) }
+  }
+  return (
+    <button className="btn btn-gray sm sharebtn" onClick={share} aria-live="polite">
+      <Icon.share size={16} />{copied ? 'Link copied' : 'Share'}
+    </button>
   )
 }
 
@@ -1107,21 +1185,13 @@ function Overview({ p, ps, productId, title, onAsk, onEvidence, onPick }) {
     <div className="vstack">
       <Freshness f={p.freshness} />
 
+      {/* Answer first, detail after: the scores, what reviewers say and
+          the recommendation, then the question box while it's still in
+          view; the feature-by-feature breakdowns follow for anyone who
+          wants to dig in. */}
       <ScorePair p={p} ps={ps} why={why} onEvidence={onEvidence} />
-      <AtAGlance p={p} />
-
-      <GoodFor productId={productId} title={title} refused={p.refused} />
 
       <AiSummary productId={productId} title={title} refused={p.refused} />
-
-      <AspectHighlights aspects={p.aspects} />
-
-      <AspectSection aspects={p.aspects} caveat={p.aspects_caveat_short}
-                    coverageTotal={p.evidence_quality?.aspect_coverage_total} />
-
-      <Contradictions aspects={p.aspects} onAsk={onAsk} />
-
-      <Insights productId={productId} title={title} refused={p.refused} onPick={onPick} />
 
       <div className="grid2">
         <VerdictCard p={p} />
@@ -1143,9 +1213,18 @@ function Overview({ p, ps, productId, title, onAsk, onEvidence, onPick }) {
         </button>
       </form>
 
-      <p className="smallnote">
-        <Icon.info size={14} /> Review Trust describes the evidence; the Product Score describes what trusted reviewers say about the product.
-      </p>
+      <AtAGlance p={p} />
+
+      <GoodFor productId={productId} title={title} refused={p.refused} />
+
+      <AspectHighlights aspects={p.aspects} />
+
+      <AspectSection aspects={p.aspects} caveat={p.aspects_caveat_short}
+                    coverageTotal={p.evidence_quality?.aspect_coverage_total} />
+
+      <Contradictions aspects={p.aspects} onAsk={onAsk} />
+
+      <Insights productId={productId} title={title} refused={p.refused} onPick={onPick} />
 
       <RecentlyChecked productId={productId} onPick={onPick} />
     </div>
@@ -1156,6 +1235,7 @@ function Overview({ p, ps, productId, title, onAsk, onEvidence, onPick }) {
 // lists what THIS user already looked up THIS session, and renders nothing
 // until there is something to list.
 function RecentlyChecked({ productId, onPick }) {
+  const navigate = useNavigate()
   const [items, setItems] = useState(null)
   useEffect(() => {
     let ok = true
@@ -1171,16 +1251,21 @@ function RecentlyChecked({ productId, onPick }) {
       <div className="sechead"><h2>Recently checked</h2><span className="aside">This session only</span></div>
       <div className="list">
         {items.map(it => (
-          <button className="row" key={it.product_id} onClick={() => onPick(it.product_id, it.title, it.asin)}>
-            <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
-              {it.trust_score != null ? Math.round(it.trust_score) : '–'}
-            </span>
-            <span className="grow">
-              <span className="rowtitle clamp1">{it.title}</span>
-              {it.main_concern && <span className="rowsub">Main concern: {it.main_concern}</span>}
-            </span>
-            <Icon.chevronRight size={16} className="faint" />
-          </button>
+          <div className="rowpair" key={it.product_id}>
+            <button className="row" onClick={() => onPick(it.product_id, it.title, it.asin)}>
+              <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
+                {it.trust_score != null ? Math.round(it.trust_score) : '–'}
+              </span>
+              <span className="grow">
+                <span className="rowtitle clamp1">{it.title}</span>
+                {it.main_concern && <span className="rowsub">Main concern: {it.main_concern}</span>}
+              </span>
+              <Icon.chevronRight size={16} className="faint" />
+            </button>
+            <button className="rowaction" onClick={() => navigate(comparePath(productId, it.product_id))}>
+              Compare
+            </button>
+          </div>
         ))}
       </div>
     </section>
@@ -1198,6 +1283,8 @@ function RecentlyChecked({ productId, onPick }) {
 // "Best product" ranks by the Product Score -- reliable ones first, so a
 // product whose reviews can't be trusted never tops the list on inflated
 // praise; "Most trustworthy reviews" ranks by the Trust Score.
+const BROWSE_EXAMPLES = ['boAt Airdopes 141', 'Noise Buds VS104', 'OnePlus 13s']
+
 const BROWSE_SORTS = [
   ['product', 'Best product'],
   ['trust', 'Most trustworthy reviews'],
@@ -1217,6 +1304,18 @@ function Browse({ onBack, onPick }) {
   const [items, setItems] = useState(null)
   const [err, setErr] = useState(null)
   const [sortBy, setSortBy] = useState('product')
+  const [picking, setPicking] = useState(false)
+  const [picked, setPicked] = useState([])
+  const navigate = useNavigate()
+
+  // In compare mode a card picks instead of opening; the second pick
+  // goes straight to the comparison.
+  function pick(it) {
+    if (picked.includes(it.product_id)) { setPicked(picked.filter(id => id !== it.product_id)); return }
+    const next = [...picked, it.product_id]
+    if (next.length === 2) navigate(comparePath(next[0], next[1]))
+    else setPicked(next)
+  }
 
   useEffect(() => {
     let ok = true
@@ -1245,7 +1344,16 @@ function Browse({ onBack, onPick }) {
               <button key={key} className={`chip ${sortBy === key ? 'on' : ''}`} aria-pressed={sortBy === key}
                       onClick={() => setSortBy(key)}>{label}</button>
             ))}
+            <button className={`chip ${picking ? 'on' : ''}`} aria-pressed={picking}
+                    onClick={() => { setPicking(v => !v); setPicked([]) }}>
+              {picking ? 'Cancel compare' : 'Compare two'}
+            </button>
           </div>
+        )}
+        {picking && (
+          <p className="smallnote center" role="status" style={{ marginTop: 12 }}>
+            {picked.length === 0 ? 'Pick two products to compare.' : 'Pick one more.'}
+          </p>
         )}
 
         {items === null && (
@@ -1254,10 +1362,19 @@ function Browse({ onBack, onPick }) {
         {err && <p className="inlineerror" role="alert">{err}</p>}
 
         {items !== null && ranked.length === 0 && (
-          <div className="card" style={{ textAlign: 'center', padding: 48, marginTop: 24 }}>
-            <p className="muted">Nothing checked yet this session.</p>
-            <button className="btn btn-primary" onClick={onBack} style={{ marginTop: 16 }}>
-              Check a product
+          <div className="card emptystate">
+            <h2>Nothing checked yet</h2>
+            <p className="muted">
+              Every product you check appears here, ranked, so you can compare them. Start with one of
+              these or search for your own.
+            </p>
+            <div className="chips" style={{ justifyContent: 'center', marginTop: 18 }}>
+              {BROWSE_EXAMPLES.map(x => (
+                <Link key={x} className="chip" to={`/?q=${encodeURIComponent(x)}`}>{x}</Link>
+              ))}
+            </div>
+            <button className="btn btn-primary" onClick={onBack} style={{ marginTop: 18 }}>
+              Search for a product
             </button>
           </div>
         )}
@@ -1265,8 +1382,10 @@ function Browse({ onBack, onPick }) {
         {ranked.length > 0 && (
           <div className="browsegrid">
             {ranked.map((it, i) => (
-              <button key={it.product_id} className="browsecard"
-                      onClick={() => onPick(it.product_id, it.title, it.asin)}>
+              <button key={it.product_id}
+                      className={`browsecard ${picking ? 'picking' : ''} ${picked.includes(it.product_id) ? 'picked' : ''}`}
+                      aria-pressed={picking ? picked.includes(it.product_id) : undefined}
+                      onClick={() => (picking ? pick(it) : onPick(it.product_id, it.title, it.asin))}>
                 <div className="browserank">#{String(i + 1).padStart(2, '0')}</div>
                 <div className="browsetitle clamp1">{it.title}</div>
                 {it.main_concern && (
@@ -1426,7 +1545,7 @@ function AspectHighlights({ aspects }) {
       <p className="smallnote" style={{ marginTop: 16 }}>
         <Icon.info size={14} />
         <span>
-          Built from the same aspect mentions as "What reviewers say about each feature" below --
+          Built from the same mentions as "What reviewers say about each feature" below:
           a share of positive mentions, not a rating of the product itself.
         </span>
       </p>
@@ -1586,20 +1705,80 @@ function SentimentCard({ p }) {
   )
 }
 
-function Refused({ p, onSpecs }) {
+// No score: say why, then what the reader can still do. The scored products
+// listed are only ones this browser already checked (GET /api/session/recent
+// leaves refused ones out), never "similar products" this app can't find.
+function Refused({ p, onTab, onPick }) {
+  const navigate = useNavigate()
+  const [scored, setScored] = useState(null)
+  useEffect(() => {
+    let ok = true
+    fetch(`/api/session/recent?exclude=${encodeURIComponent(p.product_id)}`)
+      .then(r => r.json()).then(d => ok && setScored(d.products || []))
+      .catch(() => ok && setScored([]))
+    return () => { ok = false }
+  }, [p.product_id])
+  const names = platformNames(p.per_source_raw)
+  const next = [
+    ['Specs', 'See the product specs', 'From the listing and spec sites, not from reviews.'],
+    ['Research', 'Read expert and YouTube reviews', 'What reviewers who tested it said, even with few buyer reviews.'],
+    ['Ask', 'Ask a question', 'Answers from the reviews that were found and the spec sheet.'],
+  ]
   return (
-    <section className="card lg fadein">
-      <div className="verdict"><span className="dot tone-gray" />Not enough reviews to score</div>
-      {p.refusal_reason && <p className="blurb">{sentence(p.refusal_reason)}</p>}
-      <p className="smallnote" style={{ marginTop: 16 }}>
-        <Icon.info size={14} />
-        Truthified declines to score rather than guess when there's too little
-        credible evidence. That's deliberate, not an error.
-      </p>
-      <button className="textlink" style={{ marginTop: 18 }} onClick={onSpecs}>
-        See the product specs <Icon.chevronRight size={14} />
-      </button>
-    </section>
+    <div className="vstack">
+      <section className="card lg fadein">
+        <div className="verdict"><span className="dot tone-gray" />Not enough reviews to score</div>
+        {p.refusal_reason && <p className="blurb">{sentence(p.refusal_reason)}</p>}
+        {p.n_total > 0 && (
+          <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>
+            Found {plural(p.n_total, 'review')}{names.length > 0 && ` on ${names.join(', ')}`}
+            {p.n_credible != null && `, ${p.n_credible} credible`}.
+          </p>
+        )}
+        <p className="smallnote" style={{ marginTop: 16 }}>
+          <Icon.info size={14} />
+          Truthified declines to score rather than guess when there's too little
+          credible evidence. That's deliberate, not an error.
+        </p>
+      </section>
+
+      <section>
+        <div className="sechead"><h2>What you can still do</h2></div>
+        <div className="list">
+          {next.map(([tab, label, sub]) => (
+            <button className="row" key={tab} onClick={() => onTab(tab)}>
+              <span className="grow">
+                <span className="rowtitle">{label}</span>
+                <span className="rowsub">{sub}</span>
+              </span>
+              <Icon.chevronRight size={16} className="faint" />
+            </button>
+          ))}
+          <button className="row" onClick={() => navigate('/')}>
+            <span className="grow">
+              <span className="rowtitle">Try the exact model</span>
+              <span className="rowsub">A full model name or the product's own link often finds more reviews.</span>
+            </span>
+            <Icon.chevronRight size={16} className="faint" />
+          </button>
+        </div>
+      </section>
+
+      {scored?.length > 0 && (
+        <section>
+          <div className="sechead"><h2>Scored products you've checked</h2><span className="aside">This session only</span></div>
+          <div className="list">
+            {scored.slice(0, 5).map(it => (
+              <button className="row" key={it.product_id} onClick={() => onPick(it.product_id, it.title, it.asin)}>
+                <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>{Math.round(it.trust_score)}</span>
+                <span className="grow"><span className="rowtitle clamp1">{it.title}</span></span>
+                <Icon.chevronRight size={16} className="faint" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   )
 }
 
@@ -3308,6 +3487,24 @@ function Assessment({ productId, title, asin, slug, seed }) {
     if (!showMethod) setVisited(v => (v.has(tab) ? v : new Set(v).add(tab)))
   }, [tab, showMethod])
 
+  // The check's progress title is done with once there's a result (or an
+  // error): back to the page title, flagged "Ready" if nobody was looking.
+  useEffect(() => {
+    if (!p && !err) return
+    const settled = `${shortTitle(title) || title} | Truthified`
+    if (!document.hidden) { document.title = settled; return }
+    document.title = `Ready: ${settled}`
+    const back = () => { if (!document.hidden) document.title = settled }
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [!!p, !!err, title])
+
+  // On a phone the tab bar scrolls sideways; keep the open tab in view.
+  useEffect(() => {
+    const on = document.querySelector('.topbar .seg a.on')
+    on?.parentElement.scrollTo({ left: on.offsetLeft - 16, behavior: 'smooth' })
+  }, [tab, p])
+
   useEffect(() => {
     setP(null); setErr(null); setStages({}); setLog([])
     setVisited(new Set([tabRef.current])); setFactor(null)
@@ -3425,7 +3622,7 @@ function Assessment({ productId, title, asin, slug, seed }) {
           <div className="ovgrid">
             {hero}
             {p.refused
-              ? <Refused p={p} onSpecs={() => openTab('Specs')} />
+              ? <Refused p={p} onTab={openTab} onPick={openProduct} />
               : <Overview p={p} ps={ps} productId={productId} title={title} onPick={openProduct}
                           onEvidence={() => openTab('Evidence')}
                           onAsk={q => { setPendingQuestion(q); openTab('Ask') }} />}
@@ -3483,6 +3680,159 @@ export function ProductPage() {
     return <Navigate to={productPath(productId, title, asin)} state={state} replace />
   }
   return <Assessment productId={productId} title={title} asin={asin} slug={tab} seed={state} />
+}
+
+// ----------------------------------------------------------------- compare
+// Two products from this session, side by side. Both come from
+// GET /api/product/{id} -- the same payload each product page shows, served
+// from the server's cache since both were checked in this session -- so
+// every number here is one the reader could also see on that product's
+// own page. Nothing is combined into a "winner".
+
+function CompareCell({ children, best }) {
+  return <td className={best ? 'best' : ''}>{children}</td>
+}
+
+// Index of the higher of two numbers, or -1 when tied or either is missing.
+function higher(a, b) {
+  if (a == null || b == null || a === b) return -1
+  return a > b ? 0 : 1
+}
+
+function Compare({ ids }) {
+  const openProduct = useOpenProduct()
+  const navigate = useNavigate()
+  const [state, setState] = useState({ loading: true })
+
+  useEffect(() => {
+    let ok = true
+    setState({ loading: true })
+    ;(async () => {
+      try {
+        const { products = [] } = await (await fetch('/api/session/recent')).json()
+        const meta = ids.map(id => products.find(x => x.product_id === id))
+        if (meta.some(m => !m)) {
+          ok && setState({ error: 'One of these products is no longer in this session. Checks are kept for 6 hours. Open it again, then compare.' })
+          return
+        }
+        const full = await Promise.all(meta.map(m => {
+          const qs = new URLSearchParams({ title: m.title })
+          if (m.asin) qs.set('asin', m.asin)
+          return fetch(`/api/product/${encodeURIComponent(m.product_id)}?${qs}`).then(r => r.json())
+        }))
+        ok && setState({ items: full.map((p, i) => ({ ...p, _meta: meta[i] })) })
+      } catch {
+        ok && setState({ error: 'Could not load these products. Try again.' })
+      }
+    })()
+    return () => { ok = false }
+  }, [ids.join(',')])
+
+  if (state.loading) return <div className="searching" role="status"><span className="spin" /> Loading both products…</div>
+  if (state.error) {
+    return (
+      <div className="card emptystate">
+        <p className="muted">{state.error}</p>
+        <button className="btn btn-primary" onClick={() => navigate('/browse')} style={{ marginTop: 16 }}>Products you checked</button>
+      </div>
+    )
+  }
+
+  const [a, b] = state.items
+  const ps = p => (p.product_score?.available ? p.product_score : null)
+  const trust = p => (p.display_number ? Math.round(p.trust_score) : null)
+  const rows = [
+    { label: 'Product score', hint: 'Experimental', v: [ps(a)?.score, ps(b)?.score],
+      show: p => ps(p) ? <><b>{ps(p).score}</b> {ps(p).band}</> : 'Not rated' },
+    { label: 'Review trust', v: [trust(a), trust(b)],
+      show: p => trust(p) != null ? <><b>{trust(p)}</b> {BAND_EVIDENCE_PHRASE[p.band] || p.band}</> : 'No score' },
+    { label: 'Recommendation', v: [null, null], show: p => p.verdict || '–' },
+    { label: 'Reviews used', v: [a.n_credible, b.n_credible],
+      show: p => <>{p.n_credible ?? '–'} <span className="muted">of {p.n_total}</span></> },
+    { label: 'Tone', v: [a.sentiment?.positive, b.sentiment?.positive],
+      show: p => p.sentiment ? <><SentimentBar dist={p.sentiment} small /><span className="muted">{pct(p.sentiment.positive)}% positive</span></> : '–' },
+  ]
+
+  // The six checks, in the same order on both sides.
+  const factorRows = (a.factors || []).map(fa => {
+    const fb = (b.factors || []).find(f => f.key === fa.key)
+    const val = f => (f?.available ? Math.round(f.value * 100) : null)
+    return { label: fa.name, v: [val(fa), val(fb)], show: (_, i) => {
+      const n = [val(fa), val(fb)][i]
+      return n == null ? <span className="muted">n/a</span> : n
+    } }
+  })
+
+  // Features both products' reviewers talked about.
+  const aspectRows = (a.aspects || []).filter(x => x.score != null).map(xa => {
+    const xb = (b.aspects || []).find(x => x.aspect === xa.aspect && x.score != null)
+    return xb && { label: xa.label, v: [xa.score, xb.score], show: (_, i) => `${[xa.score, xb.score][i]}% positive` }
+  }).filter(Boolean)
+
+  const table = (title, list, note) => list.length > 0 && (
+    <section className="card comparecard">
+      <h2>{title}</h2>
+      {note && <p className="smallnote">{note}</p>}
+      <table className="comparetable">
+        <tbody>
+          {list.map(r => {
+            const best = higher(r.v[0], r.v[1])
+            return (
+              <tr key={r.label}>
+                <th scope="row">{r.label}{r.hint && <span className="badge">{r.hint}</span>}</th>
+                <CompareCell best={best === 0}>{r.show(a, 0)}</CompareCell>
+                <CompareCell best={best === 1}>{r.show(b, 1)}</CompareCell>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </section>
+  )
+
+  return (
+    <div className="vstack">
+      <div className="comparehead">
+        <span />
+        {[a, b].map(p => (
+          <button key={p.product_id} className="comparename" onClick={() => openProduct(p.product_id, p._meta.title, p._meta.asin)}>
+            <span className="clamp2">{shortTitle(p.title) || p._meta.title}</span>
+            <span className="textlink sm">Open <Icon.chevronRight size={12} /></span>
+          </button>
+        ))}
+      </div>
+      {table('Scores', rows)}
+      {table('The six checks', factorRows, 'Each out of 100. Higher means the reviews pass that check more clearly.')}
+      {table('Features both were reviewed on', aspectRows, 'Share of mentions that were positive, not a lab rating.')}
+      <p className="smallnote center"><Icon.info size={14} />
+        <span>The higher value in each row is highlighted. A higher number isn't always the better buy: read why on each product's page.</span></p>
+    </div>
+  )
+}
+
+export function ComparePage() {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const ids = (params.get('ids') || '').split(',').filter(Boolean).slice(0, 2)
+  usePageMeta({ title: 'Compare products | Truthified', noindex: true })
+  return (
+    <div>
+      <TopBar left={<BackLink label="Back" onClick={() => navigate(-1)} />} />
+      <main className="page">
+        <div className="sectionhead2" style={{ marginBottom: 24 }}><h1>Compare</h1></div>
+        {ids.length === 2
+          ? <Compare ids={ids} />
+          : (
+            <div className="card emptystate">
+              <p className="muted">Pick two products to compare from the ones you've checked.</p>
+              <button className="btn btn-primary" onClick={() => navigate('/browse')} style={{ marginTop: 16 }}>
+                Products you checked
+              </button>
+            </div>
+          )}
+      </main>
+    </div>
+  )
 }
 
 export function NotFound({ what = "There's no page at this address." }) {

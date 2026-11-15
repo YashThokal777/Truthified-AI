@@ -67,6 +67,8 @@ import json
 import re
 import shutil
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 import time
 
 from src.collect.bridge_lock import one_browser_job
@@ -96,6 +98,44 @@ _OPENCLI = shutil.which("opencli")
 # USER input with no such guarantee, so this is a hard refusal, not a
 # best-effort filter.
 _UNSAFE_URL_CHARS = re.compile(r"[&|<>^\"'\r\n\t\x00]")
+
+# Links copied from ads, search results and shares carry tracking parameters
+# (utm_*, gclid, gad_*, ...) joined by `&` -- which the hard refusal above
+# rejects, so a perfectly good Croma/Amazon product link failed outright
+# (2026-10-16). They never identify the product, so they are dropped first.
+_TRACKING_PARAM = re.compile(
+    r"^(utm_\w+|gclid|gbraid|wbraid|gad_\w+|fbclid|msclkid|igshid|ref|ref_|tag|"
+    r"cmpid|cid|_ga|_gl|mc_\w+|spm|pf_rd_\w+|pd_rd_\w+|dib|dib_tag|crid|sprefix|qid|sr|th|psc)$", re.I)
+
+
+_TITLE_NOISE_PREFIX = re.compile(r"^\s*buy\s+", re.I)
+_TITLE_NOISE_SUFFIX = re.compile(
+    r"\s*(?:online)?\s*(?:at (?:best )?price[^|\-:]*)?\s*[-|:]\s*"
+    r"(?:croma|flipkart|amazon\.in|reliance digital|vijay sales|tata cliq)[^|]*$", re.I)
+
+
+def clean_title(title: str) -> str:
+    """'Buy Apple iPhone 17 (256GB, Black) Online - Croma' -> 'Apple iPhone 17
+    (256GB, Black)': shop boilerplate is not part of the product's name and
+    would otherwise be searched for verbatim."""
+    t = _TITLE_NOISE_PREFIX.sub("", title)
+    return _TITLE_NOISE_SUFFIX.sub("", t).strip() or title
+
+
+def clean_url(url: str) -> str:
+    """Drop tracking parameters and the fragment from a pasted product link.
+    If more than one parameter is still left (a real multi-parameter query),
+    drop the whole query string: product pages are identified by their path."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        u = urlsplit(url.strip())
+    except ValueError:
+        return url
+    keep = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+            if not _TRACKING_PARAM.match(k)]
+    if len(keep) > 1:
+        keep = []
+    return urlunsplit((u.scheme, u.netloc, u.path, urlencode(keep), ""))
 
 # Run once in the live page (see module docstring for why eval, not
 # Markdown extraction). Standard meta tags first (works on any site that
@@ -172,7 +212,7 @@ def _browser_cmd(*args: str) -> dict:
     -- confirmed live (amazon_in_opencli.py) that these subcommands print
     JSON by default, no `-f json` needed."""
     _require_opencli()
-    cmd = [_OPENCLI, "browser", _SESSION, *args]
+    cmd = [_OPENCLI, "browser", _SESSION, *args, *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
@@ -220,6 +260,8 @@ def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
     with a temporarily out-of-stock or hidden price is still the product
     the user asked to confirm.
     """
+    url = clean_url(url)
+    url = clean_url(url)
     if _UNSAFE_URL_CHARS.search(url):
         return {"available": False, "reason": "unsupported characters in url",
                 "title": title_fallback or url, "image_url": None, "price": None,
@@ -228,7 +270,7 @@ def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
     try:
         _browser_cmd("open", url)
         result = _browser_cmd("eval", _PREVIEW_JS)
-        title = (result.get("title") or "").strip()
+        title = clean_title((result.get("title") or "").strip())
         image = result.get("image") or None
         if image and not _looks_like_a_product_image(image):
             image = None

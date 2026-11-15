@@ -3,7 +3,7 @@ import { BrandLogo } from './components/BrandLogo.jsx'
 import { Icon } from './components/icons.jsx'
 import { usePageMeta } from './seo.js'
 
-// Privacy, Terms and the site-wide footer. Kept out of App.jsx so they ride
+// Privacy, Terms, the shared reading-page shell and the site-wide footer. Kept out of App.jsx so they ride
 // in the first download with the search page (they're small) instead of
 // pulling in the whole dashboard chunk.
 //
@@ -15,7 +15,9 @@ import { usePageMeta } from './seo.js'
 
 const UPDATED = '21 October 2026'
 
-function LegalPage({ title, intro, children }) {
+// The plain reading-page shell: back to Home, a title, an intro line. Also
+// used by Shortcut.jsx.
+export function InfoPage({ title, intro, updated = true, children }) {
   const navigate = useNavigate()
   return (
     <div>
@@ -30,7 +32,7 @@ function LegalPage({ title, intro, children }) {
       </header>
       <main className="page narrow legal">
         <h1>{title}</h1>
-        <p className="legal-updated">Last updated {UPDATED}</p>
+        {updated && <p className="legal-updated">Last updated {UPDATED}</p>}
         <p className="legal-intro">{intro}</p>
         {children}
       </main>
@@ -42,7 +44,7 @@ export function PrivacyPage() {
   usePageMeta({ title: 'Privacy | Truthified', path: '/privacy',
                 description: 'What Truthified stores, what it sends elsewhere, and what it never collects.' })
   return (
-    <LegalPage title="Privacy"
+    <InfoPage title="Privacy"
                intro="Truthified has no accounts and no sign-in. This page lists everything it keeps and everything it sends elsewhere.">
       <h2>What we never collect</h2>
       <ul>
@@ -83,7 +85,7 @@ export function PrivacyPage() {
         Reddit and YouTube. We keep what we collect for up to 24 hours per product so a second
         visit is faster, then fetch it again.
       </p>
-    </LegalPage>
+    </InfoPage>
   )
 }
 
@@ -91,7 +93,7 @@ export function TermsPage() {
   usePageMeta({ title: 'Terms | Truthified', path: '/terms',
                 description: 'The terms for using Truthified and what its scores do and do not mean.' })
   return (
-    <LegalPage title="Terms of use"
+    <InfoPage title="Terms of use"
                intro="By using Truthified you agree to these terms. They are short because the service is simple.">
       <h2>What the scores are</h2>
       <p>
@@ -133,7 +135,7 @@ export function TermsPage() {
 
       <h2>Changes</h2>
       <p>If these terms change, the date at the top of this page changes with them.</p>
-    </LegalPage>
+    </InfoPage>
   )
 }
 
@@ -143,6 +145,7 @@ export function SiteFooter() {
       <span>© 2026 Truthified</span>
       <nav aria-label="Footer">
         <Link to="/methodology">Methodology</Link>
+        <Link to="/shortcut">Amazon shortcut</Link>
         <Link to="/privacy">Privacy</Link>
         <Link to="/terms">Terms</Link>
       </nav>

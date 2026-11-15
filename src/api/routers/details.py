@@ -165,3 +165,29 @@ def product_good_for(product_id: str, title: str = Query(...),
     aspects = [] if result.get("refused") else _aspect_breakdown(units, F, title)
     return good_for(product_id, title, units, result, aspects,
                     specs_fn=lambda: _verdict_specs(title, units))
+
+
+@router.get("/api/product/{product_id}/share.png", include_in_schema=False)
+def product_share_image(product_id: str, title: str = Query(...)):
+    """
+    Link-preview image for a shared product page (src.api.share_image).
+    Cache only: a crawler opening a shared link must never start a live
+    scrape, so with no cached assessment this is the site-wide image.
+    """
+    from pathlib import Path
+
+    from fastapi.responses import FileResponse, Response
+
+    from src.api.services import _cache_get, _product_payload
+    from src.api.share_image import render_share_png
+
+    hit = _cache_get(product_id, title)
+    if hit is None:
+        root = Path(__file__).resolve().parents[3] / "frontend"
+        for p in (root / "dist" / "og-image.png", root / "public" / "og-image.png"):
+            if p.is_file():
+                return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-cache"})
+        return Response(status_code=404)
+    units, result = hit
+    png = render_share_png(title, _product_payload(product_id, title, units, result))
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})

@@ -26,6 +26,7 @@ export const Icon = {
   filter: make(<path d="M4 5h16l-6 7.5V19l-4-2v-4.5L4 5z" />),
   gauge: make(<><path d="M4 17a8 8 0 1 1 16 0" /><path d="M12 17l4-5" /></>),
   play: make(<path d="M8 5.5v13l11-6.5-11-6.5z" />, { fill: 'currentColor', stroke: 'none' }),
+  share: make(<><path d="M12 15V4" /><path d="M8 8l4-4 4 4" /><path d="M6 12v6a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-6" /></>),
   external: make(<><path d="M14 5h5v5" /><path d="M19 5l-8 8" /><path d="M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" /></>),
 }
 
