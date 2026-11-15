@@ -662,11 +662,13 @@ _CLARIFY_CATEGORY_CHIPS = [
 
 def _irrelevance_breakdown(result: dict) -> list[dict]:
     """Per-reason comment-filter ledger, largest first."""
+    from src.intelligence import topicality
     from src.intelligence.relevance import REASON_LABELS
 
+    labels = {**REASON_LABELS, topicality.REASON: topicality.REASON_LABEL}
     counts = result.get("excluded_irrelevant_by_reason") or {}
     return [
-        {"reason": r, "label": REASON_LABELS.get(r, r), "n": n}
+        {"reason": r, "label": labels.get(r, r), "n": n}
         for r, n in sorted(counts.items(), key=lambda kv: -kv[1])
     ]
 
@@ -1308,7 +1310,7 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None,
     from src.intelligence import (absa, credibility, heuristic_fabrication,
                                    informativeness, relevance, sponsorship)
     from src.intelligence import sentiment as sentiment_mod
-    from src.trust.score import compute_trust_score
+    from src.trust import score_v2
     import demo as D
 
     clock = _StageClock()
@@ -1323,6 +1325,9 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None,
     clock.lap("sentiment")
     credibility.apply_credibility(units)
     heuristic_fabrication.apply_heuristic_fabrication(units)
+    # No-op unless TRUTHIFIED_TRUST_MODEL=v2 (src/trust/score_v2.py): marks
+    # off-topic threads before the relevance filter, which never overwrites.
+    score_v2.prepare_units(units, title)
     relevance.apply_relevance_filter(units)
     # Reporting only -- feeds the Evidence Quality panel
     # (_evidence_quality_summary), never f6 itself. See factors.
@@ -1338,7 +1343,7 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None,
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
     clock.lap("analysis")
-    result = compute_trust_score(units)
+    result = score_v2.score_units(units)
     clock.lap("scoring")
     _cache_put(product_id, title, units, result)
     _TIMING_LOG.info("assess (non-stream) %s %r: %s", product_id, title, clock.summary())
@@ -1623,7 +1628,12 @@ def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
 
     available = [k for k, v in (result.get("factors") or {}).items()
                  if v is not None]
-    weights = renormalise(DEFAULT_WEIGHTS, available) if available else {}
+    if result.get("trust_model") == "v2":
+        # v2 carries its own effective weights (gate x quality weight); the
+        # gate has no additive share, so f6 shows a value and no weight.
+        weights = dict(result.get("weights_used") or {})
+    else:
+        weights = renormalise(DEFAULT_WEIGHTS, available) if available else {}
     breakdown = []
     for key, info in FACTOR_INFO.items():
         value = (result.get("factors") or {}).get(key)
@@ -1737,6 +1747,17 @@ def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
         }
 
 
+def _sample_quote(units: list) -> Optional[str]:
+    """One short review from a source that just finished, for the live
+    progress view's "so far" card -- the first one long enough to say
+    something and short enough to read at a glance, never invented."""
+    for u in units:
+        text = " ".join((u.text or "").split())
+        if 40 <= len(text) <= 220:
+            return text if len(text) <= 140 else text[:137].rstrip() + "…"
+    return None
+
+
 def _sse(payload: dict) -> str:
     import json
 
@@ -1817,7 +1838,7 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
     from src.intelligence import (absa, credibility, heuristic_fabrication,
                                    informativeness, relevance, sponsorship)
     from src.intelligence import sentiment as sentiment_mod
-    from src.trust.score import compute_trust_score
+    from src.trust import score_v2
     import demo as D
 
     # Same permissive guess demo.collect_live_units makes internally --
@@ -1859,7 +1880,8 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
                     ensure_fn(product_id, title, brand, **extra_kwargs))
             units.extend(new_units)
             elapsed = clock.lap(stage)
-            yield (_sse({"stage": stage, "status": "done", "n": len(new_units), "elapsed_s": elapsed})
+            yield (_sse({"stage": stage, "status": "done", "n": len(new_units), "elapsed_s": elapsed,
+                         "sample": _sample_quote(new_units)})
                    if new_units else _sse({"stage": stage, "status": "unavailable", "elapsed_s": elapsed}))
 
         youtube_units = youtube_future.result()
@@ -1869,7 +1891,8 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
 
     video_meta = _youtube_video_meta.get("value", {})
     units.extend(youtube_units)
-    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units), "elapsed_s": elapsed})
+    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units), "elapsed_s": elapsed,
+                 "sample": _sample_quote(youtube_units)})
            if youtube_units else _sse({"stage": "youtube", "status": "unavailable", "elapsed_s": elapsed}))
 
     # The creators' own spoken reviews -- the same step, and the same helper,
@@ -1890,21 +1913,31 @@ def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
 
     yield _sse({"stage": "sentiment", "status": "running"})
     sentiment_mod.apply_sentiment(units)
-    yield _sse({"stage": "sentiment", "status": "done", "elapsed_s": clock.lap("sentiment")})
+    from collections import Counter
+
+    split = Counter(u.sentiment_label for u in units if u.sentiment_label)
+    yield _sse({"stage": "sentiment", "status": "done", "elapsed_s": clock.lap("sentiment"),
+                "split": {k: split.get(k, 0) for k in ("positive", "neutral", "negative")}})
 
     yield _sse({"stage": "analysis", "status": "running"})
     credibility.apply_credibility(units)
     heuristic_fabrication.apply_heuristic_fabrication(units)
+    # No-op unless TRUTHIFIED_TRUST_MODEL=v2 (src/trust/score_v2.py): marks
+    # off-topic threads before the relevance filter, which never overwrites.
+    score_v2.prepare_units(units, title)
     relevance.apply_relevance_filter(units)
     informativeness.apply_informativeness(units)
     sponsorship.apply_sponsorship(units, cache=video_meta)
     from src.intelligence.aspect_taxonomy import detect_category, patterns_for
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
-    yield _sse({"stage": "analysis", "status": "done", "elapsed_s": clock.lap("analysis")})
+    from src.trust.factors import credible_subset
+
+    yield _sse({"stage": "analysis", "status": "done", "elapsed_s": clock.lap("analysis"),
+                "n_total": len(units), "n_credible": len(credible_subset(units))})
 
     yield _sse({"stage": "scoring", "status": "running"})
-    result = compute_trust_score(units)
+    result = score_v2.score_units(units)
     yield _sse({"stage": "scoring", "status": "done", "elapsed_s": clock.lap("scoring")})
 
     _cache_put(product_id, title, units, result)
