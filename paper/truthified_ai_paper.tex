@@ -9,64 +9,26 @@
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
-\usepackage{multirow}
 \usepackage{array}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
 
 \newtheorem{theorem}{Theorem}
-\newtheorem{lemma}{Lemma}
-\newtheorem{proposition}{Proposition}
-
-\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
-    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
 
 \begin{document}
 
 \title{Beyond the Star Rating: Explainable, Interval-Reported Trust Scoring
 for Cross-Platform Review Evidence}
 
-% Forces a new author row: 2 + 2 instead of IEEEtran's default 3 + 1.
-\makeatletter
-\newcommand{\linebreakand}{%
-  \end{@IEEEauthorhalign}
-  \hfill\mbox{}\par
-  \mbox{}\hfill\begin{@IEEEauthorhalign}
-}
-\makeatother
 
 \author{
-\IEEEauthorblockN{\textsuperscript{1}Yash Thokal}
-\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
-\textit{G H Raisoni College of} \\
-\textit{Engineering and Management}\\
-Pune, India \\
-yash.thokal.it@ghrcem.raisoni.net}
-\and
-\IEEEauthorblockN{\textsuperscript{2}Sudeep Wable}
-\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
-\textit{G H Raisoni College of} \\
-\textit{Engineering and Management}\\
-Pune, India \\
-sudeep.wable.it@ghrcem.raisoni.net}
-\linebreakand
-\IEEEauthorblockN{\textsuperscript{3}Pranjal Shinde}
-\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
-\textit{G H Raisoni College of} \\
-\textit{Engineering and Management}\\
-Pune, India \\
-pranjal.shinde.it@ghrcem.raisoni.net}
-\and
-\IEEEauthorblockN{\textsuperscript{4}Goutham Elumalai}
-\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
-\textit{G H Raisoni College of} \\
-\textit{Engineering and Management}\\
-Pune, India \\
-goutham.e@raisoni.net}
+\IEEEauthorblockN{Yash Thokal\textsuperscript{1}, Sudeep Wable\textsuperscript{2}, Pranjal Shinde\textsuperscript{3}, and Goutham Elumalai\textsuperscript{4}}
+\IEEEauthorblockA{\textit{Department of Information Technology, G H Raisoni College of Engineering and Management, Pune, India}\\
+\textsuperscript{1}yash.thokal.it@ghrcem.raisoni.net, \textsuperscript{2}sudeep.wable.it@ghrcem.raisoni.net,\\
+\textsuperscript{3}pranjal.shinde.it@ghrcem.raisoni.net, \textsuperscript{4}goutham.e@raisoni.net}
 }
 
 \maketitle
-
 
 \begin{abstract}
 Online platforms reduce reviews to one aggregate star rating, which
@@ -75,493 +37,370 @@ Truthified AI (TRF AI), a review-intelligence system that collects
 evidence live from Amazon, Reddit and YouTube and reports credibility as
 an Explainable Trust Score (ETS): a 0--100 score with a bootstrapped 95\%
 confidence interval (CI) and an exact breakdown across six interpretable
-factors (Authenticity, Reviewer Credibility, Sponsorship Independence,
-Cross-Platform Agreement, Temporal Consistency and Evidence Sufficiency),
-or an explicit refusal when evidence is too thin. Cross-Platform
-Agreement, our proposed signal, treats disagreement between high- and
+factors, or an explicit refusal when evidence is too thin. Its proposed
+Cross-Platform Agreement factor treats disagreement between high- and
 low-incentive platforms as evidence, measured by a baseline-calibrated
 Jensen--Shannon distance. On a fixed evaluation set of 340 products and
 72{,}720 opinion units, sentiment classification reaches 94.0\% accuracy
-(expected calibration error 0.0117) and aspect-level sentiment 81.8\% on
-the SemEval-2014 laptop test set. Against blind ratings from three
-annotators (Krippendorff's $\alpha=0.892$) the ETS correlates at
+(expected calibration error 0.0117). Against blind ratings from three
+annotators (Krippendorff's $\alpha=0.892$), the ETS correlates at
 Spearman $\rho=0.422$ (95\% CI $[0.178,0.619]$, $n=58$), and refitted
 weights reach $\rho=0.762$ out-of-fold. In a pre-registered
 electronics-domain test, a fine-tuned DeBERTa-v3 detector outperforms
-XGBoost (AUC 0.994 vs.\ 0.975) and is the only detector that agrees with
-human judgement on our own reviews better than chance (AUC 0.644).
-Limitations are reported with equal weight: the ETS is not yet shown to
-outperform the star rating, and Evidence Sufficiency alone outperforms
-the six-factor composite ($\Delta\rho=-0.291$, CI $[-0.535,-0.038]$).
+XGBoost (AUC 0.994 vs.\ 0.975) and is the only detector tested that
+agrees with human judgement on our own reviews better than chance
+(AUC 0.644). The ETS is not yet shown to outperform the star rating, and
+Evidence Sufficiency alone outperforms the six-factor composite
+($\Delta\rho=-0.291$, CI $[-0.535,-0.038]$).
 \end{abstract}
 
 \begin{IEEEkeywords}
-Aspect-Based Sentiment Analysis, Jensen--Shannon Divergence, Retrieval-Augmented
-Generation, Confidence Calibration, Explainable AI (XAI), Uncertainty
-Quantification, Multi-Source Evidence Fusion, Online Review Credibility,
-Fake Review Detection
+Online Review Credibility, Fake Review Detection, Explainable AI,
+Confidence Calibration, Jensen--Shannon Distance, Multi-Source Evidence
+Fusion, Retrieval-Augmented Generation
 \end{IEEEkeywords}
 
 \section{Introduction}
 \label{sec:intro}
 
-A shopper choosing between two products meets the same interface
-everywhere: one aggregate star rating, averaged from whatever reviews
-happen to have been left, answering only \emph{what reviewers said}, never
-\emph{whether they should be believed}. A 4.6-star average from genuine,
-independent purchases and an identical 4.6-star average from fabricated
-reviews \cite{xu2023opinionspam}, incentivised promotion, or a coordinated
-arrival burst \cite{loru2026coordinated} look identical to the shopper.
-Sentiment and credibility are logically independent quantities, and
-collapsing them into one figure is exactly what makes manufactured
-consensus effective as a manipulation strategy.
+A shopper comparing two products sees the same interface everywhere: one
+average star rating that says \emph{what reviewers said}, never
+\emph{whether they should be believed}. A 4.6-star average from genuine
+purchases and an identical average built from fabricated reviews
+\cite{jindal2008opinion}, paid promotion, or a coordinated burst of
+arrivals \cite{loru2026coordinated} look the same. Sentiment and
+credibility are independent quantities, and collapsing them into one
+number is what makes manufactured consensus effective.
 
-Prior work addresses pieces of this problem in isolation: classifiers that
-label an individual review fake or genuine
-\cite{jindal2008opinion, xu2023opinionspam}, detectors for
+Prior work addresses parts of this problem in isolation: classifiers
+that label a single review fake or genuine
+\cite{ott2011deceptive, xu2023opinionspam}, detectors for
 machine-generated text \cite{tao2026cudrt, boutadjine2025humanvsmachine},
-aspect-based sentiment models extracting what reviewers said about
-specific attributes \cite{aljarrah2023absa, xu2022triplet}, and
-retrieval-augmented systems grounding generated text in retrieved
-passages \cite{cheng2026ragsurvey, huang2026multihoprag}. Trust and
-reputation scores for e-commerce and recommenders
-\cite{xie2018reputation, choudhary2024multimodalcred} report a single
-point value with no interval or per-component breakdown. None of this work
-(surveyed in Section~\ref{sec:lit}) fuses these signals into one,
-interval-reported, per-factor-explained judgement about an entire
+aspect-based sentiment models \cite{pontiki2014semeval}, and
+retrieval-augmented generation grounded in retrieved passages
+\cite{lewis2020rag}. Credibility and reputation scores
+\cite{choudhary2024multimodalcred} report a single point value with no
+interval or per-component breakdown. None of this work produces one
+interval-reported, per-factor-explained judgement about a product's whole
 cross-platform evidence base, and none treats \emph{disagreement} between
-structurally different platforms as a credibility signal; it is
-usually averaged away.
+structurally different platforms as a signal rather than averaging it
+away.
 
-\textbf{Our Solution and Contributions.} To close this gap, our research
-presents Truthified AI (TRF AI), which fuses opinion evidence gathered
-across commercially and structurally distinct platforms into a single,
-interval-reported, per-factor-explained trust judgement, and uses
-cross-platform disagreement as a credibility signal. TRF AI makes the
-following contributions:
-
+This paper makes four contributions:
 \begin{itemize}
-\item An \textbf{Explainable Trust Score}: six interpretable factors fused
-  into one 0--100 score with a bootstrapped confidence interval and an
-  exact per-factor breakdown, and a \textbf{refusal gate} that declines
-  to score thin evidence, a selective-prediction setting
-  \cite{geifman2017selective}.
-\item A proposed \textbf{Cross-Platform Agreement} signal: a
-  Jensen--Shannon distance between a high- and a low-incentive source,
-  corrected by measured platform baselines (Section~\ref{sub:factors}).
-\item A live, multi-source pipeline (Amazon, Reddit, YouTube comments
-  and transcripts) with a static, reproducible evaluation set, and a
-  retrieval-augmented assistant whose authenticity metadata is a
-  \emph{hard} pre-filter on retrieval (Section~\ref{sub:rag}).
-\item An independently-verified human-validation protocol with
-  pre-registered tests, reporting negative results with the same weight
-  as positive ones (Section~\ref{sec:expeval}).
-\item A pre-registered, electronics-domain evaluation of fake-review
-  detectors against human labels on our own corpus
-  (Section~\ref{sub:supp}).
+\item An \textbf{Explainable Trust Score}: six interpretable factors
+  fused into one 0--100 score with a bootstrapped confidence interval and
+  an exact per-factor breakdown, plus a \textbf{refusal gate} that
+  declines to score thin evidence.
+\item A \textbf{Cross-Platform Agreement} factor: a Jensen--Shannon
+  distance between a high- and a low-incentive source, corrected by
+  measured platform baselines.
+\item A live multi-source pipeline (Amazon, Reddit, YouTube comments and
+  transcripts) with a fixed, reproducible evaluation set, and an evidence
+  assistant whose authenticity metadata is a \emph{hard} filter on
+  retrieval.
+\item A pre-registered validation against blind human judgement,
+  including an electronics-domain test of fake-review detectors, that
+  reports negative results with the same weight as positive ones.
 \end{itemize}
 
-One real product from the evaluation set makes this concrete: Amazon
-listing B08PNW6WGX has 88.0\% of its Amazon credible units positive
-against 60.2\% on YouTube and 38.9\% on Reddit, a spread a single star
-rating would average away. YouTube comments here are mostly neutral,
-too few directional ones to pair, so agreement rests on the
-Amazon--Reddit pair: a Jensen--Shannon distance of 0.449 yields an
-agreement value of 0.28, pulling the reported score
-to 52.8 (95\% interval 49.9--57.9) with a full per-factor breakdown
-attached, rather than the disagreement being silently absorbed into one
-number.
+One product from the evaluation set shows the problem. Amazon listing
+B08PNW6WGX has 88.0\% of its credible Amazon units positive, against
+60.2\% on YouTube and 38.9\% on Reddit, a spread a star rating would
+average away. The Amazon--Reddit Jensen--Shannon distance of 0.449 gives
+an agreement value of 0.28 and a reported score of 52.8 (95\% interval
+49.9--57.9), with the full breakdown attached.
 
-\section{Literature Survey}
+\section{Related Work}
 \label{sec:lit}
 
-This survey groups representative work into five thematic clusters: deceptive-review detection, aspect-based sentiment
-analysis, explainable and calibrated scoring, cross-platform evidence
-fusion, and retrieval-augmented generation. It establishes what each
-line of work already solves and what it leaves open, and a gap analysis
-closes the section, mapping each cluster against the design goals our
-research adopts.
+\textbf{Fake-review and machine-text detection.} Opinion-spam research
+began with duplicate and rating-deviation cues on Amazon
+\cite{jindal2008opinion}. Supervised detectors are usually trained on
+solicited deceptive text \cite{ott2011deceptive} or machine-generated
+reviews \cite{salminen2022fake}, and later work adds relational signals
+between reviews \cite{xu2023opinionspam} and coordination detection
+\cite{loru2026coordinated}. With large language models, evaluation
+frameworks \cite{tao2026cudrt} and human-versus-machine comparisons
+\cite{boutadjine2025humanvsmachine} show that detectors which score well
+in-domain often fail when the text source changes. We therefore test
+detectors directly on our own electronics reviews rather than assume
+they transfer.
 
-\subsection{Deceptive review detection, fabrication, and AI-generated content}
-Opinion-spam research began with duplicate and rating-deviation cues on
-Amazon \cite{jindal2008opinion}. Supervised detection is typically trained
-on professionally-solicited deceptive text \cite{ott2011deceptive},
-although filtered real-world reviews behave differently
-\cite{mukherjee2013yelp}. Later work adds relational signals between
-reviews \cite{xu2023opinionspam}, joint review-network and metadata
-models \cite{rayana2015collective}, and, as generative models spread,
-evaluation frameworks for LLM-generated text \cite{tao2026cudrt} and
-human-versus-machine detection comparisons
-\cite{boutadjine2025humanvsmachine}. A label-free line treats fabrication
-as anomaly or coordination \cite{qiu2025anomaly, loru2026coordinated},
-informing our own approach (Section~\ref{sub:models}). Such classifiers
-report high in-domain accuracy, but cross-domain transfer is less
-studied \cite{rostam2025plmsurvey, greco2025conceptdrift}. Production
-Authenticity therefore uses label-free heuristic signals, and we test
-trained detectors directly on our own electronics reviews
-(Section~\ref{sub:supp}). A per-review verdict, however accurate, also
-does not answer a shopper's actual question about the \emph{evidence
-base as a whole}.
+\textbf{Sentiment and aspect-based analysis.} Aspect-based sentiment
+analysis (ABSA), formalised in SemEval-2014 \cite{pontiki2014semeval},
+extracts sentiment toward individual product attributes, which matters
+because one review often praises one feature and criticises another.
+Cross-domain ABSA remains difficult \cite{jiang2024crossdomainabsa}.
+Transformer encoders such as DeBERTa-v3 \cite{he2023debertav3} and
+RoBERTa models trained on social-media text \cite{loureiro2022timelms}
+are strong baselines; none of this work connects sentiment to a
+credibility judgement.
 
-\subsection{Aspect-based sentiment analysis}
-Aspect-based sentiment analysis (ABSA), formalised in the SemEval-2014
-shared task \cite{pontiki2014semeval}, extracts sentiment toward specific product attributes
-rather than one document-level polarity. This is necessary since a
-single review often expresses opposing opinions about different
-attributes ("great sound but terrible battery"). Extensions cover
-low-resource domains
-\cite{aljarrah2023absa}, span-based triplet extraction
-\cite{xu2022triplet}, and, closest to our cross-domain concern,
-tripartite-graph sentiment transfer \cite{jiang2024crossdomainabsa}. None
-of this connects ABSA to a downstream credibility measure; it stops at
-attribute-level extraction, a gap our own ABSA comparison
-(Section~\ref{sub:supp}) reports with a significance test, not only
-a point estimate.
+\textbf{Explainable, calibrated credibility and RAG.} Explainable AI
+asks that a prediction carry a stated basis and an explicit measure of
+uncertainty \cite{mohseni2021xaisurvey}, and modern neural classifiers
+are often miscalibrated \cite{guo2017calibration}. Credibility scores for
+user-generated content \cite{choudhary2024multimodalcred} rarely report
+either. Retrieval-augmented generation \cite{lewis2020rag, cheng2026ragsurvey}
+reduces hallucination, but retrieval quality is usually a soft ranking
+signal. Our assistant instead removes unreliable evidence before
+generation, a stronger guarantee than a prompt instruction.
 
-\subsection{Explainable, calibrated, and trustworthy scoring}
-XAI increasingly requires a prediction to carry a stated basis and an
-explicit measure of uncertainty \cite{mohseni2021xaisurvey}. Modern
-neural classifiers are often miscalibrated \cite{guo2017calibration},
-which motivates treating calibration as a first-class design constraint
-(Section~\ref{sub:factors}): Cross-Platform Agreement consumes
-sentiment-model probabilities, and a miscalibrated probability would
-manufacture disagreement that is not in the evidence. Trust and
-reputation scores in e-commerce \cite{xie2018reputation,
-choudhary2024multimodalcred} report a single point value with no
-interval or per-factor breakdown, making thin and abundant evidence look
-identical to the end user. Closest in spirit to our human-validation
-study is recent work comparing LLMs against human judges on content
-credibility \cite{liu2026decoy}.
+Table~\ref{tab:compare} summarises the gap. Existing approaches judge a
+single review, text or attribute and report a point value; none reports
+a product-level judgement with an interval, an exact breakdown,
+cross-platform comparison and an explicit refusal.
 
-\subsection{Cross-platform fusion and retrieval-augmented generation}
-Where review sources are combined at all, they are usually pooled or
-averaged. We instead treat \emph{systematic disagreement} between a
-high-incentive source (a purchase-gated marketplace) and a low-incentive
-one (pseudonymous discussion) as a credibility signal, which needs a
-true distributional distance and a measured correction for the
-platform-level gap that even two agreeing sources show.
-
-Retrieval-Augmented Generation (RAG) grounds generated text in retrieved
-passages to reduce hallucination \cite{lewis2020rag}; it has been
-surveyed broadly \cite{cheng2026ragsurvey} and extended to structured
-multi-hop question answering \cite{huang2026multihoprag}. Most
-RAG systems treat retrieval quality as a soft ranking signal; our
-assistant instead applies the same fabrication and sponsorship metadata
-used for the Trust Score as a \emph{hard} pre-filter on retrieval, so
-excluded evidence cannot enter the generation context, a stronger
-guarantee than a prompt instruction to "ignore unreliable sources."
-
-\subsection{Gap analysis and our contributions}
-Across all five clusters, no system (i) reasons over the whole
-evidence base rather than the single review, (ii) reports a
-per-factor-attributable confidence interval, (iii) treats cross-platform
-disagreement as informative, and (iv) tests its central claim against
-independently-verified human judgement. Our contributions address each
-in turn.
-
-\section{Research Methodology}
-\label{sec:method}
-
-\subsection{Data collection}
-\label{sub:data}
-TRF AI collects opinion evidence \emph{live, on demand}, one product at
-a time, from Amazon (browser automation), Reddit (a logged-in session),
-and YouTube comments (Data API) and transcripts (caption endpoint,
-capped and fail-soft against its own rate limit), never a pre-built
-catalogue. Flipkart carries no live path; it exists only in the static
-evaluation set below. Each source carries a
-manipulation/verifiability/traceability weight $\lambda_s$
-(Eq.~\ref{eq:lambda_raw}--\ref{eq:lambda_scale}), from $0.50$ for
-Amazon/Flipkart to $1.00$ for Reddit. A separate \emph{static historical
-evaluation set}, collected once and never re-fetched, backs every
-offline result in Sections~\ref{sec:expeval}--\ref{sec:limits}: 340
-products, 72{,}720 units, led by 51{,}760 from Amazon (272 products) and
-10{,}727 from YouTube comments (251); 2{,}989 from Reddit (50 products,
-overlapping Amazon on 41); 7{,}209 from Flipkart (13 products, unusable
-for $f_4$, no product overlap with Amazon); and 35 from YouTube
-transcripts (34 products). Transcripts are the set's one incomplete
-source: the live cache has fetched 71 of 452 known review videos, 37 of
-them usable.
-
-\subsection{Mathematical model}
-\label{sub:factors}
-\subsubsection*{Opinion units and the credible subset}
-Each review, top-level comment, or per-video transcript becomes one
-\texttt{OpinionUnit}, carrying text, source, timestamp, a hashed author
-identifier, and source-specific fields. Every unit is scored by a
-label-free fabrication-suspicion detector (Section~\ref{sub:models});
-units at or above a fixed threshold $\tau_{fab}=0.50$ (the F1-optimal cut
-on a calibration split) are excluded from the \emph{credible subset}
-factors $f_2$--$f_6$ use, while $f_1$ is computed over \emph{all} units,
-since measuring the fabricated share of an already-filtered population
-would trivially inflate every product's authenticity score.
-\label{sub:units}
-
-\subsubsection*{The six factors}
-\label{sub:spec}
-Table~\ref{tab:factors} defines the six factors this system reports.
-
-\begin{table}[htbp]
-\caption{The six trust factors}
-\label{tab:factors}
-\begin{center}
+\begin{table}[t]
+\caption{Comparison with existing approaches}
+\label{tab:compare}
+\centering
 \footnotesize
-\renewcommand{\arraystretch}{0.92}
-\begin{tabular}{@{}p{0.5cm}p{2.9cm}p{4.4cm}@{}}
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{0.95}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{1.25cm}cccc@{}}
 \toprule
-\textbf{ID} & \textbf{Name} & \textbf{Meaning} \\
+\textbf{Approach} & \textbf{Judges} & \textbf{CI} & \textbf{Break-} & \textbf{Cross-} & \textbf{Refuses} \\
+ & & & \textbf{down} & \textbf{platform} & \textbf{thin data} \\
 \midrule
-$f_1$ & Authenticity & Proportion of the evidence believed genuine \\
-$f_2$ & Reviewer Credibility & Reliability of those whose opinion is counted \\
-$f_3$ & Sponsorship Independence & Freedom of the evidence from commercial influence \\
-$f_4$ & Cross-Platform Agreement & Degree to which independent sources corroborate one another \\
-$f_5$ & Temporal Consistency & Absence of coordinated review campaigns \\
-$f_6$ & Evidence Sufficiency & Whether enough evidence exists to support a judgement \\
+Star rating & product & -- & -- & -- & -- \\
+Fake-review classifiers \cite{ott2011deceptive, xu2023opinionspam} & one review & -- & -- & -- & -- \\
+Machine-text detectors \cite{tao2026cudrt, boutadjine2025humanvsmachine} & one text & -- & -- & -- & -- \\
+Aspect sentiment \cite{pontiki2014semeval, jiang2024crossdomainabsa} & attribute & -- & \checkmark & -- & -- \\
+Credibility scores \cite{choudhary2024multimodalcred} & one item & -- & -- & -- & -- \\
+\textbf{TRF AI (ours)} & \textbf{evidence base} & \checkmark & \checkmark & \checkmark & \checkmark \\
 \bottomrule
 \end{tabular}
-\end{center}
 \end{table}
 
-Every factor returns a value in $[0,1]$ or \texttt{None} when it cannot be
-computed; a missing factor is dropped and the remaining weights
-renormalised (Theorem~\ref{thm:bounded}), never imputed. The evidentiary
-weight of source $s$ is derived by
+\section{Methodology}
+\label{sec:method}
 
+\subsection{Data}
+\label{sub:data}
+TRF AI collects evidence live, one product at a time: Amazon reviews
+(browser automation), Reddit posts, and YouTube comments and transcripts.
+Every offline result uses a separate, fixed evaluation set collected
+once: 340 products and 72{,}720 opinion units, of which 51{,}760 are
+from Amazon (272 products), 10{,}727 from YouTube comments (251), 7{,}209
+from Flipkart (13), 2{,}989 from Reddit (50) and 35 from YouTube
+transcripts (34). Each review, comment or transcript is one
+\emph{opinion unit} with text, source, timestamp, rating and a hashed
+author identifier.
+
+\subsection{Six trust factors}
+\label{sub:factors}
+Each unit receives a fabrication-suspicion score $\phi(u)\in[0,1]$ from
+five label-free signals: near-duplicate text, a rating that contradicts
+the text's sentiment, templated language, arrival bursts, and new
+accounts posting detail-free text; the strongest signal sets $\phi$.
+Units with $\phi\ge0.5$ are excluded from the \emph{credible subset} used
+by $f_2$--$f_6$. Table~\ref{tab:factors} lists the factors; each returns
+a value in $[0,1]$, or none when it cannot be computed.
+
+\begin{table}[t]
+\caption{The six trust factors}
+\label{tab:factors}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{0.95}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}p{4.15cm}@{}}
+\toprule
+\textbf{ID} & \textbf{Factor} & \textbf{Measures} \\
+\midrule
+$f_1$ & Authenticity & Share of the evidence not flagged as fabricated \\
+$f_2$ & Reviewer Credibility & Reliability of the authors whose opinions count \\
+$f_3$ & Sponsorship Independence & Freedom from declared paid promotion \\
+$f_4$ & Cross-Platform Agreement & Whether independent platforms corroborate each other \\
+$f_5$ & Temporal Consistency & Absence of coordinated review bursts \\
+$f_6$ & Evidence Sufficiency & Whether enough credible evidence exists \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Each source $s$ carries an evidentiary weight $\lambda_s\in[0.5,1]$ from
+its manipulation incentive $M_s$, verifiability $V_s$ and traceability
+$T_s$, rescaled so the highest-volume source (Amazon) is discounted
+rather than silenced:
 \begin{equation}
-\mathrm{raw}_s = \frac{(1-M_s) + V_s + T_s}{3}
-\label{eq:lambda_raw}
+\begin{aligned}
+r_s &= \tfrac{1}{3}\big[(1-M_s)+V_s+T_s\big],\\
+\lambda_s &= 0.5 + 0.5\,\frac{r_s - \min_j r_j}{\max_j r_j - \min_j r_j}.
+\end{aligned}
+\label{eq:lambda}
 \end{equation}
+Authenticity is the weighted share of unsuspicious evidence over units
+$R$ that at least one signal could examine:
 \begin{equation}
-\lambda_s = 0.5 + 0.5\cdot\frac{\mathrm{raw}_s - \min_j \mathrm{raw}_j}{\max_j \mathrm{raw}_j - \min_j \mathrm{raw}_j}
-\label{eq:lambda_scale}
-\end{equation}
-
-\noindent rescaled onto $[0.5,1.0]$ so that Amazon, which supplies the bulk
-of the volume and text, is discounted rather than silenced.
-
-\emph{Authenticity}:
-\begin{equation}
-f_1 = 1 - \frac{\sum_{u \in R}\lambda(u)\,\phi(u)}{\sum_{u \in R}\lambda(u)}
+f_1 = 1 - \frac{\sum_{u\in R}\lambda(u)\,\phi(u)}{\sum_{u\in R}\lambda(u)}.
 \label{eq:f1}
 \end{equation}
-\noindent where $\phi(u)\in[0,1]$ is unit $u$'s fabrication-suspicion score
-and $R$ is restricted to units at least one signal examined: a cleared
-unit contributes $\phi=0$, while an unexamined unit is excluded rather
-than counted as clean, since absence of evidence of fabrication is not
-evidence of authenticity.
-
-\emph{Reviewer Credibility}, shrunk toward a neutral prior with pseudocount
-$K$ and aggregated per author under a weight cap $\Omega$ (five times the
-median per-unit weight, so no single author can dominate):
+Reviewer Credibility shrinks each author's raw reliability toward a
+neutral prior, $c(u)=\big(n(u)\,c_{\text{raw}}(u)+K c_0\big)/\big(n(u)+K\big)$
+with $K=5$, $c_0=0.5$, and averages per author under a weight cap, so no
+single author dominates. Sponsorship Independence uses the creator's own
+paid-promotion declaration, $\sigma(u)=1$ for units under a declared
+video:
 \begin{equation}
-c(u) = \frac{n(u)\cdot c_{\text{raw}}(u) + K\cdot c_0}{n(u) + K}, \quad K=5,\ c_0=0.5
-\label{eq:shrink}
-\end{equation}
-\begin{equation}
-\omega_a = \min\!\Big(\sum_{u:\,\text{author}(u)=a}\omega(u),\ \Omega\Big),
-\qquad f_2 = \frac{\sum_a \omega_a\, c_a}{\sum_a \omega_a}
-\label{eq:omegacap}
-\end{equation}
-
-\emph{Sponsorship Independence} is measured from the creator's own
-declaration rather than inferred from text: ground truth needing no
-calibration, but under-counting by construction, so a high $f_3$ means no
-\emph{declared} sponsorship, never no sponsorship. Writing $\sigma(u)=1$
-when the video a YouTube unit sits under declared a paid promotion:
-\begin{equation}
-f_3 = 1 - \frac{\sum_{u \in Y}\omega(u)\,\sigma(u)}{\sum_{u \in Y}\omega(u)}
+f_3 = 1 - \frac{\sum_{u\in Y}\omega(u)\,\sigma(u)}{\sum_{u\in Y}\omega(u)},
 \label{eq:f3}
 \end{equation}
-\noindent over YouTube units $Y$ whose parent video carries the flag,
-computed only where $|Y| \ge F_{3,\min}=10$, so $f_3$ is unavailable for
-products with little YouTube evidence. Text-based sponsorship detection
-was tried and rejected on measurement: regular expressions matched 47\%
-of descriptions on affiliate boilerplate, and most disclosures found were
-\emph{negations} (``I am in no way sponsored by X''), which a naive
-detector reads backwards.
+over YouTube units $Y$, computed only when $|Y|\ge10$. A high $f_3$ means
+no \emph{declared} sponsorship, not no sponsorship.
 
-\emph{Cross-Platform Agreement} compares per-source, per-product two-bin
-(positive/negative; neutral abstains) sentiment shares $Q_s$ using the
-Jensen--Shannon \emph{distance} $d_{\text{raw}}$ (the divergence's square
-root, a true metric \cite{endres2003metric}) rather than the conventional
-$1-\mathrm{JSD}$ form, which saturates near 1.0 even for visibly
-disagreeing platforms:
+\textbf{Cross-Platform Agreement.} For each pair of sources $(a,b)$ the
+system compares two-bin (positive/negative) sentiment shares with the
+Jensen--Shannon distance $d(a,b)$, a true metric \cite{endres2003metric},
+after subtracting a measured platform baseline $\beta(a,b)$, the gap two
+platforms show even when they agree about a product:
 \begin{equation}
-d_{\text{excess}}(a,b) = \max\!\big(0,\ d_{\text{raw}}(a,b) - \mathrm{baseline}(a,b)\big)
-\label{eq:dexcess}
-\end{equation}
-\begin{equation}
-\bar d = \mathrm{mean}_{(a,b)}\, d_{\text{excess}}(a,b)
-\label{eq:dbar}
-\end{equation}
-\begin{equation}
-f_4 = \exp\!\left(-\bar d / D_0\right), \qquad D_0 = 0.35
+\bar d = \operatorname{mean}_{(a,b)} \max\big(0,\, d(a,b)-\beta(a,b)\big),
+\quad f_4 = e^{-\bar d/D_0},
 \label{eq:f4}
 \end{equation}
-\noindent where $D_0$ is a chosen decay shape, not a fitted quantity,
-selected so mild, moderate and strong disagreement map to $f_4$ of
-approximately 0.66, 0.46 and 0.24. $\mathrm{baseline}(a,b)$ is a measured,
-not assumed, per-pair offset: the mean platform-selection gap observed on
-84 of 111 eligible historical products (Amazon--YouTube $0.0938$,
-Flipkart--YouTube $0.1014$). Reddit postdates that measurement and so
-gets baseline $0$ in the shipped score. It has since been measured
-(Amazon--Reddit $0.227$, Reddit--YouTube $0.134$) but is held back by the
-E19 freeze (Section~\ref{sub:supp}).
+with $D_0=0.35$.
+The baselines were measured on 84 eligible products
+($\beta=0.0938$ Amazon--YouTube, $0.1014$ Flipkart--YouTube). Reddit's
+offsets, measured later (Amazon--Reddit $0.227$, Reddit--YouTube
+$0.134$), are reported in Section~\ref{sec:expeval} but not yet applied.
 
-\emph{Evidence Sufficiency} saturates with $N_{\mathrm{eff}}$, the Kish
-effective sample size \cite{kish1965survey} of the credible, weighted unit set:
-$N_{\mathrm{eff}} = (\sum_u \omega(u))^2 / \sum_u \omega(u)^2$, equal to
-the raw count $N$ when weights are uniform and falling as they become
-unequal. It discounts a large but unevenly weighted evidence base
-toward the smaller count it behaves like:
+\textbf{Temporal Consistency} combines a finite-size burstiness
+coefficient $B_n$ of inter-arrival times with a spike term
+$\sigma_7\in[0,1]$ comparing the busiest 7-day window with 200 simulated
+uniform-arrival streams, averaged over sources by weight $W_s$:
 \begin{equation}
-f_6 = 1 - \exp\!\left(-N_{\mathrm{eff}} / \kappa\right), \qquad \kappa = 50.0
+f_5 = 1 - \frac{\sum_s W_s\,\mathrm{clip}\big(0.6\max(0,B_n)+0.4\,\sigma_7,\,0,\,1\big)}{\sum_s W_s}.
+\label{eq:f5}
+\end{equation}
+\textbf{Evidence Sufficiency} saturates with the effective sample size
+$N_{\mathrm{eff}}=(\sum_u\omega(u))^2/\sum_u\omega(u)^2$ of the credible
+set:
+\begin{equation}
+f_6 = 1-\exp\!\left(-N_{\mathrm{eff}}/\kappa\right),\qquad \kappa=50.
 \label{eq:f6}
 \end{equation}
 
-\emph{Temporal Consistency} uses a finite-size burstiness coefficient
-$B_n$ \cite{goh2008burstiness, kim2016burstiness}, computed per source on inter-arrival times, combined with a
-busiest-7-day-window spike-excess term $\sigma \in [0,1]$ (the observed
-maximum against 200 null-simulated streams' expected maximum under
-uniform arrival) into a per-source penalty, then averaged across sources
-by weight:
+\subsection{Aggregation, interval and refusal}
+\label{sub:agg}
+The score is refused when the credible subset $C$ is too small or too few
+factors are computable:
 \begin{equation}
-f_5 = 1 - \frac{\sum_s W_s \cdot \mathrm{clip}(0.6\max(0,B_n) + 0.4\,\sigma,\ 0,\ 1)}{\sum_s W_s}
-\label{eq:penalty}
-\end{equation}
-
-\noindent The refusal gate is the explicit predicate
-\begin{equation}
-\textsc{Refuse} \iff |C| < N_{\min} \ \lor\ |\{i : f_i \neq \texttt{None}\}| < F_{\min}
+\textsc{Refuse} \iff |C|<20 \ \lor\ |A|<3,
 \label{eq:refuse}
 \end{equation}
-\noindent with $N_{\min} = 20$ credible units and $F_{\min} = 3$ computable
-factors. The shipped weights are $w_1 = w_2 = w_3 = 0.1267$, $w_4 = w_5 =
-0.2500$, $w_6 = 0.12$, fitted by the entropy weight method
-on the 72 evaluation-set products where all six
-factors are computable \cite{zou2006entropy}. The available subset $A$ combines into the Trust
-Score by
-
+where $A$ is the set of available factors. Otherwise, with weights
+$w_1=w_2=w_3=0.1267$, $w_4=w_5=0.25$ and $w_6=0.12$ (entropy weighting
+of $f_1$--$f_5$ on the 72 products where all six are computable, with
+$f_6$ fixed by rubric), the available factors are renormalised with
+$w_6$ pinned, so that Evidence Sufficiency cannot grow into a review
+counter when other factors drop out:
 \begin{equation}
-w'_i =
-\begin{cases}
-w_6 & i = 6,\ 6 \in A,\ A \neq \{6\} \\[4pt]
-(1 - w_6)\,\dfrac{w_i}{\sum_{j \in A \setminus \{6\}} w_j}
-  & i \in A \setminus \{6\},\ 6 \in A \\[8pt]
-\dfrac{w_i}{\sum_{j \in A} w_j} & i \in A,\ 6 \notin A
+w'_i=\begin{cases}
+w_6 & i=6\in A,\ A\neq\{6\}\\[2pt]
+(1-w_6)\,w_i\big/\sum_{j\in A\setminus\{6\}}w_j & i\neq6,\ 6\in A\\[2pt]
+w_i\big/\sum_{j\in A}w_j & 6\notin A
 \end{cases}
 \label{eq:renorm}
 \end{equation}
 \begin{equation}
-S = 100 \cdot \sum_{i \in A} w'_i f_i
+S = 100\sum_{i\in A} w'_i f_i .
 \label{eq:aggregate}
 \end{equation}
+The 95\% interval is a stratified bootstrap (2{,}000 resamples) that also
+propagates the sentiment model's calibration error, converted to a
+logit-scale standard deviation $\sigma=\mathrm{ECE}/[p(1-p)]$ at
+$p=0.85$. Algorithm~\ref{alg:score} gives the full procedure, and
+Fig.~\ref{fig:scoreflow} traces one real product through it.
 
-\noindent The first case pins Evidence Sufficiency to its rubric share of
-0.12 whatever else survives, rather than letting it grow every time
-another factor drops. This is the review-counter degeneracy
-Section~\ref{sec:xai} describes pinning it to prevent. When $f_6$ itself
-is unavailable the third case applies and renormalisation is the
-ordinary proportional one.
-
-Cross-Platform Agreement ($f_4$) consumes sentiment-model
-\emph{probabilities}, so the interval around $S$ must reflect calibration
-error as well as sampling noise. As an approximation (ECE is an average,
-not a per-prediction variance), the sentiment model's expected calibration error (ECE)
-\cite{guo2017calibration} is converted to
-a logit-scale standard deviation by the delta method at $p=0.85$, where
-its decisions concentrate:
-\begin{equation}
-\sigma_{\text{sent}} = \frac{\mathrm{ECE}}{p(1-p)}\Bigg|_{p=0.85}
-\label{eq:sigma_sent}
-\end{equation}
-
-The weight-refit test of Section~\ref{sec:results} maximises $\rho(Fw,H)$
-over the simplex of the five weights it fits ($f_3$ excluded, too few
-products), evaluated out-of-fold, never in-sample:
-\begin{equation}
-w^{*} = \arg\max_{w \in \Delta^4,\ w_i \ge W_{\text{floor}}} \rho\big(Fw,\ H\big).
-\label{eq:gridobj}
-\end{equation}
-\noindent Every correlation reported carries a percentile bootstrap
-interval \cite{efron1993bootstrap}, the 2.5th and 97.5th
-percentiles of $B=2000$ resampled estimates.
-
-\subsection{Algorithms}
-\label{sub:algos}
-Fig.~\ref{fig:scoreflow} traces generation of a single Trust Score from
-the six factor values to a scored or refused response. Algorithm~\ref{alg:score}
-gives the same procedure in pseudocode. The offline weight refit of
-Section~\ref{sec:confound} is a leave-one-out grid search over the
-weight simplex (Eq.~\ref{eq:gridobj}): each product is scored with
-weights fitted without it, and the refit passes only if its out-of-fold
-interval clears the default weights' $\rho$.
-
-\begin{algorithm}[htbp]
+\begin{algorithm}[t]
 \caption{ComputeTrustScore(product)}
 \label{alg:score}
 \begin{algorithmic}[1]
-\STATE $U \gets$ CollectLiveUnits(product) \COMMENT{live sources, Section~\ref{sub:data}}
-\STATE $\phi \gets$ FabricationScores($U$); $C \gets \{u \in U : \phi(u) < \tau_{fab}\}$
-\STATE $C \gets$ RelevanceFilter($C$) \COMMENT{drop off-topic units}
-\IF{$|C| < N_{\min}$}
-  \RETURN \textsc{Refuse}(reason = ``insufficient evidence'')
+\STATE $U \gets$ CollectLiveUnits(product)
+\STATE $\phi \gets$ FabricationScores($U$); $C \gets \{u\in U:\phi(u)<0.5\}$
+\STATE $C \gets$ RelevanceFilter($C$)
+\IF{$|C| < 20$}
+  \RETURN \textsc{Refuse}(``insufficient evidence'')
 \ENDIF
-\STATE $F \gets \{\}$
-\FOR{$i \in \{1,\ldots,6\}$}
-  \STATE $f_i \gets$ ComputeFactor($i$, $U$, $C$) \COMMENT{Section~\ref{sub:factors}}
-  \IF{$f_i \neq$ \texttt{None}}
-    \STATE $F \gets F \cup \{(f_i, w_i)\}$
-  \ENDIF
-\ENDFOR
-\IF{$|F| < F_{\min}$}
-  \RETURN \textsc{Refuse}(reason = ``too few computable factors'')
+\STATE $A \gets \{\,i : f_i(U,C)\ \text{is computable}\,\}$
+\IF{$|A| < 3$}
+  \RETURN \textsc{Refuse}(``too few computable factors'')
 \ENDIF
-\STATE $w' \gets$ Renormalise($w$, $F$) \COMMENT{Eq.~\ref{eq:renorm}; $w_6$ pinned}
-\STATE $S \gets 100 \cdot \sum_{i \in F} w'_i f_i$
-\STATE $[\ell, h] \gets$ StratifiedBootstrapCI($F$, $\sigma_{\text{sent}}$, $B{=}2000$)
-\RETURN $(S, [\ell,h], F)$
+\STATE $w' \gets$ Renormalise($w$, $A$) \COMMENT{Eq.~\ref{eq:renorm}}
+\STATE $S \gets 100\sum_{i\in A} w'_i f_i$
+\STATE $[\ell,h] \gets$ StratifiedBootstrapCI($A$, $\sigma$, 2000)
+\RETURN $(S, [\ell,h], \{(f_i, w'_i)\}_{i\in A})$
 \end{algorithmic}
 \end{algorithm}
 
-\begin{figure*}[htbp]
-\centerline{\includegraphics[width=0.7\textwidth]{figures/fig_scoreflow.png}}
-\caption{Generation of a single Trust Score. Weights are shown numerically
-and as arrow thickness; Sponsorship Independence is drawn faded because it is
-genuinely uncomputable for this product, which carries no YouTube evidence, and
-its weight is redistributed over the five that survive. Values are a real
-scored product from the evaluation set (Amazon listing B07FCZY1ZB), 336
-credible units across Amazon and Reddit, not an illustration.}
+\begin{figure*}[t]
+\centerline{\includegraphics[width=0.72\textwidth]{figures/fig_scoreflow.png}}
+\caption{Computation of one Trust Score for a real product from the
+evaluation set (Amazon listing B07FCZY1ZB, 336 credible units). Weights
+appear as numbers and arrow thickness; Sponsorship Independence is faded
+because the product has no YouTube evidence, and its weight is
+redistributed over the other five.}
 \label{fig:scoreflow}
 \end{figure*}
 
+\subsection{Explainability guarantees}
+\label{sec:xai}
+Because aggregation is linear, $w'_i f_i$ is not an estimate of factor
+$i$'s influence but that influence itself, and the contributions sum
+exactly to the score. Explanations are also \emph{binding}: of 333
+scored products, 261 (78\%) had at least one factor dropped and
+renormalised, and the gate refused 7 of 340 products.
 
-\subsection{Architecture and workflow}
-\label{sub:arch}
-\label{sub:workflow}
-Fig.~\ref{fig:pipeline} gives the end-to-end workflow: live collection,
-the models behind each factor, aggregation, and a served or refused
-response feeding both the dashboard and the RAG assistant.
+\begin{theorem}[Boundedness]
+\label{thm:bounded}
+For any nonempty available set $A$, $S\in[0,100]$.
+\end{theorem}
+\begin{proof}
+Every case of Eq.~\ref{eq:renorm} gives nonnegative weights that sum to
+1, so $\sum_{i\in A}w'_if_i$ is a convex combination of values in
+$[0,1]$.
+\end{proof}
 
-\begin{figure*}[htbp]
+\begin{theorem}[Monotonicity of agreement]
+\label{thm:f4mono}
+$f_4$ is strictly decreasing in the mean excess distance, so creating
+\emph{more} measured cross-platform disagreement can never raise $f_4$.
+\end{theorem}
+\begin{proof}
+$\frac{d}{d\bar d}\exp(-\bar d/D_0)=-\exp(-\bar d/D_0)/D_0<0$ for $D_0>0$.
+\end{proof}
+
+\subsection{System pipeline}
+\label{sub:models}
+Fig.~\ref{fig:pipeline} shows the pipeline. Sentence sentiment uses a
+RoBERTa model trained on social-media text \cite{loureiro2022timelms};
+aspect sentiment uses DeBERTa-v3 \cite{he2023debertav3} on each
+(sentence, aspect) pair. The evidence assistant retrieves passages with
+TF--IDF vectors, topped up by multilingual sentence embeddings, and
+generates answers with an LLM over the retrieved passages only. Units
+excluded for fabrication or undeclared sponsorship are removed
+\emph{before} retrieval, so they can never be cited.
+
+\begin{figure*}[t]
 \centering
 \begin{tikzpicture}[
   node distance=5mm,
   box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize,
-              minimum height=2.0cm, text width=2.05cm, inner sep=2pt, fill=black!3},
+              minimum height=1.9cm, text width=2.05cm, inner sep=2pt, fill=black!3},
   small/.style={draw, rounded corners=2pt, align=center, font=\footnotesize,
-                minimum height=0.8cm, text width=2.05cm, inner sep=2pt, fill=black!3},
+                minimum height=0.75cm, text width=2.05cm, inner sep=2pt, fill=black!3},
   dec/.style={draw, diamond, aspect=1.5, align=center, font=\footnotesize,
               inner sep=0.5pt, fill=black!3},
   arr/.style={-{Latex[length=1.8mm]}, semithick}]
 \node[box] (src) {\textbf{Live sources}\\Amazon\\Reddit\\YouTube comments\\and transcripts};
-\node[box, right=of src] (units) {\textbf{Opinion units}\\text, source,\\timestamp,\\rating, author\\(24\,h cache)};
+\node[box, right=of src] (units) {\textbf{Opinion units}\\text, source,\\timestamp,\\rating, author};
 \node[box, right=of units] (models) {\textbf{Models}\\sentiment, ABSA,\\fabrication,\\relevance,\\credibility};
-\node[box, right=of models] (fac) {\textbf{Six factors}\\$f_1,\ldots,f_6$,\\each in $[0,1]$\\(Table~\ref{tab:factors})};
+\node[box, right=of models] (fac) {\textbf{Six factors}\\$f_1,\ldots,f_6$,\\each in $[0,1]$};
 \node[dec, right=of fac] (gate) {Enough\\evidence?};
 \node[box, right=of gate, fill=black!9] (score) {\textbf{Trust Score}\\0--100 with\\95\% CI and\\per-factor\\breakdown};
-\node[small, below=5mm of score] (out) {Dashboard and\\RAG assistant};
-\node[small, below=5mm of gate] (refuse) {\textbf{Refusal}\\(failed gate named)};
+\node[small, below=4mm of score] (out) {Dashboard and\\evidence assistant};
+\node[small, below=4mm of gate] (refuse) {\textbf{Refusal}\\(reason given)};
 \draw[arr] (src) -- (units);
 \draw[arr] (units) -- (models);
 \draw[arr] (models) -- (fac);
@@ -570,271 +409,51 @@ response feeding both the dashboard and the RAG assistant.
 \draw[arr] (gate) -- node[right, font=\footnotesize] {no} (refuse);
 \draw[arr] (score) -- (out);
 \end{tikzpicture}
-\caption{End-to-end scoring pipeline, from live collection to a scored or
-refused response.}
+\caption{End-to-end pipeline, from live collection to a scored or refused
+response.}
 \label{fig:pipeline}
 \end{figure*}
-
-\subsection{Implementation}
-\label{sub:models}
-Table~\ref{tab:models} lists the model or algorithm behind each pipeline
-stage, including opt-in alternatives built and measured but not shipped
-as default.
-
-\begin{table}[htbp]
-\caption{Underlying models per pipeline stage}
-\label{tab:models}
-\begin{center}
-\scriptsize
-\setlength{\tabcolsep}{3pt}
-\renewcommand{\arraystretch}{0.92}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{5.2cm}@{}}
-\toprule
-\textbf{Stage} & \textbf{Model / algorithm} \\
-\midrule
-Sentiment & RoBERTa (\texttt{twitter-\allowbreak roberta-\allowbreak base-\allowbreak sentiment-\allowbreak latest}) \cite{loureiro2022timelms}; opt-in XLM-R for Hindi/Hinglish text \\
-ABSA & DeBERTa-v3 on the (sentence, aspect) pair; clause-level baseline as fallback \\
-Fabrication & 5 label-free heuristics combined by \texttt{max()}; opt-in Dawid--Skene label model \cite{dawid1979}; DeBERTa-v3-small tested on electronics (E26), not deployed \\
-Credibility & Shrinkage estimator toward a neutral prior (v1); opt-in v2 \\
-Sponsorship & Platform-declared flag; transcript spoken-disclosure detector \\
-Weight fitting (research) & Exhaustive simplex grid search; ridge regression (opt-in analysis) \\
-Retrieval & Hashed TF--IDF vectors (512-d) in ChromaDB with a hard metadata pre-filter, topped up by multilingual MiniLM sentence embeddings above similarity 0.25 \\
-Answer generation & Template-assembled from the factor breakdown and retrieved units by default; Gemini over the \emph{same} pre-filtered passages when a key is configured \\
-Product Verdict & Claim fact-check ($\ge$2 sources) + Gemini scoring agent with validated citations \\
-Insights (display only) & HDBSCAN topics, Isolation Forest anomalies, irony-model sarcasm flags, $k$-NN similar products \\
-\bottomrule
-\end{tabular}
-\end{center}
-\end{table}
-
-\subsubsection*{Output specification}
-\label{sub:output}
-The system returns one of two shapes: a \emph{scored} response
-$(S, [\ell,h], F, \text{evidence trail})$, with $F$ naming each factor's
-value and weight share, traceable to the units behind it; or a
-\emph{refused} response naming the failed gate.
-
-The assistant returns a grounded answer with inline citations, an
-explicit abstention, or an abstention plus a general-knowledge answer
-tagged \texttt{ai\_generated\_unverified} and styled ``not from
-reviews''. That third shape never enters the Trust Score: no unsupported
-text is presented \emph{as} evidence, and no pre-filter-excluded
-evidence can enter a grounded answer.
-
-\subsection{Product Verdict}
-\label{sub:verdict}
-Product quality is reported separately from the Trust Score by a
-Product Verdict. Evidence is split into (category, stance) claims; a
-claim is kept only if at least two independent sources agree; and an LLM
-scores up to four categories using only kept claims, with its citations
-checked in code. The verdict is not evaluated in this paper
-(Section~\ref{sec:limits}).
-
-\section{Explainability and Formal Guarantees}
-\label{sec:system}
-
-XAI divides into two families: post-hoc methods approximating an opaque
-model with a local surrogate, and inherently transparent models needing
-no approximation. TRF AI takes the second for structural, not
-preferential, reasons: aggregation is linear and additive
-(Eq.~\ref{eq:aggregate}), so $w_i f_i(p)$ is not an \emph{estimate} of
-factor $i$'s influence, it \emph{is} that influence, and per-factor
-contributions sum to the score exactly. Against four established XAI
-principles: \emph{evidence} is the per-factor contribution record,
-traceable to the units behind it; \emph{meaningful} factors carry fixed
-names, not latent indices; \emph{explanation accuracy} is exact
-decomposition; and \emph{knowledge limits} are the refusal gate, the
-bootstrapped interval, and explicit naming of uncomputed factors.
-\label{sec:xai}
-
-Explanation must be \emph{binding}, not just displayed: a system is a
-black box if its breakdown could be deleted without changing any output.
-Of 333 scored products, 261 (78\%) had at least one factor dropped and
-renormalised, and only 72 scored on all six. \textbf{The refusal gate}
-names the failed gate when evidence is thin or fewer than $F_{\min}$
-factors are computable (Eq.~\ref{eq:refuse}); it fired for 7 of 340
-products. \textbf{Factor availability}: an uncomputable factor is dropped,
-never imputed. \textbf{The retrieval pre-filter} removes excluded
-evidence in code, asserted in the test suite. \textbf{Provenance}:
-general-knowledge text is always tagged apart from retrieved evidence.
-
-Interpretability also constrained design: unrestricted entropy
-weighting gave 44\% of the score to Evidence Sufficiency, reducing the
-Trust Score to a review counter, so $f_6$ is fixed by rubric; and
-Cross-Platform Agreement uses $\exp(-\bar d/D_0)$ because $1-\mathrm{JSD}$
-saturates near 1.0 for visibly disagreeing platforms. The sentiment
-models remain opaque, but their \emph{fusion} is auditable end to end.
-
-Two properties hold unconditionally, not only on the observed evaluation
-set: the Trust Score is always a number in $[0,100]$ however many factors
-are available, and Cross-Platform Agreement cannot be raised by
-manufacturing \emph{more} measured disagreement, only lowered.
-
-\begin{lemma}[Convexity under renormalisation]
-\label{lem:convex}
-For any subset $A \subseteq \{1,\ldots,6\}$ of available factors with
-weights $w_i \ge 0$ not all zero, the renormalised weighted average
-$\sum_{i\in A} w'_i f_i$, with $w'$ as in Eq.~\ref{eq:renorm}, is a convex
-combination of $\{f_i\}_{i\in A}$.
-\end{lemma}
-\begin{proof}[Proof sketch]
-Each case of Eq.~\ref{eq:renorm} gives nonnegative weights summing to 1:
-trivially for $6\notin A$; for $6\in A,\,A\neq\{6\}$,
-$w_6+(1-w_6)\sum_{i\in A\setminus\{6\}}w_i/\sum_{j\in A\setminus\{6\}}w_j =
-w_6+(1-w_6)=1$; for $A=\{6\}$ the single weight is 1. A nonnegative
-combination summing to 1 is convex by definition.
-\end{proof}
-
-\begin{theorem}[Boundedness under renormalisation]
-\label{thm:bounded}
-For any nonempty available factor subset $A$, the Trust Score
-$S = 100\cdot\sum_{i\in A} w'_i f_i$ of Eq.~\ref{eq:aggregate} satisfies
-$S \in [0,100]$.
-\end{theorem}
-\begin{proof}
-Each factor lies in $[0,1]$ by construction (Eqs.~\ref{eq:f1}--\ref{eq:f6},
-Section~\ref{sub:spec}). By Lemma~\ref{lem:convex}, $\sum_{i\in A} w'_i f_i$
-is a convex combination of values in $[0,1]$ and so itself lies in
-$[0,1]$; multiplying by 100 gives $S \in [0,100]$, independent of which
-factors are available or how many were dropped.
-\end{proof}
-
-\begin{theorem}[Monotonicity of Cross-Platform Agreement]
-\label{thm:f4mono}
-$f_4(\bar d) = \exp(-\bar d/D_0)$ is strictly decreasing in $\bar d$ for
-$D_0 > 0$; no increase in measured cross-platform disagreement can ever
-increase $f_4$.
-\end{theorem}
-\begin{proof}
-$df_4/d\bar d = -\exp(-\bar d/D_0)/D_0 < 0$ for all $\bar d \ge 0$ since
-$D_0=0.35>0$.
-\end{proof}
-
-Theorem~\ref{thm:bounded} is why sparse evidence is met by the refusal
-gate rather than a degenerate score, and Theorem~\ref{thm:f4mono} means
-a manipulator cannot raise $f_4$ by inducing more platform
-disagreement.
 
 \section{Experimental Evaluation}
 \label{sec:expeval}
 
-\subsection{Experimental setup, assumptions, and limitations}
-\label{sec:evalmethod}
-Success and failure criteria are fixed before a result is computed,
-annotator agreement is checked before any validity claim, and a
+\subsection{Setup}
+Success criteria were fixed before results were computed, and a
 difference is declared only when a paired bootstrap interval excludes
-zero. Every number is measured on the static evaluation set
-(Section~\ref{sub:data}), so results are reproducible. Human judgement is
-a blind 1--7 rating from three independently-verified annotators
-(Krippendorff's ordinal $\alpha=0.892$ \cite{krippendorff2004content}),
-not a gold label; $n$ varies by row because a
-product enters a correlation only when both quantities are defined. With
-58--60 products every interval is wide: the results show a moderate
-signal, not a precise effect size.
+zero. Human judgement is a blind 1--7 trustworthiness rating of 60
+products by three independent annotators (Krippendorff's ordinal
+$\alpha=0.892$); 58 were scored and 2 refused. Every correlation is
+Spearman's $\rho$ with a 2{,}000-resample percentile bootstrap interval.
 
-\subsection{Comparative analysis}
-\label{sub:baselines}
-Table~\ref{tab:e6} compares the Trust Score against three alternatives
-already available to a shopper: the average star rating, raw review
-count, and Evidence Sufficiency alone (the strongest single factor).
-Each comparison is a paired bootstrap on $\Delta\rho$, resampling
-products and scoring both approaches against the same resampled ratings,
-which is stricter than checking interval overlap. Against the star
-rating, $\Delta\rho=+0.414$, CI $[-0.001,+0.769]$: \textbf{no difference
-demonstrated}, though only barely. Against review count,
-$\Delta\rho=-0.193$, CI $[-0.460,+0.075]$: no difference. Against
-Evidence Sufficiency alone, $\Delta\rho=-0.291$, CI $[-0.535,-0.038]$:
-\textbf{the interval excludes zero}, so one of the composite's own
-inputs significantly beats it. This is the weakest result in this work
-and is reported as prominently as the others; the score's case rests on
-explainability and refusal (Section~\ref{sec:xai}), not on ranking
-accuracy.
+\subsection{Agreement with human judgement}
+\label{sec:results}
+Table~\ref{tab:human} compares the Trust Score with alternatives a
+shopper already has and with each factor alone. Paired bootstrap tests
+on $\Delta\rho$ give three results. Against the star rating,
+$\Delta\rho=+0.414$, CI $[-0.001,+0.769]$: no difference demonstrated,
+though only barely. Against review count, $\Delta\rho=-0.193$, CI
+$[-0.460,+0.075]$: no difference. Against Evidence Sufficiency alone,
+$\Delta\rho=-0.291$, CI $[-0.535,-0.038]$: one of the composite's own
+inputs significantly outperforms it. This is the weakest result of this
+work, and the score's case rests on its explanation and refusal
+behaviour rather than ranking accuracy.
 
-\begin{table}[htbp]
-\caption{Trust Score vs. three existing alternatives (own support, $n=48$--$58$)}
-\label{tab:e6}
-\begin{center}
+\begin{table}[t]
+\caption{Agreement with blind human ratings (Spearman $\rho$, 95\% CI)}
+\label{tab:human}
+\centering
 \footnotesize
-\renewcommand{\arraystretch}{0.9}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{0.92}
 \begin{tabular}{@{}lrrc@{}}
 \toprule
 \textbf{Approach} & $n$ & $\rho$ & \textbf{95\% CI} \\
 \midrule
-\textbf{Trust Score (ours)} & 58 & $\mathbf{+0.422}$ & $\mathbf{[+0.178,+0.619]}$ \\
+\textbf{Trust Score (ours)} & 58 & $\mathbf{+0.422}$ & $[+0.178,+0.619]$ \\
 Average star rating & 48 & $+0.169$ & $[-0.149,+0.478]$ \\
 Review count & 58 & $+0.615$ & $[+0.418,+0.772]$ \\
-Evidence Sufficiency alone & 58 & $+0.713$ & $[+0.558,+0.832]$ \\
-\bottomrule
-\end{tabular}
-\end{center}
-\footnotesize Each row uses the products for which that approach is
-defined; $n$ varies by row rather than a common subsample.
-\end{table}
-
-\subsection{Parameters}
-\label{sub:parameters}
-Table~\ref{tab:eightparams} brings seven
-headline parameters together in one place: sentiment accuracy and calibration error, ABSA accuracy
-on the SemEval-2014 laptop test set, the E26 electronics fake-review detector's AUC,
-inter-annotator agreement, the Trust Score's
-correlation with human judgement, and the weight-refit's out-of-fold
-correlation. Production Authenticity ($f_1$) uses no trained classifier:
-five label-free signals (near-duplicate text, rating--sentiment
-contradiction, templated language, arrival bursts, new accounts
-posting detail-free text) are checked per unit and the worst one sets
-its suspicion score. Against human labels on our own electronics
-reviews these signals score AUC 0.51, no better than chance
-(Section~\ref{sub:supp}). The lowest value, $\rho=0.422$, is
-still the main result.
-
-\begin{table}[htbp]
-\caption{Seven headline evaluation parameters}
-\label{tab:eightparams}
-\begin{center}
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lrl@{}}
-\toprule
-\textbf{Parameter} & \textbf{Value} & \textbf{95\% CI / note} \\
-\midrule
-Sentiment accuracy & 0.9402 & $n=17{,}466$ \\
-Sentiment ECE & 0.0117 & lower is better \\
-ABSA accuracy (SemEval-14 laptop) & 0.818 & mixed-polarity 0.680 \\
-Fake-review AUC, DeBERTa (electronics) & 0.994 & XGBoost 0.975 \\
-Inter-annotator agreement ($\alpha$) & 0.892 & floor 0.60 \\
-Trust Score vs.\ human judgement ($\rho$) & 0.422 & $[+0.178,+0.619]$ \\
-Weight-refit out-of-fold ($\rho$) & 0.762 & $[+0.635,+0.852]$ \\
-\bottomrule
-\end{tabular}
-\end{center}
-\end{table}
-
-\subsection{Ablation, significance testing, and retrieval safeguard}
-\label{sec:results}
-
-\textbf{Ablation.} Table~\ref{tab:perfactor} isolates each factor against
-human judgement. \label{sec:confound} Three exclude zero: Evidence
-Sufficiency and Temporal Consistency positively, \textbf{Authenticity
-negatively} ($\rho=-0.421$, $n=58$, $[-0.620,-0.183]$), now on full
-58/58 coverage, a confirmed finding, not a small-sample artefact.
-Reviewer Credibility trends negative without excluding zero
-($-0.227$, $[-0.485,+0.064]$), near-flat by construction
-(Section~\ref{sec:limits}). Equal-weighting every available factor
-reaches $\rho=+0.484$ ($n=58$), above the composite ($+0.422$) but
-overlapping Evidence Sufficiency alone's interval. Cross-Platform
-Agreement's baseline correction shifts median $f_4$ from $0.684$ to
-$0.895$ while preserving rank order ($\rho=0.98$), a real calibration
-effect despite no measured link to human judgement here.
-
-\begin{table}[htbp]
-\caption{Per-factor validity against human judgement}
-\label{tab:perfactor}
-\begin{center}
-\footnotesize
-\renewcommand{\arraystretch}{0.85}
-\begin{tabular}{@{}lrrc@{}}
-\toprule
-\textbf{Factor} & $n$ & $\rho$ & \textbf{95\% CI} \\
+Equal factor weights & 58 & $+0.484$ & $[+0.261,+0.655]$ \\
+Refitted weights (out-of-fold) & 58 & $+0.762$ & $[+0.635,+0.852]$ \\
 \midrule
 $f_6$ Evidence Sufficiency & 58 & $+0.713$ & $[+0.558,+0.832]$ \\
 $f_5$ Temporal Consistency & 58 & $+0.476$ & $[+0.244,+0.671]$ \\
@@ -844,240 +463,149 @@ $f_2$ Reviewer Credibility & 58 & $-0.227$ & $[-0.485,+0.064]$ \\
 $f_1$ Authenticity & 58 & $-0.421$ & $[-0.620,-0.183]$ \\
 \bottomrule
 \end{tabular}
-\end{center}
 \end{table}
 
-\textbf{Statistical significance.} One pre-registered test, an
-exhaustive grid search over the weight simplex (Eq.~\ref{eq:gridobj};
-1{,}001 allocations at step $0.05$, floor $0.10$), asks whether the
-shipped weights are optimal. Its baseline is the current weights over
-the five factors it fits ($f_3$ excluded): $\rho=+0.477$,
-$[+0.257,+0.653]$. The refit reaches $\rho=+0.762$, $[+0.635,+0.852]$,
-out-of-fold, concentrating weight on $f_6$ (every fold picks the same
-grid point, so the in-sample and out-of-fold values coincide). A paired
-bootstrap on $\Delta\rho$ confirms the gain ($+0.286$, CI
-$[+0.124,+0.473]$). A second pre-registered paired test asks whether the
-refit beats $f_6$ alone: $\Delta\rho=+0.049$, CI $[-0.030,+0.147]$,
-\textbf{including zero}. The refit therefore approaches $f_6$'s own
-performance rather than adding information beyond it, and it is not
-deployed: concentrating weight on $f_6$ is the review-counter degeneracy
-Section~\ref{sec:xai}'s constraints were built to prevent.
+\textbf{Per-factor results.} Evidence Sufficiency and Temporal
+Consistency agree with humans; Authenticity agrees \emph{negatively}
+($\rho=-0.421$, interval below zero). Reviewer Credibility trends
+negative and is nearly flat by construction. Cross-Platform Agreement
+shows no measured link, and applying the newly measured Reddit baselines
+does not change that ($\Delta\rho=-0.018$, CI $[-0.20,+0.17]$, $n=41$).
+A redesigned credibility estimator moves $f_2$'s correlation from
+$-0.227$ to $+0.084$ (paired $\Delta=+0.31$, CI $[+0.08,+0.55]$) but
+leaves the Trust Score almost unchanged ($0.422\to0.424$).
 
-\textbf{Retrieval safeguard.} \label{sub:rag} The evidence assistant's
-hard pre-filter excludes 3{,}740 of 72{,}720 units (5.1\%); with it on, 0
-of 6{,}496 questions let an excluded unit into an answer, vs.\ 7.3\% with
-it off. The unfitted 0.05 abstention floor trades a 1.1\%
-false-abstention rate for 34.6\% correct abstention on unanswerable
-questions.
+\textbf{Weight refit.} A pre-registered exhaustive grid search over the
+simplex of five weights (1{,}001 allocations, step 0.05, floor 0.10,
+leave-one-out) reaches $\rho=+0.762$ out-of-fold, against $+0.477$ for
+the current weights on the same five factors (paired
+$\Delta\rho=+0.286$, CI $[+0.124,+0.473]$). It does so by concentrating
+weight on $f_6$, and it does not beat $f_6$ alone ($\Delta\rho=+0.049$,
+CI $[-0.030,+0.147]$), so it is not deployed.
 
-\subsection{Pre-registered model upgrades}
+\subsection{Fake-review detection on electronics}
 \label{sub:supp}
-A second, 90-product human-rating study (E19) was frozen before
-annotation and forbids any weight, threshold or factor change until it
-is analysed. Every upgrade below is therefore opt-in or display-only;
-every Trust Score number in this paper comes from the unchanged v1
-pipeline.
+Because our corpus is electronics, this test was pre-registered on
+electronics only. DeBERTa-v3-small \cite{he2023debertav3} and an XGBoost
+detector \cite{chen2016xgboost} on stylometric and TF--IDF features were
+trained on the same 4{,}002 machine-generated and original Amazon reviews
+from nine non-electronics categories of the Salminen corpus
+\cite{salminen2022fake}, calibrated on 698 more, and tested on all 3{,}988
+unseen Electronics reviews (Part A). Part B scores 100 units from our own
+corpus that three annotators labelled blind for ``reads like real use''
+(pairwise agreement 90.7\%; 37 judged not). All three hypotheses hold
+(Table~\ref{tab:detect}): DeBERTa beats XGBoost ($\Delta$AUC $=+0.019$, CI
+$[+0.016,+0.023]$), clears the pre-set AUC bar of 0.80, and agrees with
+the human majority better than chance (AUC 0.644, CI $[0.536,0.749]$).
+The shipped heuristic signals score 0.515, no better than chance, which
+explains Authenticity's negative correlation in Table~\ref{tab:human}.
 
-\textbf{Fake-review detection on electronics (E26).} Earlier tests used
-Ott's hotel reviews \cite{ott2011deceptive}, a domain our corpus does
-not share, so a hash-locked pre-registration moved the test to
-electronics. DeBERTa-v3-small \cite{he2023debertav3} and a feature-based
-XGBoost detector \cite{chen2016xgboost} were trained on the same 4{,}002
-reviews from 9 non-electronics categories of the Salminen corpus
-\cite{salminen2022fake} (machine-generated vs.\ original), calibrated by isotonic regression
-\cite{zadrozny2002}, and tested on
-all 3{,}988 unseen Electronics reviews (Part A), then on 100 units of our
-own corpus that three humans labelled blind for ``reads like real use''
-(Part B; agreement 90.7\%). All three hypotheses hold
-(Table~\ref{tab:e26}): DeBERTa beats XGBoost ($\Delta$AUC $+0.019$, CI
-$[+0.016,+0.023]$), clears the 0.80 bar, and beats chance against the
-humans (AUC 0.644, CI $[0.536,0.749]$), where the shipped heuristics
-score 0.515. It is the only detector with evidence on our own text, but
-the effect is modest and $f_1$ stays unchanged until E19 has run.
-
-\begin{table}[htbp]
-\caption{E26: fake-review detection on electronics (AUC, 95\% CI)}
-\label{tab:e26}
-\begin{center}
+\begin{table}[t]
+\caption{Fake-review detection on electronics (AUC)}
+\label{tab:detect}
+\centering
 \footnotesize
 \setlength{\tabcolsep}{3pt}
-\renewcommand{\arraystretch}{0.9}
+\renewcommand{\arraystretch}{0.92}
 \begin{tabular}{@{}lccc@{}}
 \toprule
 & \multicolumn{2}{c}{\textbf{A: Electronics} (3{,}988)} & \textbf{B: ours} (100) \\
-\textbf{Detector} & \textbf{AUC} & \textbf{Acc.} & \textbf{AUC} \\
+\textbf{Detector} & \textbf{AUC} & \textbf{Acc.} & \textbf{AUC [95\% CI]} \\
 \midrule
 \textbf{DeBERTa-v3-small} & $\mathbf{0.994}$ & $\mathbf{96.2\%}$ & $\mathbf{0.644}$ [0.54, 0.75] \\
 XGBoost & $0.975$ & $92.3\%$ & $0.612$ [0.52, 0.71] \\
-Shipped heuristics ($f_1$) & -- & -- & $0.515$ [0.47, 0.57] \\
+Heuristic signals (shipped) & -- & -- & $0.515$ [0.47, 0.57] \\
 \bottomrule
 \end{tabular}
-\end{center}
 \end{table}
 
-\textbf{Aspect sentiment (E22).} On the 638 SemEval-2014 laptop test
-aspects, DeBERTa-v3 reaches 81.8\% against 78.4\% for the clause-level
-baseline (McNemar $p=0.078$, not significant). On the 100 sentences with
-opposite sentiment toward different aspects, it reaches 68\% against 51\%
-($p=0.016$), which is why it replaced the baseline.
+\subsection{Component and safeguard results}
+Sentence sentiment reaches 94.0\% accuracy on 17{,}466 units with
+star-derived labels, with expected calibration error 0.0117. Aspect
+sentiment reaches 81.8\% on the 638 SemEval-2014 laptop test aspects
+\cite{pontiki2014semeval} (78.4\% for a clause-level baseline, McNemar
+$p=0.078$), and 68\% against 51\% on sentences with opposite sentiment
+toward different aspects ($p=0.016$). The assistant's pre-filter removes
+3{,}740 of 72{,}720 units (5.1\%): with it, 0 of 6{,}496 questions let an
+excluded unit into an answer, against 7.3\% without it. Its abstention
+threshold wrongly abstains on 1.1\% of answerable questions and correctly
+abstains on 34.6\% of unanswerable ones.
 
-\textbf{Reviewer Credibility v2 (E21).} A redesigned $f_2$ moves its
-correlation with human judgement from $-0.227$ to $+0.084$ (paired
-$\Delta=+0.31$, CI $[+0.08,+0.55]$); the Trust Score barely moves
-($0.422\to0.424$), so v2 stays opt-in until E19 has run.
+\subsection{Discussion}
+Three findings explain why the composite trails Evidence Sufficiency.
+First, human raters strongly reward the amount of credible evidence,
+which $f_6$ and review count measure directly. Second, Authenticity's
+heuristic signals are no better than chance on our own reviews
+(Table~\ref{tab:detect}) and correlate negatively with human judgement,
+so their weight pulls the composite down. Third, Reviewer Credibility
+varies too little across products to add information. The refit's gain
+comes almost entirely from shifting weight toward $f_6$, which would turn
+the score into a review counter. The per-factor breakdown is what makes
+these failures visible: a single model fitted to the same ratings could
+match $f_6$'s correlation while hiding that two of its inputs are wrong. The
+results therefore point to fixing individual factors, starting with
+Authenticity, rather than re-weighting them.
 
-\textbf{Reddit baseline for $f_4$ (E27).} Using the method behind the
-shipped offsets (it re-measures Amazon--YouTube as $0.094$ against the
-shipped $0.0938$), Reddit's platform gap is large: Amazon--Reddit $0.227$
-(Amazon 77.7\% positive vs.\ Reddit 52.5\%, 30 matched products) and
-Reddit--YouTube $0.134$. Applying it in a what-if raises median $f_4$
-from $0.77$ to $0.88$ but does not improve $f_4$'s agreement with human
-judgement ($\Delta\rho=-0.018$, CI $[-0.20,+0.17]$, $n=41$), nor the Trust
-Score's ($\Delta\rho=+0.043$, CI $[-0.08,+0.19]$). The missing correction
-is therefore not why $f_4$ shows no link.
+\section{Conclusion}
+\label{sec:concl}
+TRF AI reports review credibility as an interval-scored, six-factor
+Trust Score with an exact breakdown and an explicit refusal, built on a
+live multi-source pipeline and a calibrated cross-platform disagreement
+signal. Against blind human judgement the score shows a moderate positive
+correlation ($\rho=0.422$, interval above zero), but it does not yet
+beat the star rating, and Evidence Sufficiency alone significantly
+outperforms it. On electronics reviews, a fine-tuned DeBERTa-v3 detector
+outperforms XGBoost and is the only detector that agrees with human
+judgement on our own reviews better than chance.
 
-\textbf{Multilingual and semantic extensions.} The English sentiment
-model labels every Hindi or Hinglish review ``neutral''; XLM-R labelled
-6 of 6 correctly, but stays off by default because sentiment feeds
-$f_4$. The retrieval similarity bar (0.25), fixed on 18 hand-labelled
-pairs, gave 4/4 precision and 4/8 recall on 14 held-out pairs.
+\textbf{Limitations.} The validation rests on 58 products and three
+annotators, so intervals are wide. Cross-Platform Agreement shows no
+measured link with human judgement. Reviewer Credibility is narrow by
+construction, Evidence Sufficiency saturates for over half the corpus,
+sentiment labels are star-derived rather than gold, and the detector's
+training fakes are machine-generated.
 
-\section{Conclusion and Future Enhancement}
-Our research presented TRF AI, a cross-platform, explainable review
-trust-assessment system that reports credibility as an interval-scored,
-six-factor-explained Trust Score instead of a bare average, built on
-an incentive-aware, multi-source evidence pipeline and a calibrated
-cross-platform-disagreement signal, validated on a static
-340-product evaluation set (Section~\ref{sub:data}).
+\textbf{Future work.} First, a 90-product held-out replication, frozen
+before annotation, will decide whether the refitted weights, the
+redesigned credibility estimator and the DeBERTa detector are adopted.
+Second, Authenticity will be rebuilt around a detector validated on a
+larger human-labelled electronics set. Third, Cross-Platform Agreement
+will be validated with the Reddit baselines applied, or retired.
 
-Section~\ref{sec:expeval}'s experimental evaluation is this paper's
-central empirical contribution. Component-level validation, independent
-of this project's own annotators, is reported for sentiment
-classification (against star-derived weak labels) and aspect-based
-sentiment (against the official SemEval-2014 laptop test set), Table~\ref{tab:eightparams}.
-An independently-verified, mechanically audited 60-product
-human-validation study, following the retraction and full repeat of
-an earlier attempt whose annotator independence could not be
-established, finds a positive correlation between the composite
-score and blind human trustworthiness judgement ($\rho=+0.422$,
-excluding zero), and a pre-registered, out-of-fold weight-refit test
-shows the shipped factor weights are improvable, though not
-distinguishable from simply using Evidence Sufficiency alone
-(Section~\ref{sec:results}). Two of the six factors currently pull the
-score away from human judgement (Table~\ref{tab:perfactor}), and a
-paired bootstrap on the same 58 products finds Evidence Sufficiency
-alone \emph{significantly outperforms} the six-factor composite that
-contains it ($\Delta\rho=-0.291$, 95\% CI $[-0.535,-0.038]$,
-Table~\ref{tab:e6}), this paper's most important negative result.
-Whether the score beats the raw star rating is still open:
-that interval only barely contains zero ($\Delta\rho=+0.414$, CI
-$[-0.001,+0.769]$). Pre-registered component upgrades
-(Section~\ref{sub:supp}) show that a fine-tuned DeBERTa-v3 detector
-beats an XGBoost baseline on electronics ($\Delta$AUC CI
-$[+0.016,+0.023]$) and is the only detector that agrees with human
-labels on our own reviews better than chance, and that a redesigned Reviewer
-Credibility factor fixes its wrong-sign correlation. Both are held back
-from the score until the frozen held-out study is analysed. Product
-quality is reported separately by a fact-checked Product Verdict that
-cannot score claims no second source supports.
-
-\subsection*{Limitations}
-\label{sec:limits}
-This work rests on 58--60 products and three annotators, so intervals
-are wide and the star-rating comparison remains undecided. Cross-Platform
-Agreement shows no measured association with human judgement
-($\rho=+0.043$), and adding the measured Reddit baseline does not change
-that (E27).
-Reviewer Credibility is bounded to roughly $[0.28,0.72]$ by construction,
-and Evidence Sufficiency saturates for over half the corpus, both
-narrower than their names suggest. Labels are star-derived, not gold,
-and within the 60-product human-validation set (unlike the 340-product
-full set, where it fired 7 times) the gate fired only twice, too few to
-test whether it agrees with human judgement about thin evidence. The
-Product Verdict has not yet been validated: the pre-registered Product
-Score test (E24) was written for the earlier fixed-weight formula, so
-it no longer describes the shipped verdict, and a new pre-registration
-is needed. E26's training fakes are machine-generated and its human
-check has only 100 units, and the multilingual, semantic-retrieval and sarcasm checks use small smoke sets
-(4 to 18 items). Larger,
-re-annotated replication is the priority.
-
-\subsection*{Future enhancement}
-Six items follow from the results above, in the order the evidence
-argues for them.
-
-\begin{enumerate}
-\item \textbf{Run the frozen held-out study (E19)} on its 90 products,
-  then decide on Reviewer Credibility v2 and the refit weights, which
-  wait on it.
-\item \textbf{Fix Authenticity}: decouple it from evidence volume, apply
-  the label-free threshold fits measured in E20, and consider the
-  E26 DeBERTa detector on a larger human-labelled electronics set.
-\item \textbf{Pre-register and run a Product Verdict validation}
-  against expert ratings.
-\item \textbf{Validate or retire Cross-Platform Agreement}, computable
-  for only a minority of products at this sample size.
-\item \textbf{Replicate at a larger sample}: 58 products and three
-  annotators keep every interval too wide to settle the star-rating
-  comparison.
-\item \textbf{Rescore with transcripts included}, covering the
-  remaining 381 of 452 known review videos.
-\end{enumerate}
-
-\section*{Ethics and Data Availability}
-Product ratings were collected blind with a written rubric, and no
-personal data about the annotators were recorded. Only publicly visible
-reviews and comments were collected, at low request rates and for
+\section*{Data Availability and Ethics}
+Only publicly visible reviews and comments were collected, for
 non-commercial research; author identifiers are stored only as one-way
-hashes, and no review text is redistributed. The public benchmarks used
-(SemEval-2014, Salminen et al., Ott et al.) are cited where used. Code,
-pre-registration documents and aggregate evaluation outputs are
-available from the corresponding author on reasonable request.
+hashes, and no review text is redistributed. Annotators rated products
+blind with a written rubric, and no personal data about them were
+recorded. Code and aggregate evaluation outputs are available from the
+corresponding author on reasonable request.
 
 \section*{Acknowledgment}
 The authors thank their project guide, Mr. Goutham Elumalai, and the
 Department of Information Technology, G H Raisoni College of Engineering
 and Management, Pune, for their guidance and support.
 
+\IEEEtriggeratref{14}
 \begin{thebibliography}{00}
 \footnotesize
-\bibitem{xu2023opinionspam} Y. Xu, H. Liu, J. Ge, X. Zhang, J. Hu, Y. Wu, H. Lv, H. Shi, and W. Zhou, ``Mining weak relations between reviews for opinion spam detection,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 31, pp. 152--162, 2023, doi: 10.1109/TASLP.2022.3221008.
-\bibitem{loru2026coordinated} E. Loru, N. Di Marco, M. Cinelli, and W. Quattrociocchi, ``A compression-based approach to detecting automated and coordinated behavior on social media,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 20, no. 2, Art. 24, Feb. 2026, doi: 10.1145/3778356.
 \bibitem{jindal2008opinion} N. Jindal and B. Liu, ``Opinion spam and analysis,'' in \textit{Proc. Int. Conf. Web Search Data Mining (WSDM)}, 2008, pp. 219--230, doi: 10.1145/1341531.1341560.
+\bibitem{loru2026coordinated} E. Loru, N. Di Marco, M. Cinelli, and W. Quattrociocchi, ``A compression-based approach to detecting automated and coordinated behavior on social media,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 20, no. 2, Art. 24, Feb. 2026, doi: 10.1145/3778356.
+\bibitem{ott2011deceptive} M. Ott, Y. Choi, C. Cardie, and J. T. Hancock, ``Finding deceptive opinion spam by any stretch of the imagination,'' in \textit{Proc. 49th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2011, pp. 309--319.
+\bibitem{xu2023opinionspam} Y. Xu, H. Liu, J. Ge, X. Zhang, J. Hu, Y. Wu, H. Lv, H. Shi, and W. Zhou, ``Mining weak relations between reviews for opinion spam detection,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 31, pp. 152--162, 2023, doi: 10.1109/TASLP.2022.3221008.
 \bibitem{tao2026cudrt} Z. Tao, Y. Chen, D. Xi, Z. Li, and W. Xu, ``Toward reliable detection of LLM-generated texts: A comprehensive evaluation framework with CUDRT,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 17, no. 2, Art. 28, Apr. 2026, doi: 10.1145/3779427.
 \bibitem{boutadjine2025humanvsmachine} A. Boutadjine, F. Harrag, and K. Shaalan, ``Human vs. machine: A comparative study on the detection of AI-generated content,'' \textit{ACM Trans. Asian Low-Resour. Lang. Inf. Process.}, vol. 24, no. 2, Art. 12, Feb. 2025, doi: 10.1145/3708889.
-\bibitem{aljarrah2023absa} I. Al-Jarrah, A. M. Mustafa, and H. Najadat, ``Aspect-based sentiment analysis for Arabic food delivery reviews,'' \textit{ACM Trans. Asian Low-Resour. Lang. Inf. Process.}, vol. 22, no. 7, Art. 200, Jul. 2023, doi: 10.1145/3605146.
-\bibitem{xu2022triplet} K. Xu, F. Li, D. Xie, and D. Ji, ``Revisiting aspect-sentiment-opinion triplet extraction: Detailed analyses towards a simple and effective span-based model,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 30, pp. 2918--2927, 2022, doi: 10.1109/TASLP.2022.3202122.
-\bibitem{cheng2026ragsurvey} M. Cheng, Y. Luo, J. Ouyang, Q. Liu, H. Liu, L. Li, S. Yu, B. Zhang, J. Cao, J. Ma, D. Wang, and E. Chen, ``A survey on knowledge-oriented retrieval-augmented generation,'' \textit{ACM Trans. Inf. Syst.}, Aug. 2026, doi: 10.1145/3833415.
-\bibitem{huang2026multihoprag} Y. Huang, L. Yang, X.-H. Yang, and X. Xu, ``Retrieval-augmented generation for multi-hop question answering based on structured planning,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 20, no. 3, Art. 44, Apr. 2026, doi: 10.1145/3789506.
-\bibitem{xie2018reputation} H. Xie, R. T. B. Ma, and J. C. S. Lui, ``Enhancing reputation via price discounts in e-commerce systems: A data-driven approach,'' \textit{ACM Trans. Knowl. Discov. Data}, vol. 12, no. 3, Art. 26, Jun. 2018, doi: 10.1145/3154417.
-\bibitem{choudhary2024multimodalcred} M. Choudhary, S. S. Chouhan, and S. S. Rathore, ``Beyond text: Multimodal credibility assessment approaches for online user-generated content,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 15, no. 5, Art. 92, Oct. 2024, doi: 10.1145/3673236.
-\bibitem{geifman2017selective} Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 30, 2017, pp. 4878--4887.
-\bibitem{ott2011deceptive} M. Ott, Y. Choi, C. Cardie, and J. T. Hancock, ``Finding deceptive opinion spam by any stretch of the imagination,'' in \textit{Proc. 49th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2011, pp. 309--319.
-\bibitem{mukherjee2013yelp} A. Mukherjee, V. Venkataraman, B. Liu, and N. Glance, ``What Yelp fake review filter might be doing?'' in \textit{Proc. Int. AAAI Conf. Web Social Media (ICWSM)}, vol. 7, no. 1, 2013, pp. 409--418, doi: 10.1609/icwsm.v7i1.14389.
-\bibitem{rayana2015collective} S. Rayana and L. Akoglu, ``Collective opinion spam detection: Bridging review networks and metadata,'' in \textit{Proc. 21st ACM SIGKDD Int. Conf. Knowl. Discov. Data Mining}, 2015, pp. 985--994, doi: 10.1145/2783258.2783370.
-\bibitem{qiu2025anomaly} C. Qiu, M. Kloft, S. Mandt, and M. Rudolph, ``Self-supervised anomaly detection with neural transformations,'' \textit{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 47, no. 3, pp. 2170--2185, Mar. 2025, doi: 10.1109/TPAMI.2024.3519543.
-\bibitem{rostam2025plmsurvey} Z. R. K. Rostam and G. Kert\'{e}sz, ``Advances in pre-trained language models for domain-specific text classification: A systematic review,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 16, no. 6, Art. 124, Dec. 2025, doi: 10.1145/3763002.
-\bibitem{greco2025conceptdrift} S. Greco, B. Vacchetti, D. Apiletti, and T. Cerquitelli, ``Unsupervised concept drift detection from deep learning representations in real-time,'' \textit{IEEE Trans. Knowl. Data Eng.}, vol. 37, no. 10, pp. 6232--6245, Oct. 2025, doi: 10.1109/TKDE.2025.3593123.
 \bibitem{pontiki2014semeval} M. Pontiki, D. Galanis, J. Pavlopoulos, H. Papageorgiou, I. Androutsopoulos, and S. Manandhar, ``SemEval-2014 Task 4: Aspect based sentiment analysis,'' in \textit{Proc. 8th Int. Workshop Semantic Eval. (SemEval)}, 2014, pp. 27--35, doi: 10.3115/v1/S14-2004.
+\bibitem{lewis2020rag} P. Lewis \textit{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 33, 2020, pp. 9459--9474.
+\bibitem{choudhary2024multimodalcred} M. Choudhary, S. S. Chouhan, and S. S. Rathore, ``Beyond text: Multimodal credibility assessment approaches for online user-generated content,'' \textit{ACM Trans. Intell. Syst. Technol.}, vol. 15, no. 5, Art. 92, Oct. 2024, doi: 10.1145/3673236.
+\bibitem{salminen2022fake} J. Salminen, C. Kandpal, A. M. Kamel, S.-G. Jung, and B. J. Jansen, ``Creating and detecting fake reviews of online products,'' \textit{J. Retailing Consum. Serv.}, vol. 64, Art. 102771, 2022, doi: 10.1016/j.jretconser.2021.102771.
 \bibitem{jiang2024crossdomainabsa} X. Jiang, R. Bai, Z. Wang, and G. Zhou, ``Cross-domain aspect-based sentiment classification with tripartite graph modeling,'' \textit{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol. 32, pp. 1623--1635, 2024, doi: 10.1109/TASLP.2024.3365975.
+\bibitem{he2023debertav3} P. He, J. Gao, and W. Chen, ``DeBERTaV3: Improving DeBERTa using ELECTRA-style pre-training with gradient-disentangled embedding sharing,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2023.
+\bibitem{loureiro2022timelms} D. Loureiro, F. Barbieri, L. Neves, L. Espinosa Anke, and J. Camacho-Collados, ``TimeLMs: Diachronic language models from Twitter,'' in \textit{Proc. 60th Annu. Meeting Assoc. Comput. Linguistics: Syst. Demonstrations}, 2022, pp. 251--260, doi: 10.18653/v1/2022.acl-demo.25.
 \bibitem{mohseni2021xaisurvey} S. Mohseni, N. Zarei, and E. D. Ragan, ``A multidisciplinary survey and framework for design and evaluation of explainable AI systems,'' \textit{ACM Trans. Interact. Intell. Syst.}, vol. 11, no. 3--4, Art. 24, Dec. 2021, doi: 10.1145/3387166.
 \bibitem{guo2017calibration} C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, ``On calibration of modern neural networks,'' in \textit{Proc. 34th Int. Conf. Mach. Learn. (ICML)}, 2017, pp. 1321--1330.
-\bibitem{liu2026decoy} J. Liu and J. He, ``The decoy dilemma in online medical information evaluation: A comparative study of credibility assessments by LLM and human judges,'' \textit{ACM Trans. Interact. Intell. Syst.}, Jun. 2026, doi: 10.1145/3820166.
-\bibitem{lewis2020rag} P. Lewis \textit{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 33, 2020, pp. 9459--9474.
+\bibitem{cheng2026ragsurvey} M. Cheng, Y. Luo, J. Ouyang, Q. Liu, H. Liu, L. Li, S. Yu, B. Zhang, J. Cao, J. Ma, D. Wang, and E. Chen, ``A survey on knowledge-oriented retrieval-augmented generation,'' \textit{ACM Trans. Inf. Syst.}, Aug. 2026, doi: 10.1145/3833415.
 \bibitem{endres2003metric} D. M. Endres and J. E. Schindelin, ``A new metric for probability distributions,'' \textit{IEEE Trans. Inf. Theory}, vol. 49, no. 7, pp. 1858--1860, Jul. 2003, doi: 10.1109/TIT.2003.813506.
-\bibitem{kish1965survey} L. Kish, \textit{Survey Sampling}. New York, NY, USA: Wiley, 1965.
-\bibitem{goh2008burstiness} K.-I. Goh and A.-L. Barab\'{a}si, ``Burstiness and memory in complex systems,'' \textit{EPL}, vol. 81, no. 4, Art. 48002, 2008, doi: 10.1209/0295-5075/81/48002.
-\bibitem{kim2016burstiness} E.-K. Kim and H.-H. Jo, ``Measuring burstiness for finite event sequences,'' \textit{Phys. Rev. E}, vol. 94, no. 3, Art. 032311, 2016, doi: 10.1103/PhysRevE.94.032311.
-\bibitem{zou2006entropy} Z. Zou, Y. Yun, and J. Sun, ``Entropy method for determination of weight of evaluating indicators in fuzzy synthetic evaluation for water quality assessment,'' \textit{J. Environ. Sci.}, vol. 18, no. 5, pp. 1020--1023, 2006, doi: 10.1016/S1001-0742(06)60032-6.
-\bibitem{efron1993bootstrap} B. Efron and R. J. Tibshirani, \textit{An Introduction to the Bootstrap}. New York, NY, USA: Chapman \& Hall, 1993.
-\bibitem{loureiro2022timelms} D. Loureiro, F. Barbieri, L. Neves, L. Espinosa Anke, and J. Camacho-Collados, ``TimeLMs: Diachronic language models from Twitter,'' in \textit{Proc. 60th Annu. Meeting Assoc. Comput. Linguistics: Syst. Demonstrations}, 2022, pp. 251--260, doi: 10.18653/v1/2022.acl-demo.25.
-\bibitem{dawid1979} A. P. Dawid and A. M. Skene, ``Maximum likelihood estimation of observer error-rates using the EM algorithm,'' \textit{J. R. Stat. Soc. Ser. C (Appl. Stat.)}, vol. 28, no. 1, pp. 20--28, 1979, doi: 10.2307/2346806.
-\bibitem{krippendorff2004content} K. Krippendorff, \textit{Content Analysis: An Introduction to Its Methodology}, 2nd ed. Thousand Oaks, CA, USA: Sage, 2004.
-\bibitem{he2023debertav3} P. He, J. Gao, and W. Chen, ``DeBERTaV3: Improving DeBERTa using ELECTRA-style pre-training with gradient-disentangled embedding sharing,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2023.
 \bibitem{chen2016xgboost} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discov. Data Mining}, 2016, pp. 785--794, doi: 10.1145/2939672.2939785.
-\bibitem{salminen2022fake} J. Salminen, C. Kandpal, A. M. Kamel, S.-G. Jung, and B. J. Jansen, ``Creating and detecting fake reviews of online products,'' \textit{J. Retailing Consum. Serv.}, vol. 64, Art. 102771, 2022, doi: 10.1016/j.jretconser.2021.102771.
-\bibitem{zadrozny2002} B. Zadrozny and C. Elkan, ``Transforming classifier scores into accurate multiclass probability estimates,'' in \textit{Proc. 8th ACM SIGKDD Int. Conf. Knowl. Discov. Data Mining}, 2002, pp. 694--699, doi: 10.1145/775047.775151.
 \end{thebibliography}
 
 \end{document}
