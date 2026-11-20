@@ -40,47 +40,46 @@ for Cross-Platform Review Evidence}
 A star rating tells a shopper what reviewers said, not whether to
 believe them. Earlier work scores one review or one text
 at a time; none weighs all of a product's cross-platform evidence,
-reports its uncertainty, or holds back when evidence is thin. We define \emph{product-level evidence trust
-assessment} as returning either a 0--100 score with a 95\% confidence
-interval and an exact breakdown over six named factors, or a refusal
-that gives its reason. Our system, Truthified AI (TRF AI), does this over
-live Amazon, Reddit and YouTube evidence, with a Cross-Platform Agreement
-factor corrected for each platform's usual tone. We tested it on a fixed
-set of 340 products, with blind ratings from three annotators
-(Krippendorff's $\alpha=0.892$). The score, frozen before any rating was collected,
-reached Spearman $\rho=0.422$ with human trust; the star rating managed
-$0.169$. The breakdown also showed where the score went wrong: unrelated
-Reddit threads were counted as evidence, and evidence volume carried only
-12\% of the weight. Filtering off-topic evidence (calibrated without
-human labels) and making sufficiency a gate raised agreement on the same
-products to $\rho=0.784$, significantly above the
-original score, the star rating and review count. We treat this revision
-as exploratory; its held-out test is pre-registered. On 75 unrated
-products whose evidence we tampered with, the revised score stayed put
-when an off-topic thread was injected and dropped when evidence was
-removed, unlike the original; a patient campaign of generic verified
-reviews still pushed both up. In a separate pre-registered
-test, a fake-review detector with a benchmark AUC of 0.994 reached only
-0.644 on human-labelled real reviews.
+reports its uncertainty, or holds back when evidence is thin. We assess
+how much product-related evidence can be trusted with a system that gives
+each product a score from 0 to 100, along with a 95\% confidence interval
+and a breakdown across six named factors. If the system cannot provide a
+score, it explains why. Our tool, Truthified AI (TRF AI), collects and
+analyses live evidence from Amazon, Reddit and YouTube, adjusting for
+each platform's typical tone. We tested this method on a fixed set of 340
+products; three independent annotators rated 60 of them blindly and
+agreed strongly (Krippendorff's $\alpha=0.892$). The score, set before any ratings were collected, showed a moderate correlation with human trust (Spearman $\rho=0.422$), while the star
+rating reached only $\rho=0.169$. The breakdown helped us find issues: unrelated Reddit threads sometimes influenced the score, and the
+amount of evidence carried only 12\% of the weight. Filtering out
+unrelated evidence (without human labels) and making the amount of
+relevant evidence a gate raised agreement to $\rho=0.784$, significantly above the original score, the
+star rating and review count. We consider this improvement exploratory
+and have pre-registered a held-out test to confirm it. When we manipulated the evidence of 75 unrated products, the revised system was stable when irrelevant
+information was added and dropped when real evidence was removed, unlike the original; however, both could still be pushed up by a steady
+flow of generic, verified reviews. In a separate pre-registered test, a
+fake-review detector that performed very well on a benchmark
+(AUC~$=0.994$) did much worse (AUC~$=0.644$) on reviews labelled by humans.
 \end{abstract}
 
 \begin{IEEEkeywords}
 Online review credibility, explainable AI, uncertainty quantification,
-selective prediction, fake review detection, multi-source evidence fusion
+selective prediction, fake review detection, combining evidence from
+multiple sources
 \end{IEEEkeywords}
 
 \section{Introduction}
 \label{sec:intro}
 
-Fake and incentivised reviews are an established market: firms buy them
-\cite{he2022market}, restaurants under competitive pressure commit more
-review fraud \cite{luca2016fake}, and manipulation shows up as systematic
-differences between sites with different posting rules
-\cite{mayzlin2014promotional}. Yet a shopper still sees one number, the
-average star rating, which says \emph{what reviewers said} but not
-\emph{whether they should be believed}. Two products rated 4.6 can rest
-on hundreds of specific, independent reviews or on a coordinated burst
-\cite{loru2026coordinated}.
+Fake and incentivised reviews are a well-established market. Firms will
+buy them \cite{he2022market}, restaurants under competitive pressure are
+more likely to engage in review fraud \cite{luca2016fake}, and
+manipulation can be seen in systematic differences between sites with
+different posting rules \cite{mayzlin2014promotional}. The consumer still
+sees just one figure, though: the average star rating, which tells you
+what the reviewers said but gives no indication of whether you should
+believe them. Two products can both be rated 4.6, yet one may rest on
+hundreds of individual, discrete reviews and the other on a coordinated
+wave \cite{loru2026coordinated}.
 
 Prior work attacks parts of this problem. Opinion-spam detectors label
 individual reviews or reviewers
@@ -148,17 +147,17 @@ review, text or account; none judges a product's evidence as a whole.
 \cite{pontiki2014semeval}, extracts per-attribute sentiment; recent work
 covers few-shot \cite{hosseini2022fewshot}, triplet extraction
 \cite{xu2021span} and cross-domain transfer \cite{jiang2024crossdomainabsa}
-(survey: \cite{zhang2023absasurvey}). ABSA stops at extraction and is not
-tied to credibility.
+(survey: \cite{zhang2023absasurvey}). ABSA stops at extraction and is not tied to credibility.\looseness=-1
 
 \textbf{Credibility, reputation and explanation.} Reputation systems
 \cite{resnick2000reputation,josang2007survey} and credibility models for
-user-generated content \cite{choudhary2024multimodalcred} give one value,
-so three reviews can look the same as three thousand. LIME \cite{ribeiro2016lime} and SHAP
-\cite{lundberg2017shap} explain an opaque model after the fact by
-approximating it. Rudin argues that high-stakes decisions call for models
-that are interpretable in the first place \cite{rudin2019stop}, and NIST
-proposes four principles for judging explanations \cite{phillips2021nist}.
+user-generated content \cite{choudhary2024multimodalcred} give you one
+value, so three reviews can look exactly the same as three thousand. LIME
+\cite{ribeiro2016lime} and SHAP \cite{lundberg2017shap} work after the
+fact, explaining an opaque model by approximating it locally. Rudin
+argues that in high-stakes situations you need an interpretable model
+from the outset \cite{rudin2019stop}, and NIST has proposed four
+principles for evaluating explanations \cite{phillips2021nist}.
 Neural classifiers are often miscalibrated \cite{guo2017calibration};
 selective prediction responds by letting a model abstain when it is
 unsure \cite{geifman2017selective,kamath2020selective}.
@@ -316,7 +315,7 @@ measured baseline gap (Amazon--YouTube 0.0938, Flipkart--YouTube 0.1014);
 $W_s=\sum_{u\in C_s}\omega(u)$; $B_s$ is the burstiness of source $s$'s
 arrival times and $\sigma_{7,s}$ the excess of its busiest 7-day window.
 $f_4$ uses $e^{-\bar d/D_0}$ rather than $1-\bar d$ because $1-$JSD
-saturates near 1 even for visibly disagreeing platforms.
+saturates near 1 even for visibly disagreeing platforms.\looseness=-1
 
 \subsection{Aggregation, refusal and uncertainty}
 \label{sub:combine}
@@ -330,8 +329,8 @@ where $A$ is the set of computable factors. Otherwise
 $S=100\sum_{i\in A}w'_if_i$ with base weights
 $w_1=w_2=w_3=0.1267$, $w_4=w_5=0.25$ (entropy weighting bounded to
 $[0.10,0.25]$ on the 72 products where all six factors exist) and
-$w_6=0.12$ fixed by rubric, because unbounded entropy weighting gave
-$f_6$ 44\% of the score and turned it into a review counter. Missing
+$w_6=0.12$ fixed by rubric, as unbounded entropy weighting gave $f_6$
+44\% of the score and made it effectively a review counter. Missing
 factors' weight is shared among the rest while $w_6$ stays fixed:
 \begin{equation}
 w'_i =
@@ -345,8 +344,7 @@ w_i\big/\sum_{j \in A} w_j & i \in A,\ 6 \notin A .
 \end{equation}
 The 95\% interval comes from 2{,}000 bootstrap resamples of the
 product's units, widened by the sentiment model's expected calibration
-error (ECE) \cite{guo2017calibration}, so a less reliable model yields a
-wider interval.
+error (ECE) \cite{guo2017calibration}, so a less reliable model yields a wider interval.\looseness=-1
 
 \subsection{Revised score (v2)}
 \label{sub:v2}
@@ -377,7 +375,7 @@ where $\bar r$ is the $\omega$-weighted mean of $r(u)$ over $C$, and
 $w'_i$ are the base weights of $f_1$--$f_5$ renormalised over whichever
 are available. \emph{(iii) Credibility.} $f_2$ no longer shrinks authors
 toward $c_0$; each author's vote is scaled by $n_a/(n_a+2)$ instead.
-The refusal rule stays the same, except that it counts on-topic units only.
+The refusal rule stays the same, except that it counts on-topic units only.\looseness=-1
 
 \subsection{Implementation and reproducibility}
 \label{sub:models}
@@ -398,14 +396,15 @@ Section~\ref{sub:supp} fine-tunes \mdl{deberta-v3-small}
 \cite{he2023debertav3} for 3 epochs (AdamW, learning rate $3\times10^{-5}$,
 weight decay 0.01, 10\% warm-up, batch 16, 256 tokens, seed 20260726).
 Code, product identifiers of the evaluation set, derived factor values
-and the annotation rubric will be released on acceptance.
+and the annotation rubric will be released on acceptance.\looseness=-1
 
 \section{Explainability and Formal Guarantees}
 \label{sec:xai}
 TRF AI is interpretable by construction \cite{rudin2019stop}: aggregation
-is linear, so $w'_if_i$ is not an estimate of factor $i$'s influence, as
-in LIME or SHAP \cite{ribeiro2016lime,lundberg2017shap}; it \emph{is}
-that influence, and contributions sum to $S$ exactly (Fig.~\ref{fig:breakdown}).
+is linear, so $w'_if_i$ is not an estimate of the influence of factor
+$i$ (as in LIME or SHAP \cite{ribeiro2016lime,lundberg2017shap}); it
+\emph{is} that influence, and the contributions sum to $S$ exactly
+(Fig.~\ref{fig:breakdown}).
 Measured against NIST's principles \cite{phillips2021nist}, the
 per-factor record is the \emph{explanation} and traces back to its units;
 fixed factor names keep it \emph{meaningful}; \emph{explanation accuracy}
@@ -419,7 +418,7 @@ be audited.
 \centerline{\includegraphics[width=0.5\columnwidth]{figures/fig_breakdown.png}}
 \caption{Breakdown for one product (Amazon B07FCZY1ZB, 336 credible
 units). Contributions sum to the score, 65.4 (95\% CI 60.8--71.6);
-$f_3$ is dropped (no YouTube evidence) and its weight redistributed.}
+$f_3$ is dropped (no YouTube evidence) and its weight is redistributed.}
 \label{fig:breakdown}
 \end{figure}
 
@@ -459,12 +458,14 @@ $\mathrm{d}f_4/\mathrm{d}\bar d=-e^{-\bar d/D_0}/D_0<0$ since $D_0>0$.
 \subsection{Setup}
 \label{sec:evalmethod}
 \textbf{Human ratings.} Three annotators each rated 60 products on a 1--7
-scale for how far they would trust the \emph{evidence}, not the product.
-A written rubric guided them: dates bunched together and uniform praise
-should lower trust, while specific, balanced reviews should raise it.
-Each read at least 15 reviews per product and wrote a one-sentence
-reason per rating, seeing neither the system's score nor other ratings. We discarded an earlier rating set whose
-independence we could not confirm. The annotators agreed
+scale for how much trust they would place in the \emph{evidence} (not
+the product itself). They were given a written rubric to guide them: if
+the dates were all bunched together and the tone of the reviews was
+uniformly positive, that meant lower trust; if the reviews were specific and balanced, higher trust. Each annotator read
+at least 15 reviews per product and wrote a one-sentence justification
+for each rating, without seeing the system's score or the other
+ratings. We threw out an earlier set of ratings whose independence we
+could not verify. The annotators agreed
 closely (Krippendorff's ordinal $\alpha=0.892$ \cite{marzi2024kalpha}),
 and their mean rating is our target $H$. Of the 60 products, the system
 scored 58 and refused 2.
@@ -525,23 +526,23 @@ just 0.016). Its paired gain over the star rating is large but not
 significant ($\Delta\rho=+0.414$, CI $[-0.001,+0.769]$, $n=46$). Review count does
 about as well as the score ($\Delta\rho=-0.193$, CI $[-0.460,+0.075]$).
 \emph{Answer to RQ1:} the pre-registered score ranks evidence well above
-chance and, on the point estimate, above the star rating, but not
-significantly better than what platforms already show. The revised
-score is (Section~\ref{sub:v2eval}).
+chance and, on the point estimate, well above the star rating, but not
+significantly better than what the platforms currently show. The revised score is (Section~\ref{sub:v2eval}).\looseness=-1
 
 \subsection{RQ2: Which factors carry the agreement}
-Two factors line up with the annotators: Evidence Sufficiency
+Two of the factors align with the annotators: Evidence Sufficiency
 ($\rho=0.713$) and Temporal Consistency ($0.476$). Authenticity runs the
-\emph{wrong way} ($-0.421$), and Reviewer Credibility leans negative.
-Cross-Platform Agreement shows no relation ($0.043$, $n=41$), though its
-baseline correction worked: on the 84 products with measured
-baselines it lifted median $f_4$ from 0.684 to 0.895 and left the ranking
-almost unchanged ($\rho=0.98$). So $f_6$ alone beats
-the composite ($\Delta\rho=-0.291$, CI $[-0.535,-0.038]$), and even equal
-weights ($0.484$) edge out the shipped ones. Refitting the weights gets to
-$0.762$, mostly by shifting weight onto $f_6$; since that is no better
-than $f_6$ alone ($\Delta\rho=+0.049$, CI $[-0.030,+0.147]$), we keep
-the original weights.
+\emph{other way} ($-0.421$), and Reviewer Credibility leans negative.
+Cross-Platform Agreement is unrelated ($0.043$, $n=41$), though the
+baseline correction did work on the 84 products that had measured
+baselines (it raised the median $f_4$ from 0.684 to 0.895 and had
+virtually no effect on the ranking, $\rho=0.98$). $f_6$ on its own is
+therefore superior to the composite ($\Delta\rho=-0.291$, CI
+$[-0.535,-0.038]$), and even equal weights ($0.484$) beat the shipped
+ones. Refitting the weights gets to $0.762$, largely by putting more
+weight on $f_6$; as that is no better than $f_6$ on its own
+($\Delta\rho=+0.049$, CI $[-0.030,+0.147]$), we stick with the original
+weights.
 
 \subsection{RQ2, continued: repairing the located faults}
 \label{sub:v2eval}
@@ -671,8 +672,8 @@ Sentence sentiment reaches 94.0\% accuracy against star-derived labels on
 \cite{pontiki2014semeval}, the aspect model reaches 81.8\% against 78.4\%
 for a clause-level baseline (McNemar $p=0.078$), and 68\% against 51\%
 on 100 mixed-sentiment sentences ($p=0.016$). With the retrieval filter
-on, no answer to 6{,}496 test questions cited an excluded unit; with it
-off, 7.3\% did.
+on, none of 6{,}496 test answers cited an excluded unit; with it off,
+7.3\% did.\looseness=-1
 
 \section{Discussion and Limitations}
 \label{sec:discussion}
@@ -695,38 +696,37 @@ $\rho$, we would know it underperformed, but not why.
 \textbf{Limitations and threats to validity.} (i) 58 products give wide
 intervals, and $f_4$ ($n=41$) and $f_3$ ($n=27$) have little power.
 (ii) Only electronics were tested.
-(iii) The source ratings (Table~\ref{tab:sources}) and several constants
-($D_0$, $K$, $\kappa$) are our design judgements, fixed before validation
-but not fitted. (iv) Sentiment accuracy uses star-derived weak labels.
-(v) The evaluation set is a static snapshot of live evidence. (vi) The
-shared rubric may itself favour volume. (vii) Until its held-out test, v2 is
+(iii) The source ratings (Table~\ref{tab:sources}) and several
+constants ($D_0$, $K$, $\kappa$) are our design judgements, fixed prior
+to validation and not tuned. (iv) Sentiment accuracy is based on
+star-derived weak labels. (v) The evaluation set is a static snapshot of
+live evidence. (vi) The shared rubric may itself be biased in favour
+of volume. (vii) Until its held-out test, v2 is
 exploratory; it also refuses more often (11 of 58), leaves $f_1$ with the
-wrong sign, and is easier to inflate with a patient campaign.
+wrong sign, and is easier to inflate with a patient campaign.\looseness=-1
 
 \section{Conclusion}
 We defined product-level evidence trust assessment and built TRF AI,
 which returns either a provably bounded score over cross-platform
-evidence, with an interval and an exact breakdown, or a refusal with its
-reason. Against
-blind human ratings, the pre-registered score agreed with human trust
-($\rho=0.422$) where the star rating did not, though not significantly
-better than platform signals. Fixing two causes its breakdown located,
-off-topic evidence and an additive sufficiency term, lifted agreement to $\rho=0.784$, significantly above
-the original score and the platform signals. In counterfactual tests the
-revised score ignored off-topic injections and reacted to lost evidence,
-but a patient paid campaign could still raise it. A separate
-pre-registered test explains the weak authenticity factor:
-benchmark-trained fabrication detectors transfer poorly to real reviews.
-A 90-product held-out study, registered before any rating, will confirm
-or refute the revision.
+evidence (with an interval and an exact breakdown) or a refusal with a reason. Against blind human ratings, the pre-registered
+score correlated with human trust ($\rho=0.422$) where the star rating
+did not, though not significantly better than platform signals.
+Fixing two causes that the breakdown located (off-topic evidence and an
+additive sufficiency term) raised the correlation to $\rho=0.784$,
+significantly above the original score and platform signals.
+In counterfactual tests the revised score ignored off-topic
+injections and reacted to lost evidence, though a patient paid
+campaign could still raise it. A separate pre-registered test explains
+the weak authenticity factor: benchmark-trained fabrication detectors transfer poorly to real reviews. A 90-product held-out study
+(registered before any rating) will confirm or refute the revision.\looseness=-1
 
 \section*{Acknowledgment}
-The authors thank the Department of Information Technology, G H Raisoni
-College of Engineering and Management, Pune, for its support.
+We thank the Department of Information Technology, G H Raisoni College
+of Engineering and Management, Pune.
 
 \begin{thebibliography}{00}
 \scriptsize
-\fontsize{7}{7.4}\selectfont
+\fontsize{7}{7.2}\selectfont
 \setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}
 \bibitem{he2022market} S. He, B. Hollenbeck, and D. Proserpio, ``The market for fake reviews,'' \textit{Marketing Sci.}, vol. 41, no. 5, pp. 896--921, 2022.
 \bibitem{luca2016fake} M. Luca and G. Zervas, ``Fake it till you make it: Reputation, competition, and Yelp review fraud,'' \textit{Manage. Sci.}, vol. 62, no. 12, pp. 3412--3427, 2016, doi: 10.1287/mnsc.2015.2304.
