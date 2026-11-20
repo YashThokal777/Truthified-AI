@@ -379,20 +379,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("\n--- fine-tuned model, SAME held-out clauses ---")
     finetuned_result = _report("held-out", analyse)
 
-    # Out-of-domain contrast -- absa.py's own docstring keeps this as the
-    # transfer question, checked rather than assumed, the same discipline
-    # E9b applied to f1.
-    restaurant_by_sentence = _clauses_by_sentence(domains=("restaurants",))
-    if restaurant_by_sentence:
-        restaurant_ex = [pair for pairs in restaurant_by_sentence.values() for pair in pairs]
-        print(f"\n--- out-of-domain contrast: restaurants ({len(restaurant_ex)} clauses) ---")
-        print("  baseline:    ", end="")
-        rb = evaluate(restaurant_ex, _baseline_analyse())
-        print(f"{rb['accuracy']:.4f} ({rb['correct']}/{rb['n']})")
-        print("  fine-tuned:  ", end="")
-        rf = evaluate(restaurant_ex, analyse)
-        print(f"{rf['accuracy']:.4f} ({rf['correct']}/{rf['n']})")
-
     # THE COMPARISON OF RECORD IS MIXED-POLARITY, NOT OVERALL. Overall
     # accuracy is dominated by the ~80% of sentences with only one
     # polarity in play, where the baseline already does reasonably well

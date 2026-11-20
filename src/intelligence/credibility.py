@@ -47,8 +47,13 @@ SOURCE ASYMMETRY -- read this before trusting f2 across sources
 
 from __future__ import annotations
 
+import json
+from bisect import bisect_left, bisect_right
 from collections import Counter
+from pathlib import Path
 from typing import Iterable, Optional, Sequence
+
+import numpy as np
 
 from src.trust.factors import log_scale, shrink_credibility
 
@@ -208,11 +213,15 @@ def apply_credibility(units: Sequence) -> int:
     scored from at least one real signal.
 
     Idempotent: re-running recomputes rather than accumulating, so this is safe
-    to call before every scoring pass.
+    to call before every scoring pass -- including after switching
+    CREDIBILITY_MODEL, since both paths overwrite both fields.
     """
+    if CREDIBILITY_MODEL == "v2":
+        return _apply_credibility_v2(units)
     counts = author_review_counts(units)
     scored_from_signal = 0
     for u in units:
+        u.author_credibility_confidence = None
         n_reviews = counts.get(getattr(u, "author_hash", None), 0)
         c_raw, n_signals = raw_credibility(u, n_reviews)
         if c_raw is None:
@@ -221,6 +230,146 @@ def apply_credibility(units: Sequence) -> int:
             u.author_credibility = shrink_credibility(c_raw, n_signals)
             scored_from_signal += 1
     return scored_from_signal
+
+
+# =========================================================== v2 (opt-in)
+#
+# Built 2026-09-22 against src/eval/diagnose_f2.py's (E8) three findings:
+# shrinkage dominates (K_SHRINK=5 > every author's n, so every c is pulled
+# into [0.278, 0.722]); the rubric has a ceiling (c_raw averages 0.421 -- the
+# best product in the corpus scores exactly the prior); and every platform is
+# scored against an Amazon-shaped rubric, so non-Amazon authors sit at the
+# prior by missingness rather than by evidence.
+#
+# What v2 changes, one fix per finding:
+#   1. NO SHRINKAGE OF THE VALUE. c(u) is the plain weighted mean of the
+#      signals present. Uncertainty moves into a separate confidence,
+#      k = n / (n + M_CONFIDENCE), which scales the author's VOTE in f2
+#      (factors.f2_reviewer_credibility). An unknown author has no say
+#      instead of a fake middling score.
+#   2. PLATFORM-RELATIVE SCALING. Heavy-tailed counts (Amazon helpful votes,
+#      YouTube comment likes) are mapped through that platform's own
+#      empirical CDF, mid-rank for ties, so each platform can reach 1.0 on
+#      its own terms. Zero helpful votes is the typical Amazon case (82% of
+#      reviews) and lands mid-scale, not at 0 -- nobody voting is not
+#      evidence against the reviewer.
+#   3. A CONTENT SIGNAL EVERY PLATFORM HAS. Review depth -- the
+#      informativeness tier (informativeness.classify; LOW-tier precision
+#      0.917 on its own dev set) -- is present for every unit with text,
+#      which is the only reviewer-level signal Flipkart supplies at all.
+#
+# Deliberately NOT used, though they were proposed:
+#   - sponsorship/disclosure: f3 already scores it; counting it here too
+#     double-weights one fact.
+#   - posting-burst anomaly: f1 signal (d) already scores it.
+#   - per-product review count (v1's n_reviews): many posts by one author on
+#     ONE product is suspicious, not credible, and it is ~1 for 93% of authors.
+#   - rating extremity: penalises honest 5-star enthusiasm (63% of Amazon).
+#   - subscriber counts, badges, certified-buyer, upvote/downvote deltas,
+#     media attachments: not present in any collector's output.
+#
+# Weights: the proposal's per-platform weights for the signals that exist,
+# renormalised over the signals present (same rule as v1). Argued, not fitted
+# -- no human label was used to set anything here.
+
+CREDIBILITY_MODEL = "v1"  # "v2" opts in; v1 stays the default until E19 is done
+
+# 25th percentile of v2's n_signals across the scored historical corpus
+# (72,720 units, measured 2026-09-22 via --fit-ecdf): the proposal's "set M
+# to the 25th percentile of observed interactions".
+M_CONFIDENCE = 2
+
+DEPTH_VALUE = {"high": 1.0, "moderate": 0.5, "low": 0.0}
+
+V2_WEIGHTS = {
+    "amazon": {"verified": 0.35, "helpful": 0.25, "depth": 0.15},
+    "youtube": {"age": 0.25, "likes": 0.25, "depth": 0.20},
+    "reddit": {"age": 0.35, "karma": 0.35, "depth": 0.30},
+    "flipkart": {"depth": 1.0},
+}
+
+ECDF_PATH = Path(__file__).with_name("credibility_ecdf.json")
+_ECDF: Optional[dict] = None
+
+
+def _ecdf() -> dict:
+    global _ECDF
+    if _ECDF is None:
+        _ECDF = json.loads(ECDF_PATH.read_text(encoding="utf-8"))
+    return _ECDF
+
+
+def ecdf_mid(key: str, x: float) -> float:
+    """Mid-rank empirical CDF of `x` against the fitted quantile table `key`:
+    P(X < x) + P(X = x)/2, so a heavily tied value sits in the middle of its
+    tie block rather than at either end of it."""
+    q = _ecdf()[key]
+    return (bisect_left(q, x) + bisect_right(q, x)) / (2.0 * len(q))
+
+
+def _v2_signals(unit) -> list[tuple[float, float]]:
+    from src.intelligence.informativeness import classify
+
+    source = getattr(unit, "source", "amazon")
+    w = V2_WEIGHTS.get(source)
+    if w is None:
+        return []
+    out: list[tuple[float, float]] = []
+    if "verified" in w and getattr(unit, "verified_purchase", None) is not None:
+        out.append((w["verified"], 1.0 if unit.verified_purchase else 0.0))
+    if "helpful" in w and getattr(unit, "helpful_vote", None) is not None:
+        out.append((w["helpful"], ecdf_mid("amazon_helpful_vote", unit.helpful_vote)))
+    if "likes" in w and getattr(unit, "like_count", None) is not None:
+        out.append((w["likes"], ecdf_mid("youtube_like_count", unit.like_count)))
+    # No corpus distribution exists for these (the historical corpus carries
+    # no account profiles), so they keep v1's log scaling and caps.
+    if "age" in w and getattr(unit, "account_age_days", None) is not None:
+        out.append((w["age"], log_scale(unit.account_age_days, CAP_ACCOUNT_AGE_DAYS)))
+    if "karma" in w and getattr(unit, "author_karma", None) is not None:
+        out.append((w["karma"], log_scale(unit.author_karma, CAP_KARMA)))
+    tier = classify(getattr(unit, "text", None)) if "depth" in w else None
+    if tier is not None:
+        out.append((w["depth"], DEPTH_VALUE[tier]))
+    return out
+
+
+def raw_credibility_v2(unit) -> tuple[Optional[float], int]:
+    """(c, n_signals). c is the unshrunk weighted mean; None when nothing
+    was observed -- that author then carries no vote in f2 at all."""
+    signals = _v2_signals(unit)
+    total_w = sum(w for w, _ in signals)
+    if not signals or total_w <= 0:
+        return None, 0
+    return sum(w * v for w, v in signals) / total_w, len(signals)
+
+
+def confidence(n_signals: int) -> float:
+    n = max(0, int(n_signals))
+    return n / (n + M_CONFIDENCE)
+
+
+def _apply_credibility_v2(units: Sequence) -> int:
+    scored = 0
+    for u in units:
+        c, n = raw_credibility_v2(u)
+        u.author_credibility = c
+        u.author_credibility_confidence = confidence(n) if c is not None else None
+        scored += c is not None
+    return scored
+
+
+def fit_ecdf(units: Sequence, n_quantiles: int = 201) -> dict:
+    """The quantile tables ecdf_mid reads, from real units. method='lower'
+    keeps every knot an observed value, so tie blocks survive intact."""
+    def table(vals):
+        return [float(v) for v in np.quantile(np.asarray(vals, dtype=float),
+                                              np.linspace(0, 1, n_quantiles), method="lower")]
+    helpful = [u.helpful_vote for u in units
+               if u.source == "amazon" and getattr(u, "helpful_vote", None) is not None]
+    likes = [u.like_count for u in units
+             if u.source == "youtube" and getattr(u, "like_count", None) is not None]
+    return {"amazon_helpful_vote": table(helpful), "youtube_like_count": table(likes),
+            "n_amazon": len(helpful), "n_youtube": len(likes)}
 
 
 def describe(units: Sequence) -> str:
@@ -256,3 +405,32 @@ def _signal_names(units: Iterable) -> set[str]:
             if getattr(u, attr, None) is not None:
                 present.add(attr)
     return present
+
+
+def _fit_ecdf_main() -> int:
+    """Refit credibility_ecdf.json from the scored historical corpus and
+    re-measure the 25th percentile M_CONFIDENCE is set to."""
+    global _ECDF
+    from src.collect.amazon_loader import opinion_unit_from_cache_dict
+    from src.data.audit import _load_corpus
+    from src.trust.constants import N_MIN
+
+    rows, _ = _load_corpus()
+    counts = Counter(r["product_id"] for r in rows)
+    units = [opinion_unit_from_cache_dict(r) for r in rows if counts[r["product_id"]] >= N_MIN]
+    table = fit_ecdf(units)
+    ECDF_PATH.write_text(json.dumps(table), encoding="utf-8")
+    _ECDF = None
+    ns = [raw_credibility_v2(u)[1] for u in units]
+    print(f"wrote {ECDF_PATH.name}: {table['n_amazon']:,} Amazon helpful votes, "
+          f"{table['n_youtube']:,} YouTube like counts")
+    print(f"v2 n_signals 25th percentile over {len(ns):,} units: "
+          f"{np.percentile(ns, 25):.0f} (M_CONFIDENCE = {M_CONFIDENCE})")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    if "--fit-ecdf" in sys.argv:
+        raise SystemExit(_fit_ecdf_main())
+    print("python -m src.intelligence.credibility --fit-ecdf")

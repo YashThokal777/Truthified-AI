@@ -29,11 +29,10 @@ THE BASELINE FIRST, AND WHY
     is worse than a two-line heuristic and nobody finds out. It is the same
     discipline E14 applied to f1: measure the cheap thing, pre-register the bar.
 
-    NOTE THE DOMAIN. SemEval-2014 ships laptops and restaurants. LAPTOPS is
-    genuinely close to this corpus (Electronics); restaurants is not, and is
-    kept only as the out-of-domain contrast -- the transfer question that E9b
-    settled the hard way for f1 applies here too, and this time it is measured
-    before anything is deployed rather than after.
+    NOTE THE DOMAIN. SemEval-2014 ships laptops and restaurants. Only LAPTOPS
+    is used: it is electronics reviews, the same domain as this corpus.
+    Restaurant data was removed from the project -- it is not the product
+    domain this system scores.
 
 WHAT THE OFFICIAL TEST SET WOULD ADD, AND WHY IT IS ABSENT
     The mirror we have carries genuine TRAINING data but the Phase A/B test
@@ -46,6 +45,7 @@ WHAT THE OFFICIAL TEST SET WOULD ADD, AND WHY IT IS ABSENT
 from __future__ import annotations
 
 import re
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,12 +54,10 @@ from typing import Iterable, Optional, Sequence
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 SEMEVAL_DIR = DATA_DIR / "semeval2014"
 
-# v2 is the corrected release. The mirror also ships Restaurants_Train.xml
-# (3,044 sentences vs v2's 3,041) and loading both would double-count nearly
-# the whole corpus -- so the filenames are pinned rather than globbed.
+# Electronics (laptop) reviews only -- the product domain this system scores.
+# Pinned rather than globbed.
 TRAIN_FILES = {
     "laptops": "Laptop_Train_v2.xml",
-    "restaurants": "Restaurants_Train_v2.xml",
 }
 
 # SemEval has four classes. Our sentiment model has three, and `conflict`
@@ -113,8 +111,7 @@ def load_semeval(directory: Optional[Path] = None,
     """
     Load SemEval-2014 aspect-TERM examples.
 
-    Defaults to laptops only: it is the in-domain half. Pass
-    domains=("laptops", "restaurants") for the out-of-domain contrast.
+    Laptops (electronics reviews) is the only domain.
     """
     directory = directory or SEMEVAL_DIR
     out: list[AspectExample] = []
@@ -171,6 +168,34 @@ def clause_for(text: str, start: int, end: int) -> str:
     return text
 
 
+_SENTENCE_SPLIT = re.compile(r"[.!?;\n]+")
+
+
+def sentence_for(text: str, start: int, end: int) -> str:
+    """The SENTENCE containing [start, end) -- terminators only, no
+    conjunction cuts. What an aspect-conditioned model gets as context: it
+    needs the whole contrast ("great screen, awful battery"), not a clause
+    the regex may have cut wrongly. Falls back to the full text."""
+    if not text or not (0 <= start < end <= len(text)):
+        return text or ""
+    bounds = [0] + [m.end() for m in _SENTENCE_SPLIT.finditer(text)] + [len(text)]
+    for lo, hi in zip(bounds, bounds[1:]):
+        if lo <= start < hi:
+            return text[lo:hi].strip() or text
+    return text
+
+
+def word_at(text: str, start: int, end: int) -> str:
+    """The span widened to whole words -- the taxonomy regexes match stems
+    ("batter", "charg"), and an aspect model should be asked about
+    "battery", not "batter"."""
+    while start > 0 and text[start - 1].isalnum():
+        start -= 1
+    while end < len(text) and text[end].isalnum():
+        end += 1
+    return text[start:end]
+
+
 def _resolve_patterns(patterns: Optional[dict[str, str]]) -> dict[str, re.Pattern]:
     """The module's default compiled taxonomy when `patterns` is None (the
     fast path every existing caller still takes), or a freshly compiled
@@ -218,8 +243,14 @@ def polarities_for_unit(text: str, analyse, patterns: Optional[dict[str, str]] =
     spans = aspect_spans(text, patterns)
     if not spans:
         return {}
-    clauses = [clause_for(text, s, e) for _, s, e in spans]
-    scored = analyse(clauses)
+    if getattr(analyse, "pairwise", False):
+        # Aspect-conditioned model (absa_deberta): (sentence, aspect word)
+        # pairs, no clause cutting -- the model ties opinion to aspect itself.
+        scored = analyse([(sentence_for(text, s, e), word_at(text, s, e))
+                          for _, s, e in spans])
+    else:
+        clauses = [clause_for(text, s, e) for _, s, e in spans]
+        scored = analyse(clauses)
     best: dict[str, tuple[float, str]] = {}
     for (aspect, _, _), res in zip(spans, scored):
         scores = res.get("scores") or res
@@ -232,20 +263,49 @@ def polarities_for_unit(text: str, analyse, patterns: Optional[dict[str, str]] =
     return {a: lab for a, (_, lab) in best.items()}
 
 
-# "baseline" (default) or "finetuned" -- see src/intelligence/absa_model.py's
-# module docstring for the measurement behind this choice. The fine-tuned
-# model (cardiffnlp/twitter-roberta-base-sentiment-latest, continued in
-# training on SemEval-2014 laptop clauses) beats the baseline on held-out
-# mixed-polarity accuracy by point estimate (0.603 vs 0.539), but a paired
-# exact sign test over the 11 disagreements at n=78 does NOT clear p<0.05
-# (p=0.227). Left at "baseline" rather than flipped on that result -- this
-# project's own E6 rule is that a favourable point estimate on a
-# comparison that does not clear significance is not a win, and f1's own
-# HEURISTIC_F1_ENABLED was flipped on only once --self-test AND --validate
-# had BOTH run and the finding was recorded, not on a promising direction.
-# Change this deliberately, after --train has produced a result that
-# actually clears the bar -- not speculatively.
-ABSA_MODEL = "baseline"
+# "deberta" (default), "baseline" or "finetuned".
+#
+# deberta -- yangheng/deberta-v3-base-absa-v1.1, aspect-conditioned, see
+# src/intelligence/absa_deberta.py. E22 (src/eval/e22_absa_deberta.py), on the
+# OFFICIAL SemEval-2014 laptop (electronics) test gold, which none of the
+# three models trained on:
+#   baseline 0.7837 / mixed 0.5100   deberta 0.8182 / mixed 0.6800
+# Mixed-polarity -- absa_model.py's comparison of record -- clears the paired
+# sign test (31 vs 14 wins, p=0.016). OVERALL does not (82 vs 60, p=0.078):
+# a point estimate, not a win.
+#
+# finetuned -- RoBERTa continued on laptop clauses: 0.6026 vs 0.5385 mixed on
+# absa_model.py's held-out split, p=0.227; on the official test 0.7806 overall,
+# no better than baseline. Kept selectable, not recommended.
+#
+# Any model missing on disk degrades to the baseline rather than raising.
+ABSA_MODEL = "deberta"
+
+
+_DEBERTA_CACHE: list = []
+# Which model the last default apply_absa actually used -- ABSA_MODEL names
+# the wish, this the outcome (a missing DeBERTa download falls back to the
+# baseline). services reads it to show the matching accuracy caveat.
+_ACTIVE: dict = {"model": None}
+
+
+def active_model() -> str | None:
+    """"deberta", "finetuned" or "baseline" -- the model the last default
+    scoring run used -- or None before any has run in this process."""
+    return _ACTIVE["model"]
+_DEBERTA_LOCK = threading.Lock()
+
+
+def _cached_deberta():
+    """Load the ~740 MB DeBERTa once per process, not once per product --
+    under a lock, so the startup warm-up (src.api.warmup) and a first
+    request arriving together can't load it twice."""
+    with _DEBERTA_LOCK:
+        if not _DEBERTA_CACHE:
+            from src.intelligence.absa_deberta import load_deberta
+
+            _DEBERTA_CACHE.append(load_deberta())
+    return _DEBERTA_CACHE[0]
 
 
 def _default_analyse(batch: int):
@@ -254,15 +314,26 @@ def _default_analyse(batch: int):
     here) degrades to the baseline rather than raising -- the same "a
     missing artifact costs a feature, not the pipeline" rule this
     project's other optional models already follow."""
+    if ABSA_MODEL == "deberta":
+        from src.intelligence.absa_deberta import make_pair_analyse
+
+        loaded = _cached_deberta()
+        if loaded is not None:
+            _ACTIVE["model"] = "deberta"
+            return make_pair_analyse(*loaded, batch_size=min(batch, 16))
+
     if ABSA_MODEL == "finetuned":
         from src.intelligence.absa_model import load_finetuned, make_analyse
 
         loaded = load_finetuned()
         if loaded is not None:
             model, tokenizer = loaded
+            _ACTIVE["model"] = "finetuned"
             return make_analyse(model, tokenizer, batch_size=batch)
 
     from src.intelligence.sentiment import analyze_sentiment_batch
+
+    _ACTIVE["model"] = "baseline"
 
     def analyse(texts):
         return analyze_sentiment_batch(texts, batch_size=batch)
@@ -280,7 +351,8 @@ def apply_absa(units: Sequence, analyse=None, batch: int = 64,
     looking at the pipeline rather than being a hidden default.
 
     `analyse` injected explicitly (tests, absa_model.py's own evaluation)
-    always wins; with none given, ABSA_MODEL picks baseline or finetuned.
+    always wins; with none given, ABSA_MODEL picks deberta (the default),
+    finetuned or baseline -- see _default_analyse for the fallback.
     `patterns` picks the aspect taxonomy every unit in this call is scored
     against (see polarities_for_unit) -- callers score a whole product's
     units in one apply_absa call, so this is set ONCE per call, from that

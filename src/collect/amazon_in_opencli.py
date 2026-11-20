@@ -142,14 +142,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS, one_browser_job
 from src.preprocess.schema import OpinionUnit
-from src.resolve.matcher import token_overlap, trigram_containment
+from src.resolve.matcher import (accessory_markers, model_number, tier_markers, token_overlap,
+                                 trigram_containment)
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PROGRESS = DATA_DIR / "amazon_in_opencli_progress.json"
 PROVENANCE = DATA_DIR / "amazon_in_opencli_PROVENANCE.md"
 
-REQUEST_SLEEP = 2.0        # seconds after every opencli call; real browser, real account
+REQUEST_SLEEP = 2.0        # seconds after every `open` (page load); real browser, real account
 CLI_TIMEOUT = 90           # seconds per opencli subprocess call
 MAX_CANDIDATES = 6         # search results checked before giving up on a query
 MIN_RELEVANCE = 0.3        # loose gate against Amazon's own top result -- see module docstring
@@ -191,7 +193,7 @@ def _browser_cmd(*args: str) -> dict:
     -- unlike `web read`, these subcommands print JSON by default, no
     `-f json` needed (confirmed live)."""
     _require_opencli()
-    cmd = [_OPENCLI, "browser", _SESSION, *args]
+    cmd = [_OPENCLI, "browser", _SESSION, *args, *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
@@ -202,7 +204,13 @@ def _browser_cmd(*args: str) -> dict:
     except subprocess.TimeoutExpired:
         raise OpenCliError(f"opencli timed out after {CLI_TIMEOUT}s: browser {' '.join(args)}")
     finally:
-        time.sleep(REQUEST_SLEEP)
+        # Pace only the command that makes the SITE load something. `open`
+        # navigates; `extract`/`eval`/`close` work on the page already in
+        # the tab, so waiting after them only slowed every fetch by ~4s
+        # without making us any gentler on the site: consecutive
+        # navigations are still at least REQUEST_SLEEP apart.
+        if args and args[0] == "open":
+            time.sleep(REQUEST_SLEEP)
 
     if proc.returncode != 0:
         raise OpenCliError(f"opencli failed (browser {' '.join(args)}): "
@@ -213,6 +221,7 @@ def _browser_cmd(*args: str) -> dict:
         raise OpenCliError(f"could not parse opencli output as JSON: {e}")
 
 
+@one_browser_job(busy_error=OpenCliError)
 def _fetch_reviews_page(url: str) -> str:
     """The review page's full Markdown, via a session-based open/extract/
     close rather than `web read` -- see module docstring for why. The tab is
@@ -299,6 +308,36 @@ def _reviews_url(asin: str) -> str:
     return f"https://www.amazon.in/product-reviews/{asin}"
 
 
+def _identity_conflict(query: str, title: str) -> bool:
+    """True when `title` is visibly a DIFFERENT product from `query`: the query
+    names a tier ("pro", "max", ...) the title does not carry exactly, or both
+    name a model number and they differ. The loose relevance gate below cannot
+    see this -- CONFIRMED LIVE 2026-10-13: "iphone 17 pro" passed it for the
+    first hit, an iPhone 16, and the whole product page (photos, specs,
+    reviews) was that phone's. A query that names no tier or model is
+    untouched, so a generic query still takes Amazon's top result. Judged on
+    the head of the title, before the first ":" or ",": the spec list after
+    it carries tokens ("IPX7", "A18") that are not the model."""
+    head = re.split(r"[:|,]", title, maxsplit=1)[0]
+    # An accessory is not the product it is made for ("Micro HDMI to HDMI
+    # Cable ... for Raspberry Pi 4/400" for the query "raspberry pi 400").
+    # Confirmed live 2026-10-16: the cable's page, photos and reviews were
+    # shown as the Pi's. An accessory noun in the title's head that the query
+    # lacks is a conflict, unless it is only bundled ("earbuds with charging
+    # case"), or the query itself asks for the accessory.
+    hw = re.findall(r"[a-z0-9]+", head.lower())
+    bundled = {w for i, w in enumerate(hw)
+               if {"with", "and", "plus"} & set(hw[max(0, i - 3):i])}
+    foreign = ((accessory_markers(head) - {"kit"}) | ({"supply"} & set(hw))) - bundled
+    if foreign - accessory_markers(query) - set(re.findall(r"[a-z0-9]+", query.lower())):
+        return True
+    qt = tier_markers(query)
+    if qt and qt != tier_markers(head):
+        return True
+    qm, tm = model_number(query), model_number(head)
+    return bool(qm and tm and qm.value != tm.value)
+
+
 def find_listing(query: str) -> Optional[tuple[str, str, str]]:
     """Search Amazon.in for `query`; return (title, asin, reviews_url) of the
     first candidate whose title clears a loose relevance bar against the
@@ -321,7 +360,7 @@ def find_listing(query: str) -> Optional[tuple[str, str, str]]:
 
     for title, asin in results[:MAX_CANDIDATES]:
         relevance = max(trigram_containment(query, title), token_overlap(query, title))
-        if relevance < MIN_RELEVANCE:
+        if relevance < MIN_RELEVANCE or _identity_conflict(query, title):
             continue
         return title, asin, _reviews_url(asin)
     return None
@@ -504,9 +543,24 @@ def _to_opinion_unit(review: dict, product_id: str, source_url: str) -> Optional
     )
 
 
-def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], Optional[str]]:
+def collect_for_query(product_id: str, query: str,
+                       asin: Optional[str] = None) -> tuple[list[OpinionUnit], Optional[str]]:
     """
     Collect opinion units for one free-text query.
+
+    `asin` -- pass this when the caller already knows the EXACT listing
+    (e.g. the specific card a person picked from /api/resolve's candidate
+    grid), skipping find_listing's own search-and-relevance-score entirely
+    and going straight to that listing's review page. Added 2026-09-23:
+    without it, two candidates the user can tell apart on screen -- "Pi 5
+    8GB" and "Pi 5 4GB" -- were re-searched by their own title text and
+    could still converge on the SAME top-ranked Amazon hit (a title that
+    specific usually, not always, re-finds itself at rank 1), silently
+    collecting one variant's reviews under the other's name with no way to
+    tell from the result. Skips a whole redundant search too, not just
+    fixing a risk. None (every OTHER caller: a typed query with no resolved
+    listing yet) is unchanged -- falls through to find_listing exactly as
+    before.
 
     Returns (units, error), same shape as reddit_opencli.collect_for_product
     and youtube_loader.collect_for_product. `error` is set only when the
@@ -515,13 +569,16 @@ def collect_for_query(product_id: str, query: str) -> tuple[list[OpinionUnit], O
     amazon.in listing, which is a normal empty result reported by the
     caller, not an error.
     """
-    try:
-        found = find_listing(query)
-    except OpenCliError as e:
-        return [], str(e)
-    if found is None:
-        return [], None
-    _title, _asin, reviews_url = found
+    if asin:
+        reviews_url = _reviews_url(asin)
+    else:
+        try:
+            found = find_listing(query)
+        except OpenCliError as e:
+            return [], str(e)
+        if found is None:
+            return [], None
+        _title, _asin, reviews_url = found
 
     try:
         page = _fetch_reviews_page(reviews_url)
@@ -689,6 +746,79 @@ def _parse_about_bullets(text: str) -> list[str]:
     return bullets[:_ABOUT_MAX]
 
 
+# The listing's own photo gallery, read in the page with `browser eval` (the
+# Markdown `extract` gives no reliable image order -- see link_preview.py's
+# docstring for the same finding on the landing image). Amazon's image
+# block script carries every gallery photo as
+# 'colorImages': { 'initial': [{hiRes, large, ...}, ...] }; the #altImages
+# thumbnail strip is the fallback, skipping its video tiles.
+_GALLERY_JS = (
+    "(() => {"
+    "const out = [];"
+    "const add = (u) => { if (u && /\\/images\\/I\\//.test(u) && !out.includes(u)) out.push(u); };"
+    "for (const s of document.querySelectorAll('script')) {"
+    "const t = s.textContent || '';"
+    "if (!t.includes('colorImages')) continue;"
+    "const m = t.match(/'colorImages'\\s*:\\s*\\{\\s*'initial'\\s*:\\s*(\\[[\\s\\S]*?\\])\\s*\\}/);"
+    "if (!m) continue;"
+    "try { for (const im of JSON.parse(m[1])) add(im.hiRes || im.large); } catch (e) {}"
+    "}"
+    "if (!out.length) document.querySelectorAll('#altImages li.imageThumbnail img').forEach(i => add(i.src));"
+    "const li = document.querySelector('#landingImage');"
+    "if (!out.length && li) add(li.getAttribute('data-old-hires') || li.src);"
+    "return { images: out };"
+    "})()"
+)
+
+MAX_GALLERY_IMAGES = 10
+GALLERY_IMAGE_SIZE = 800  # px, longest side -- Amazon's CDN resizes on the URL
+_AMAZON_IMG_RE = re.compile(r"^(https://[^/]*media-amazon\.com/images/I/[^./]+)(?:\.[^/]*?)?\.(jpg|jpeg|png|webp)$", re.I)
+
+
+def gallery_image_url(url: str, size: int = GALLERY_IMAGE_SIZE) -> Optional[str]:
+    """One Amazon CDN photo at `size`px: the size/crop modifiers between the
+    image id and the extension (._AC_US40_, ._SX679_, ...) are replaced by
+    ._SL<size>_. Anything that isn't an Amazon product photo is dropped."""
+    m = _AMAZON_IMG_RE.match((url or "").strip())
+    if not m:
+        return None
+    return f"{m.group(1)}._SL{size}_.{m.group(2).lower()}"
+
+
+def parse_gallery(result: dict) -> list[str]:
+    out: list[str] = []
+    for u in (result or {}).get("images") or []:
+        u = gallery_image_url(u) if isinstance(u, str) else None
+        if u and u not in out:
+            out.append(u)
+    return out[:MAX_GALLERY_IMAGES]
+
+
+@one_browser_job(busy_error=OpenCliError)
+def _fetch_listing_page(url: str) -> tuple[str, list[str]]:
+    """The listing's Markdown and its photo gallery, from ONE open of the
+    page -- same open/extract/close contract as _fetch_reviews_page, with a
+    gallery eval before the close. A failed eval only loses the photos."""
+    if _UNSAFE_URL_CHARS.search(url):
+        raise OpenCliError(
+            f"refusing to pass a URL containing a shell metacharacter to "
+            f"opencli (see _UNSAFE_URL_CHARS): {url!r}"
+        )
+    try:
+        _browser_cmd("open", url)
+        data = _browser_cmd("extract", "--chunk-size", "60000")
+        try:
+            images = parse_gallery(_browser_cmd("eval", _GALLERY_JS))
+        except OpenCliError:
+            images = []
+        return data.get("content", "") or "", images
+    finally:
+        try:
+            _browser_cmd("close")
+        except OpenCliError:
+            pass
+
+
 def fetch_product_details(asin: str) -> dict:
     """
     Live spec sheet for one ASIN's Amazon.in listing page.
@@ -698,27 +828,30 @@ def fetch_product_details(asin: str) -> dict:
     reviews) against /dp/<asin> instead of /product-reviews/<asin> -- the
     spec table lives only on the listing page itself.
 
+    Also returns `images`, the listing's photo gallery (added 2026-09-24 for
+    the product page's gallery), read on the same page visit -- present
+    even when the spec table isn't, since a listing with no table still has
+    photos.
+
     Never raises: {"available": False, "reason": ...} on any OpenCLI
     failure or on a page with no parseable spec table, matching every
     other external-call contract in this project (see product_specs.py,
     llm_summary.py).
     """
     url = _product_url(asin)
+    base = {"asin": asin, "source_url": url, "groups": [], "about": [], "images": []}
     try:
-        text = _fetch_reviews_page(url)
+        text, images = _fetch_listing_page(url)
     except OpenCliError as e:
-        return {"available": False, "reason": str(e), "groups": [], "about": [],
-                "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": str(e)}
+    base["images"] = images
     if not text:
-        return {"available": False, "reason": "Empty page.", "groups": [], "about": [],
-                "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": "Empty page."}
     groups = _parse_product_specs(text)
     about = _parse_about_bullets(text)
     if not groups and not about:
-        return {"available": False, "reason": "No parseable spec table on this listing.",
-                "groups": [], "about": [], "asin": asin, "source_url": url}
-    return {"available": True, "reason": None, "groups": groups, "about": about,
-            "asin": asin, "source_url": url}
+        return {**base, "available": False, "reason": "No parseable spec table on this listing."}
+    return {**base, "available": True, "reason": None, "groups": groups, "about": about}
 
 
 # --------------------------------------------------------------------- progress / provenance

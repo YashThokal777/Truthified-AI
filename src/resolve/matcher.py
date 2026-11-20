@@ -481,6 +481,35 @@ def similarity(a: str, b: str, known_brands: Sequence[str] = ()) -> float:
         if (ma.strong and mb.strong) or brands_agree:
             return max(base, MODEL_AGREE_FLOOR)
 
+    # A query that NAMES A GENERATION against a listing with NO generation
+    # marker of its own at all -- deliberately asymmetric, and deliberately
+    # NOT the `ma and mb` case above (that needs a value on both sides to
+    # compare). CONFIRMED LIVE 2026-09-23: 'iphone 15' (query, model '15')
+    # scored 0.60 -- comfortably over _CANDIDATE_MIN_RELEVANCE -- against
+    # 'iPhone Air 256 GB' (listing, model_number None: 'Air' is a name, not
+    # a digit, and '256' is correctly read as a capacity spec, not a
+    # model). Base similarity alone cannot tell these apart because
+    # 'iphone' dominates both short strings' trigrams; the listing's total
+    # ABSENCE of any generation marker, set against a query that gave one,
+    # is exactly the kind of identity claim this module's own docstring
+    # says a model number should settle, and here it settles it the same
+    # way an outright disagreement would -- the listing simply never said
+    # which generation, or any, it is.
+    #
+    # NOT the reverse (`mb and not ma`): a query naming NO generation must
+    # keep matching every member of a product line ('boat rockerz' ->
+    # 'Boat Rockerz 450') -- that asymmetry is this module's whole reason
+    # for existing (see AMBIGUITY_MARGIN and resolve_query's own
+    # docstring), and reversing this check would break it outright.
+    #
+    # No tier_markers() exemption needed: model_number() scans for a digit
+    # independently of any tier word in the SAME title ('iPhone 15 Pro
+    # Max' still extracts '15' -- confirmed), so a real tier-suffixed
+    # listing for the queried generation already has mb set and takes the
+    # `if ma and mb` branch above instead of reaching this one at all.
+    if ma and not mb:
+        return min(base, MODEL_CONFLICT_CEILING)
+
     return base
 
 

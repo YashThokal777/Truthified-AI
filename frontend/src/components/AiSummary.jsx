@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Icon, StatusIcon } from './icons.jsx'
+import { asinQs } from '../routes.js'
 
 // GET /api/product/{id}/summary -- "what people like / dislike", grounded in
 // the same pros/cons the API returns (llm_summary.py's NFR11 boundary still
@@ -12,7 +13,7 @@ export function AiSummary({ productId, title, refused }) {
     if (refused) { setD(null); return }
     let ok = true
     setD(null)
-    fetch(`/api/product/${productId}/summary?title=${encodeURIComponent(title)}`)
+    fetch(`/api/product/${productId}/summary?title=${encodeURIComponent(title)}${asinQs()}`)
       .then(r => r.json())
       .then(x => ok && setD(x))
       .catch(() => ok && setD({ available: false, reason: 'could not be loaded' }))
@@ -37,7 +38,7 @@ export function AiSummary({ productId, title, refused }) {
   if (!d.available) {
     return (
       <p className="smallnote">
-        <Icon.info size={14} /> Review summary not available{d.reason ? ` — ${d.reason}` : '.'}
+        <Icon.info size={14} /> Review summary not available{d.reason ? `: ${d.reason}` : '.'}
       </p>
     )
   }

@@ -46,10 +46,14 @@ from src.trust.constants import (
 from src.trust.weights import DEFAULT_WEIGHTS, renormalise
 
 # --------------------------------------------------------------------------
-# PLACEHOLDER fabrication probability.
+# PLACEHOLDER fabrication probability -- OFF by default (use_placeholder=False
+# since 2026-08-02), kept only for demos and old tests.
 #
-# Replaced by the calibrated XGBoost detector (src/intelligence/fake_detect.py).
-# Until then this stands in -- but note it is DETERMINISTIC, derived by hashing
+# Live f1 comes from src/intelligence/heuristic_fabrication.py (label-free
+# signals). The XGBoost detector this once waited for (fake_detect.py) was
+# built, failed the cross-domain transfer test (Ott, ROC-AUC 0.52) and is not
+# used in production -- see services.FACTOR_INFO["f1"]. When enabled, this
+# placeholder is DETERMINISTIC, derived by hashing
 # the unit's identity. That matters: the previous implementation drew a fresh
 # random value on every call, including inside every bootstrap iteration, so the
 # confidence interval measured the random number generator instead of the data.

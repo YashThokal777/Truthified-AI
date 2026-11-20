@@ -109,6 +109,11 @@ class Passage:
     similarity: float
     fabrication_prob: Optional[float]
     timestamp: Optional[str]
+    # How it was found: "keyword" (query(), verbatim term overlap),
+    # "semantic" (query_semantic(), sentence-embedding similarity) or
+    # "sentiment" (query_by_sentiment()). Shown so a reader can tell a
+    # paraphrase match from a word match.
+    match: str = "keyword"
 
 
 def is_retrievable(unit) -> bool:
@@ -422,8 +427,101 @@ class EvidenceIndex:
                 unit_id=getattr(u, "source_url", None) or f"{u.source}:{u.author_hash[:12]}",
                 text=u.text, source=u.source, similarity=round(sim, 4),
                 fabrication_prob=getattr(u, "fabrication_prob", None),
-                timestamp=ts.isoformat() if ts is not None else None))
+                timestamp=ts.isoformat() if ts is not None else None,
+                match="sentiment"))
         return out
+
+    def query_semantic(self, text: str, k: int = 5, embed=None,
+                       exclude_texts: frozenset = frozenset(),
+                       min_similarity: Optional[float] = None) -> list[Passage]:
+        """
+        Sentence-embedding retrieval (src/intelligence/embeddings.py) over the
+        SAME already-filtered units: self.units never contains an excluded
+        unit, so FR30 holds here exactly as it does for query().
+
+        Finds paraphrases the lexical path cannot: "how long does the
+        backup last" against "battery dies by evening". Returns [] when no
+        embedder is available -- the lexical path is then the only one, as
+        before this method existed.
+
+        The bar is a fixed cosine (DENSE_MIN_SIMILARITY), not "top k
+        whatever": a bare top-k always returns something, which is the
+        confident-paragraph-from-irrelevant-reviews failure FR31 exists to
+        prevent.
+        """
+        embed = embed if embed is not None else _default_embed
+        if not (text or "").strip() or not self.units:
+            return []
+        bar = DENSE_MIN_SIMILARITY if min_similarity is None else min_similarity
+        texts = [getattr(u, "text", "") or "" for u in self.units]
+        try:
+            qvec = embed([text], "query")
+            if not qvec:
+                return []
+            pvecs = _embed_passages(texts, embed)
+        except Exception:  # noqa: BLE001 -- semantic path is optional
+            return []
+        if pvecs is None:
+            return []
+        q = qvec[0]
+        scored = []
+        for u, t, v in zip(self.units, texts, pvecs):
+            if t in exclude_texts:
+                continue
+            sim = sum(a * b for a, b in zip(q, v))
+            if sim >= bar:
+                scored.append((sim, u))
+        scored.sort(key=lambda p: -p[0])
+        out = []
+        for sim, u in scored[:k]:
+            ts = getattr(u, "timestamp", None)
+            out.append(Passage(
+                unit_id=getattr(u, "source_url", None) or f"{u.source}:{u.author_hash[:12]}",
+                text=u.text, source=u.source, similarity=round(sim, 4),
+                fabrication_prob=getattr(u, "fabrication_prob", None),
+                timestamp=ts.isoformat() if ts is not None else None,
+                match="semantic"))
+        return out
+
+
+# Chosen on 18 hand-labelled question/review pairs with
+# paraphrase-multilingual-MiniLM-L12-v2 (embeddings.py): related pairs
+# 0.27-0.86 (7 of 9 above the bar), unrelated at most 0.22. Then checked,
+# unchanged, on 14 pairs written before it was run: 4 of 4 matches correct,
+# 4 of 8 paraphrases missed. Deliberately strict -- a missed paraphrase
+# costs an abstention, a false match puts an irrelevant quote in an answer,
+# and the keyword path still runs first.
+DENSE_MIN_SIMILARITY = 0.25
+
+# Passage vectors by text, so asking five questions about one product embeds
+# its reviews once, not five times. Bounded: a long-running server must not
+# grow this without limit.
+_PASSAGE_CACHE: dict[str, list[float]] = {}
+_PASSAGE_CACHE_MAX = 20000
+
+
+def _default_embed(texts, role):
+    from src.intelligence.embeddings import embedder
+
+    model = embedder()
+    if model is None:
+        return None
+    return model.embed(texts, role)
+
+
+def _embed_passages(texts: list[str], embed) -> Optional[list[list[float]]]:
+    found = {t: _PASSAGE_CACHE[t] for t in dict.fromkeys(texts) if t in _PASSAGE_CACHE}
+    missing = [t for t in dict.fromkeys(texts) if t not in found]
+    if missing:
+        vecs = embed(missing, "passage")
+        if vecs is None or len(vecs) != len(missing):
+            return None
+        new = dict(zip(missing, vecs))
+        found.update(new)
+        if len(_PASSAGE_CACHE) + len(new) > _PASSAGE_CACHE_MAX:
+            _PASSAGE_CACHE.clear()
+        _PASSAGE_CACHE.update(new)
+    return [found[t] for t in texts]
 
 
 # Word-boundary matched against tokenise(question), never substring-matched
@@ -445,7 +543,7 @@ _POSITIVE_INTENT_WORDS = frozenset({
 })
 
 
-def retrieve(units: Sequence, question: str, k: int = 5) -> dict:
+def retrieve(units: Sequence, question: str, k: int = 5, embed=None) -> dict:
     """
     Retrieve with the filter applied, or abstain. Never both.
 
@@ -459,9 +557,20 @@ def retrieve(units: Sequence, question: str, k: int = 5) -> dict:
     does NOT get this fallback -- "negative"/"positive" sentiment is a
     real, computed fact about units, but it is not evidence that a unit
     answers an unrelated question.
+
+    SEMANTIC FILL (2026-09-26). When the lexical path returns fewer than k
+    passages and an embedder is available, query_semantic() tops the list
+    up with paraphrase matches above DENSE_MIN_SIMILARITY. Lexical matches
+    always come first -- verbatim overlap is the stronger evidence -- and
+    the sentiment fallback still runs only when both found nothing. With no
+    embedder, behaviour is identical to before.
     """
     with EvidenceIndex(units) as index:
         passages = index.query(question, k=k)
+        if len(passages) < k:
+            seen = frozenset(p.text for p in passages)
+            passages = passages + index.query_semantic(
+                question, k=k - len(passages), embed=embed, exclude_texts=seen)
         if len(passages) < MIN_PASSAGES:
             words = set(tokenise(question))
             if words & _NEGATIVE_INTENT_WORDS:
@@ -515,9 +624,9 @@ def _try_generate(question: str, factor_key: Optional[str], factor_value: Option
     just come back empty) so this never depends on the model doing more
     than the one thing `_try_generate` already required.
     """
-    from src.intelligence.gemini import api_key, generate_json
+    from src.intelligence.gemini import any_api_key, generate_json
 
-    if not api_key():
+    if not any_api_key():
         return None
 
     quotes = "\n".join(f'- ({p["source"]}) "{p["text"]}"' for p in passages)
@@ -581,16 +690,28 @@ def _confidence(found: dict) -> dict:
                           "enough to answer from."}
     passages = found["passages"]
     n = len(passages)
-    top_sim = max((p["similarity"] for p in passages), default=0.0)
+    # Semantic matches carry a sentence-embedding cosine, not the lexical
+    # TF-IDF cosine the thresholds below were chosen for -- mixing the two
+    # scales would call every paraphrase match "strong". Levels are read off
+    # the lexical matches; paraphrase-only answers top out at "moderate".
+    lexical = [p for p in passages if p.get("match", "keyword") != "semantic"]
+    n_semantic = n - len(lexical)
+    top_sim = max((p["similarity"] for p in lexical), default=0.0)
+    if not lexical:
+        level = "moderate" if n >= 2 else "limited"
+        return {"level": level,
+                "reason": f"{n} of {found['n_searched']} credible units matched "
+                          f"by meaning rather than shared words."}
     if n >= 3 and top_sim >= 0.30:
         level = "strong"
     elif n >= 2 and top_sim >= 0.15:
         level = "moderate"
     else:
         level = "limited"
+    extra = f", {n_semantic} by meaning" if n_semantic else ""
     return {"level": level,
             "reason": f"{n} of {found['n_searched']} credible units matched "
-                      f"(top similarity {top_sim:.2f})."}
+                      f"(top similarity {top_sim:.2f}{extra})."}
 
 
 def answer(units: Sequence, question: str, assessment: dict, k: int = 4) -> dict:

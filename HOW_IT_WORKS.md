@@ -171,9 +171,11 @@ This is the layer that turns raw text into scored signals. The most important th
 
 ### 4.2 Aspect-Based Sentiment Analysis (ABSA)
 
-[absa.py](src/intelligence/absa.py) answers "what did they say about the *battery* specifically, as opposed to the product overall." Aspect detection (battery/sound/display/build/price/connectivity/comfort/performance — 8 categories) is pure regex, deliberately tuned to over-catch rather than under-catch. Text is split into clauses at contrastive conjunctions ("great sound **but** terrible battery") so the two aspects can get opposite polarities instead of one blended score. Polarity itself is scored by the same RoBERTa transformer, applied per clause.
+[absa.py](src/intelligence/absa.py) answers "what did they say about the *battery* specifically, as opposed to the product overall." Aspect detection is pure regex over a **category-specific taxonomy** ([aspect_taxonomy.py](src/intelligence/aspect_taxonomy.py) — earbuds get ANC/call quality, phones get camera/charging, and so on), deliberately tuned to over-catch rather than under-catch.
 
-A **fine-tuned variant** exists ([absa_model.py](src/intelligence/absa_model.py)) — continued training of the same RoBERTa checkpoint on SemEval aspect-sentiment data (DeBERTa was considered and ruled out: no GPU on the training machine, and HuggingFace was unreachable from that network at the time). It measured a modest accuracy improvement over the baseline (0.603 vs. 0.539) but a paired significance test on the disagreements did **not** clear the project's own p<0.05 bar (p=0.227) — so the baseline stays the shipped default. This is the project's clearest example of the "measure first, don't just deploy the fancier model" discipline in action.
+**The shipped model is an aspect-conditioned DeBERTa-v3** (`yangheng/deberta-v3-base-absa-v1.1`, [absa_deberta.py](src/intelligence/absa_deberta.py), `ABSA_MODEL = "deberta"`): it reads the whole sentence once per aspect, so "great sound but terrible battery" gets opposite polarities for the two aspects. On the official SemEval-2014 laptop test set (638 aspects, E22, `data/eval/e22_absa_deberta.json`) it scores **0.818** accuracy overall and **0.680** on mixed-polarity sentences, against 0.784 / 0.510 for the earlier clause-level RoBERTa baseline. The mixed-sentence gain clears a paired sign test (p = 0.016); the overall gain does not (p = 0.078). If the DeBERTa weights are not on disk, it falls back to the clause baseline, and the dashboard's aspect caveat switches to the baseline's figures (`absa.active_model()`).
+
+A **fine-tuned RoBERTa variant** also exists ([absa_model.py](src/intelligence/absa_model.py)): 0.603 vs. 0.539 on its own held-out split but p = 0.227, and no better than the baseline on the official test (0.781). Kept selectable, not recommended — the project's clearest example of "measure first, don't just deploy the fancier model".
 
 ### 4.3 Reviewer credibility
 
@@ -227,7 +229,7 @@ One video becomes **one** `OpinionUnit`, never one per passage — a deliberate 
 
 ### 4.11 LLM usage — Google Gemini, and only as an optional layer on top
 
-Two features use a real external LLM (`gemini-3.5-flash-lite`, pinned to a specific version after an earlier alias silently resolved to a model with a much stricter free-tier quota): an AI-generated review summary card, and prose generation for the RAG chat answer (§6). In both cases, the LLM is fed **only already-computed aggregate numbers and already-filtered evidence quotes** — never raw, unscreened text — and is explicitly instructed never to judge product quality, only to describe what the evidence says. Neither feature is a hard dependency: with no API key configured, the summary card reports itself unavailable and the chat falls back to a template answer built directly from the same numbers and quotes, with no crash and no missing functionality beyond the LLM's own prose polish.
+Several features use a real external LLM through one shared client ([gemini.py](src/intelligence/gemini.py)) that tries **four providers in order — Gemini (`gemini-3.5-flash-lite`, pinned), Groq (`llama-3.3-70b-versatile`), Claude Haiku 4.5, OpenAI (`gpt-4o-mini`)** — so any one configured key is enough, and every answer is labelled with the model that actually wrote it: the AI review summary card, the Ask-tab chat (§6), the spec fallback, and the Product Score's scoring agent ([verdict.py](src/intelligence/verdict.py)). In both cases, the LLM is fed **only already-computed aggregate numbers and already-filtered evidence quotes** — never raw, unscreened text — and is explicitly instructed never to judge product quality, only to describe what the evidence says. None is a hard dependency: with no provider key configured, the summary card reports itself unavailable (or uses a local Flan-T5 when installed), the chat falls back to a template answer built from the same numbers and quotes, and the Product Score falls back to its fixed-weight formula.
 
 ### 4.12 Reddit product intelligence
 
@@ -302,6 +304,17 @@ Scores are grouped into four bands: 80–100 Strong, 60–79 Reasonably trustwor
 A dedicated experiment ([src/eval/e5_weights.py](src/eval/e5_weights.py)) tested whether the current combination weights actually track real human trust judgments, using 60 products rated by 3 independent human annotators. The pre-registered result: **Spearman's ρ = −0.110** (95% CI [−0.413, +0.221], n=50) — the Trust Score, as currently weighted, does not measurably track human ratings on this sample. A follow-up attempt to refit the weights against the same human data, using leave-one-out cross-validation with a pre-registered success criterion, did not find a refit that reliably beat the current (synthetic-corpus) weights out of sample. This is reported as a finding about the underlying factor *measurements*, not just their combination — the honest conclusion the team drew is that tuning the weights is not the lever that will fix this; the individual factors themselves need to improve first. This result, and the retraction of an earlier false "3 independent annotators" claim tied to it, is why `docs/methodology.md` and other project documents currently carry retraction notices.
 
 ---
+
+> **Superseded:** the null result above was the retracted first study. The verified repeat found ρ = +0.422 [+0.178, +0.619] for the shipped score (see `README.md`).
+
+### 5.7 Trust Score v2 — opt-in (2026-11-15)
+
+Setting `TRUTHIFIED_TRUST_MODEL=v2` switches the API to a revised score (`src/trust/score_v2.py`). Two changes, both located by reading v1's per-factor breakdown next to the annotators' reasons:
+
+1. **Topicality filter** ([src/intelligence/topicality.py](src/intelligence/topicality.py)). Reddit threads and YouTube videos whose text does not match the product title are dropped, and the remaining Reddit and YouTube-comment units get a soft relevance weight. The constants (`tau_group` = 0.245, logistic a, b) were calibrated by `src/eval/e28_topicality.py` on 9,367 marketplace reviews of 173 products that neither annotation set contains — no human label. On the 58 rated products it removes 2,751 of 10,610 units.
+2. **Sufficiency as a gate.** Instead of adding f6 with a 12% weight, v2 multiplies: `S = 100 · g · Σ w'ᵢ fᵢ`, where `g` uses v1's `N_eff` and `KAPPA` and `w'` are v1's weights renormalised over f1–f5. No new constant was fitted. The breakdown stays exact (`g · w'ᵢ · fᵢ` sums to S) and S stays in [0, 100]. Products with fewer than 20 on-topic credible units are refused.
+
+Result (E29, `data/eval/e29_trust_v2.json`): ρ = +0.784 [+0.654, +0.870] against v1's +0.422; v2 is no better than its own gate alone (Δρ = −0.027, n.s.), so the gain comes from measuring *how much usable evidence exists*, not its quality. Manipulation tests (E30): v2 ignores off-topic injections and falls when evidence is removed, but a patient campaign of generic verified reviews lifts it by +11.5 (v1: +6.0). Exploratory — confirmatory test H3 is pre-registered and hash-locks the files involved. Full details: [docs/trust_v2_results.md](docs/trust_v2_results.md).
 
 ## 6. Retrieval-augmented chat ("Ask Truthified AI")
 

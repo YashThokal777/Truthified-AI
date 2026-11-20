@@ -48,7 +48,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from src.intelligence.gemini import MODEL_NAME, api_key, generate_json
+from src.intelligence.gemini import MODEL_NAME, any_api_key, consume_model_used, generate_json
 
 _SYSTEM_PROMPT = (
     "You answer a question about a product's technical specifications or "
@@ -91,9 +91,9 @@ def generate_spec_answer(product_title: str, brand: Optional[str], question: str
     has to tell "nothing went wrong, there's just no answer" apart from a
     real failure. Same contract as llm_summary.generate_summary.
     """
-    if not api_key():
+    if not any_api_key():
         return {"available": False,
-                "reason": "GEMINI_API_KEY is not configured.",
+                "reason": "No AI provider key is configured (GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).",
                 "answer": None, "confidence": None, "model": None}
 
     prompt = _build_prompt(product_title, brand, question)
@@ -109,7 +109,7 @@ def generate_spec_answer(product_title: str, brand: Optional[str], question: str
             confidence = "low"
         return {"available": bool(answer),
                 "reason": None if answer else "Model returned an empty answer.",
-                "answer": answer, "confidence": confidence, "model": MODEL_NAME}
+                "answer": answer, "confidence": confidence, "model": consume_model_used()}
     except Exception as e:  # noqa: BLE001 -- must degrade, never break /ask
         return {"available": False, "reason": f"{type(e).__name__}: {e}",
                 "answer": None, "confidence": None, "model": None}
@@ -188,9 +188,9 @@ def generate_full_specs(product_title: str, brand: Optional[str]) -> dict:
     key, a network failure, or a malformed reply all degrade to
     {"available": False, ...}).
     """
-    if not api_key():
+    if not any_api_key():
         return {"available": False,
-                "reason": "GEMINI_API_KEY is not configured.",
+                "reason": "No AI provider key is configured (GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).",
                 "groups": [], "confidence": None, "model": None}
 
     prompt = _build_full_spec_prompt(product_title, brand)
@@ -202,7 +202,7 @@ def generate_full_specs(product_title: str, brand: Optional[str]) -> dict:
             confidence = "low"
         return {"available": bool(groups),
                 "reason": None if groups else "Model returned no usable specs.",
-                "groups": groups, "confidence": confidence, "model": MODEL_NAME}
+                "groups": groups, "confidence": confidence, "model": consume_model_used()}
     except Exception as e:  # noqa: BLE001 -- must degrade, never break Details
         return {"available": False, "reason": f"{type(e).__name__}: {e}",
                 "groups": [], "confidence": None, "model": None}

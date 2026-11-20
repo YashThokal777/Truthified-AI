@@ -49,8 +49,8 @@ NFR11 -- the copy must never imply a verdict on product quality. The API returns
     trustworthy band, nothing about the product itself. `verdict_note`
     restates that band mapping in words. Requested directly, after the
     fact: this used to ship as ONE field (VERDICT_CAVEAT) carrying both the
-    band restatement AND this project's own rho = -0.11 null validation
-    result in one paragraph -- which read as the validation limit being an
+    band restatement AND this project's own (since retracted) rho = -0.11
+    validation result in one paragraph -- which read as the validation limit being an
     excuse tacked onto the verdict, rather than what it is: a separate,
     equally-real fact about the SCORE's own track record. They are now two
     fields, `verdict_note` and `validation` (see VALIDATION below), so a UI
@@ -60,13 +60,38 @@ NFR11 -- the copy must never imply a verdict on product quality. The API returns
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from typing import Optional
 
 from fastapi import HTTPException
 
 from src.collect.reddit_terms import BRAND_SUBREDDITS as _REDDIT_BRAND_SUBREDDITS
 from src.trust.constants import FACTOR_MEANING, TAU_FAB
+
+# One line per assessment with how long each stage took -- the measurement
+# every speed change is checked against (see _StageClock).
+_TIMING_LOG = logging.getLogger("truthified.timing")
+
+
+class _StageClock:
+    """Seconds per pipeline stage. `lap(name)` records the time since the
+    previous lap; `summary()` is the one log line per assessment."""
+
+    def __init__(self):
+        self.start = self.last = time.perf_counter()
+        self.laps: dict[str, float] = {}
+
+    def lap(self, name: str) -> float:
+        now = time.perf_counter()
+        self.laps[name] = round(now - self.last, 2)
+        self.last = now
+        return self.laps[name]
+
+    def summary(self) -> str:
+        total = round(time.perf_counter() - self.start, 2)
+        return " ".join(f"{k}={v}s" for k, v in self.laps.items()) + f" total={total}s"
 
 # Static explanations, returned with every assessment so the UI cannot invent
 # its own. Kept in sync with the block demo.py prints.
@@ -141,16 +166,30 @@ FACTOR_INFO = {
 # dict here that could drift from it. Nothing else imported the old
 # standalone ASPECT_LABELS (confirmed before the move).
 
-# absa.py's own measured ceiling (see that module's docstring): the baseline
-# clause-level model scores 0.506 accuracy on mixed-polarity SemEval
-# sentences -- barely above the 3-class chance rate of 0.33. Attached to
-# every aspect the UI shows, not left as a fact only this file's authors know.
-ASPECT_CAVEAT = (
-    "Clause-level baseline, not a trained aspect model: 0.506 accuracy on "
-    "mixed-polarity sentences (SemEval, in-domain). This describes what the "
-    "EVIDENCE says about an aspect, not a verdict on the product's quality "
-    "in that aspect."
-)
+# The ABSA model's measured accuracy (absa.py's ABSA_MODEL comment; E22,
+# src/eval/e22_absa_deberta.py / data/eval/e22_absa_deberta.json, official
+# SemEval-2014 laptop test gold). Attached to every aspect the UI shows, and
+# picked by the model that ACTUALLY ran (absa.active_model()), so a missing
+# DeBERTa download that fell back to the baseline never ships DeBERTa's
+# figures.
+_ASPECT_CAVEAT_TAIL = (" (SemEval-2014 laptop test set). This describes what the "
+                       "EVIDENCE says about an aspect, not a verdict on the "
+                       "product's quality in that aspect.")
+ASPECT_CAVEATS = {
+    "deberta": "Aspect model (DeBERTa-v3 ABSA): 0.818 accuracy overall and 0.680 on "
+               "mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+    "finetuned": "Aspect model (fine-tuned RoBERTa): 0.781 accuracy overall and 0.570 on "
+                 "mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+    "baseline": "Aspect model (clause-level RoBERTa sentiment): 0.784 accuracy overall and "
+                "0.510 on mixed-polarity sentences" + _ASPECT_CAVEAT_TAIL,
+}
+ASPECT_CAVEAT = ASPECT_CAVEATS["deberta"]  # the configured default
+
+
+def _aspect_caveat() -> str:
+    from src.intelligence import absa
+
+    return ASPECT_CAVEATS.get(absa.active_model() or absa.ABSA_MODEL, ASPECT_CAVEAT)
 
 # Same fact as ASPECT_CAVEAT, minus the accuracy figure and "SemEval" --
 # requested directly, after the fact: research vocabulary (rho, bootstrap
@@ -188,6 +227,33 @@ _CANDIDATE_MIN_RELEVANCE = 0.55
 _CLEAN_TITLE_RE = re.compile(r"[:|]")
 _TIER_WORD_RE = re.compile(r"\b(pro|max|plus|ultra|mini)\b", re.IGNORECASE)
 
+# How many of Amazon's own top search hits /api/resolve looks at before
+# filtering by relevance. THIS IS NOT amazon_in_opencli.MAX_CANDIDATES --
+# that constant gates find_listing's live-collection "how many tries before
+# giving up on this exact query" budget, a different trade-off (each try is
+# free here, since search_amazon_in already returns every hit from one
+# already-fetched search page; this is a local list slice, not an extra
+# browser round trip). Kept separate so raising this can never change
+# find_listing's collection behaviour.
+#
+# CONFIRMED 2026-09-23 (review panel): "raspberry pi" surfaces five real
+# board variants (5, 4, 400, Zero 2 W, Pico 2) PLUS several kit/accessory
+# listings ahead of some of them in Amazon's own order. Reusing
+# MAX_CANDIDATES (6) here meant only the first 6 hits were ever scored, and
+# on a real run of this query most of those six were kit/accessory listings
+# -- the panel saw one Raspberry Pi, not the product line. Raised to 20:
+# still one search call, no added latency, just scoring more of a list
+# already in hand.
+_RESOLVE_SEARCH_DEPTH = 20
+
+# How many candidates /api/resolve returns. Was 3 -- right-sized for "two
+# real hits plus maybe a near-miss", wrong for a query that names a whole
+# product family. Raised alongside _RESOLVE_SEARCH_DEPTH so scoring more
+# hits actually reaches the user instead of being cut back down to 3.
+# frontend/src/index.css's `.candgrid` is `auto-fill`, uncapped, so this
+# needs no frontend change to render.
+_RESOLVE_MAX_CANDIDATES = 8
+
 # CONFIRMED LIVE 2026-08-31: "Samsung mobile" against the real, correct
 # "Samsung Galaxy A56" scored 0.47, below _CANDIDATE_MIN_RELEVANCE -- real
 # listings brand themselves ("Galaxy A56"), they do not restate the generic
@@ -207,11 +273,44 @@ _CATEGORY_WORD_RE = re.compile(
 )
 
 
-def _clean_candidate_title(title: str, max_words: int = 8) -> str:
+_STORE_PREFIX_RE = re.compile(r"^\s*(buy|shop|order)\s+", re.IGNORECASE)
+_STORE_SUFFIX_RE = re.compile(
+    r"\s+(online\s+at|at\s+best\s+price|online\s+in\s+india|price\s+in\s+india)(?!\w)", re.IGNORECASE)
+_DANGLING_WORDS = {"with", "for", "and", "&", "in", "of", "to", "the", "a", "-", "|"}
+
+
+def _clean_candidate_title(title: str, max_words: int = 12) -> str:
     """The part of a listing title that reads like a catalogue entry, not
-    the SEO-stuffed spec dump after it -- see /api/resolve's docstring."""
+    the SEO-stuffed spec dump after it -- see /api/resolve's docstring.
+
+    max_words was 8 until 2026-09-23: too tight whenever the word that
+    actually identifies a listing as an ACCESSORY sits past word 8, which a
+    seller's brand-first, spec-heavy title routinely does. CONFIRMED:
+    "Raspberry Pi 4 Power Supply USB-C 5.1V 3A Adapter" truncated to
+    "...USB-C 5.1V 3A" at 8 words -- dropping "Adapter", the one word
+    similarity()'s accessory-marker check needed to cap this below
+    _CANDIDATE_MIN_RELEVANCE -- and it scored a false 1.000, taking a
+    candidate slot a real board variant should have had. 12 keeps that word
+    in for titles like it while still trimming the trailing keyword-stuffing
+    a real listing piles on beyond that.
+    """
     head = _CLEAN_TITLE_RE.split(title, maxsplit=1)[0]
-    return " ".join(head.split()[:max_words])
+    # A web-search result carries the store page's <title>, not the listing
+    # name: "Buy boAt Stone 350 Bluetooth Speaker Online at Best Price".
+    head = _STORE_PREFIX_RE.sub("", head)
+    head = _STORE_SUFFIX_RE.split(head, maxsplit=1)[0]
+    # A comma after the name proper starts the spec list ("boAt Rockerz 255
+    # Pro+, 60H Battery, ... IPX7 ..."). CONFIRMED LIVE 2026-09-30: keeping
+    # it let matcher.model_number() read "IPX7" as the model, which
+    # contradicted the typed "255" and vetoed the exact listing (0.4).
+    first, sep, _ = head.partition(",")
+    if sep and len(first.split()) >= 3:
+        head = first
+    words = head.split()[:max_words]
+    # A word cut can end on a connector ("... Speaker with"): drop it.
+    while len(words) > 1 and words[-1].lower() in _DANGLING_WORDS:
+        words.pop()
+    return " ".join(words)
 
 
 def _candidate_relevance(query: str, title: str) -> float:
@@ -242,6 +341,287 @@ def _candidate_relevance(query: str, title: str) -> float:
     if not tier_markers(query):
         title = _TIER_WORD_RE.sub("", title)
     return similarity(query, _clean_candidate_title(title))
+
+
+# Phase 3 (query-resolution plan, 2026-09-23): a short label distinguishing
+# ONE CARD from its siblings when a query surfaces a whole product line --
+# "raspberry pi" now returns Pi 5 8GB, Pi 5 4GB, Pi 4 8GB, Pi 4 4GB side by
+# side (see _RESOLVE_SEARCH_DEPTH above), and the title alone buries the one
+# thing that tells two of those apart in the middle of a long product name.
+# DISPLAY ONLY -- this never feeds back into scoring, filtering or grouping,
+# so a wrong or missing badge can only make a card look less informative,
+# never hide or merge a real candidate the way the grouping approach this
+# plan explicitly deferred could have.
+_CAPACITY_RE = re.compile(r"\b(\d+\s?(?:GB|TB))\b", re.IGNORECASE)
+_BUNDLE_WORD_RE = re.compile(r"\b(kit|combo|bundle)\b", re.IGNORECASE)
+# Same word list as matcher._TIER_MARKERS, but as an ORDERED regex rather
+# than the set tier_markers() returns -- "iPhone 17 Pro Max" must read
+# "Pro Max" here, not "Max Pro" (frozenset order, alphabetical once
+# sorted). This is display text for a person, so word order matters even
+# though it plays no role in matcher.py's own identity check.
+_TIER_WORD_ORDERED_RE = re.compile(r"\b(pro|max|plus|ultra|mini)\b", re.IGNORECASE)
+
+
+def _candidate_variant_badge(title: str) -> Optional[str]:
+    """RAM/storage capacity, tier word(s) in the title's own order, and/or a
+    kit-bundle indicator, joined with ' · ' -- whichever of these the title
+    actually names. None when the title carries no such marker; never
+    invented."""
+    parts = []
+    capacity = _CAPACITY_RE.search(title)
+    if capacity:
+        parts.append(capacity.group(1).upper().replace(" ", ""))
+    tiers = _TIER_WORD_ORDERED_RE.findall(title)
+    if tiers:
+        parts.append(" ".join(t.capitalize() for t in tiers))
+    if _BUNDLE_WORD_RE.search(title):
+        parts.append("Kit")
+    return " · ".join(parts) if parts else None
+
+
+# ------------------------------------------------------- Phase 2: family clarify
+#
+# Query-resolution plan, 2026-09-23, REVISED TWICE same day, both times
+# after a live check against real Amazon.in:
+#
+#   v1 tried to fill a thin candidate pool with extra background searches.
+#      Run live against "raspberry pi", Amazon's own ranking returned
+#      exactly TWO hits clearing _CANDIDATE_MIN_RELEVANCE at all -- one
+#      real board, one accessory (a bare power-supply listing; "power
+#      supply" carries no marker in matcher.py's own _ACCESSORY_MARKERS, a
+#      separate, narrower gap than this fix addresses). No amount of
+#      searching deeper fixes a ranking that thin; direct panel feedback on
+#      that screenshot: stop trying to infer the model from search
+#      results, ASK.
+#
+#   v2 (this version) gated the resulting clarify step on the plain
+#      search's own diversity (_FAMILY_DIVERSITY_MIN, since removed) --
+#      "iphone" cleared it (8+ real distinct listings) and fell through to
+#      a plain candidate grid, which is what v1's own fix already produces
+#      correctly. Direct feedback on THAT screenshot: clarify for every
+#      bare family query, not only thin ones. Building on that feedback
+#      also surfaced a real flaw v1 hadn't hit yet: "iphone"'s live results
+#      included iPhone 18 Pro / 18 Pro Max -- launched after this file's
+#      own curated iPhone entry (below) and this session's own model
+#      cutoff were written, which NEITHER could have named correctly. A
+#      static list, curated or LLM-suggested, cannot outrun a fast-moving
+#      catalogue. _live_family_clarify (below) is the fix: chips are built
+#      from the live search's OWN distinct results FIRST -- always
+#      current, because it IS today's catalogue, not a list about it. The
+#      curated/LLM lineup (_family_clarify) drops to a fallback, for
+#      exactly the case it now still matters: a live result too thin to
+#      build a real choice from (raspberry pi: 1 board, 1 accessory).
+#
+# THIS REUSES THE BRAND-CLARIFY MECHANISM, not a new one: same response
+# shape ({"candidates": [], "clarify": {"message", "chips"}}), same
+# frontend code path (frontend/src/Landing.jsx's `clarify` branch, chip
+# click re-runs /api/resolve with the chip's `term` appended to the typed
+# query) -- no frontend change needed for either revision, only what
+# decides to RETURN that shape changed.
+#
+# NOT VERIFIED LIVE for the LLM branch specifically (no LLM key in this
+# session's environment). The live-results branch (_live_family_clarify)
+# WAS verified live, against the "iphone" screenshot above. The curated
+# branch's "raspberry pi" entry was the direct fix for THAT query's own
+# earlier live screenshot, but is now reached only when a live search is
+# thin -- see _live_family_clarify's own docstring.
+_FAMILY_LINEUP_SYSTEM_PROMPT = (
+    "A shopper searched a product marketplace by brand or product family "
+    "only (e.g. \"raspberry pi\", \"iphone\", \"boat rockerz\"), not a "
+    "specific model. List the real, currently-sold distinct models in that "
+    "family. Respond with a JSON object of exactly one key: "
+    "{\"models\": [...]}, 2 to 6 entries. Each entry must be the FULL "
+    "product name (brand + model, e.g. \"Raspberry Pi 5\", "
+    "\"Raspberry Pi 400\", \"iPhone 17 Pro\") exactly as it would appear "
+    "in a real product listing or search box -- not a bare number, not a "
+    "description. List ONLY models you are confident are real and "
+    "currently sold; if you are not sure a name is real, leave it out "
+    "rather than guess -- never invent a model name or number. If the "
+    "input does not clearly name a real product family, respond with "
+    "{\"models\": []}."
+)
+
+# Hand-curated, checked BEFORE the LLM and for free -- this demo's own
+# reliability must not depend on an LLM key being configured (see this
+# repo's memory on the demo panel's known targets: boAt, Noise, JBL, Sony,
+# plus Raspberry Pi -- the exact query that failed live above). Keyed by
+# the bare family query text; matched via squash() so "boAt Rockerz",
+# "boat rockerz" and "BOAT ROCKERZ" all hit the same entry. Deliberately
+# small: a wrong or stale entry here is worse than falling through to the
+# LLM or the plain candidate list, so this holds only names checked
+# against real, current product lines, not every brand this project knows.
+_CURATED_FAMILY_LINEUPS: dict[str, list[str]] = {
+    "raspberry pi": ["Raspberry Pi 5", "Raspberry Pi 4 Model B",
+                      "Raspberry Pi 400", "Raspberry Pi Zero 2 W",
+                      "Raspberry Pi Pico 2"],
+    "boat rockerz": ["Boat Rockerz 255 Pro+", "Boat Rockerz 235v2",
+                      "Boat Rockerz 450", "Boat Rockerz 510"],
+    "boat airdopes": ["Boat Airdopes 141", "Boat Airdopes 131",
+                       "Boat Airdopes 311 Pro"],
+    "noise colorfit": ["Noise ColorFit Pro 5", "Noise ColorFit Pulse 3",
+                        "Noise ColorFit Icon 2"],
+    "jbl flip": ["JBL Flip 6", "JBL Flip 5", "JBL Flip Essential 2"],
+    "sony wh": ["Sony WH-1000XM5", "Sony WH-CH520"],
+    "iphone": ["iPhone 17", "iPhone 17 Pro", "iPhone 16"],
+}
+
+
+def _query_names_a_specific_model(query: str) -> bool:
+    """True once the query itself already carries a model number or tier
+    word -- e.g. 'raspberry pi 5' or 'iphone 17 pro'. The family-clarify
+    step is for a genuinely BARE family name only ('raspberry pi',
+    'iphone'); a query this specific already names what it wants (see
+    _candidate_relevance's own docstring on why a named tier still gets
+    the full veto), and asking the user to re-clarify something they
+    already said is the exact annoyance this feature must not add."""
+    from src.resolve.matcher import model_number, tier_markers
+
+    return bool(model_number(query)) or bool(tier_markers(query))
+
+
+def _distinct_model_signature_count(titles: list[str], known_brands) -> int:
+    """How many textually distinct products a set of titles represents, by
+    (brand, model-number, tier) -- a DIAGNOSTIC count only, never used to
+    filter, merge or hide an actual candidate (see _candidate_variant_badge's
+    own comment on why display-only vs. filtering carries different risk).
+    Undercounting (e.g. 'Zero 2 W' and 'Pico 2' both reducing to the same
+    bare weak '2') only means the clarify step below fires a little more
+    than strictly necessary; overcounting only means it's skipped when it
+    might have helped. Neither can corrupt what /api/resolve actually
+    returns."""
+    from src.resolve.matcher import brand_of, model_number, tier_markers
+
+    sigs = set()
+    for title in titles:
+        brand = brand_of(title, known_brands) or ""
+        model = model_number(title)
+        sigs.add((brand, model.value if model else "", "".join(sorted(tier_markers(title)))))
+    return len(sigs)
+
+
+# Below this many distinct real products, there is nothing to choose
+# between -- clarify has nothing useful to ask.
+_MIN_CHOICES_TO_CLARIFY = 2
+
+
+def _group_by_signature(relevant: list[tuple[str, str]],
+                         known_brands) -> list[tuple[str, str]]:
+    """One representative (title, asin) per distinct (brand, model, tier)
+    signature in `relevant`, first-seen order preserved -- i.e. Amazon's
+    OWN relevance ranking, not re-sorted. The live-data counterpart to
+    _distinct_model_signature_count, returning the representatives
+    themselves (for chip labels) rather than just a count."""
+    from src.resolve.matcher import brand_of, model_number, tier_markers
+
+    seen = set()
+    out = []
+    for title, asin in relevant:
+        brand = brand_of(title, known_brands) or ""
+        model = model_number(title)
+        sig = (brand, model.value if model else "", "".join(sorted(tier_markers(title))))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append((title, asin))
+    return out
+
+
+def _live_family_clarify(query: str, relevant: list[tuple[str, str]],
+                          known_brands) -> Optional[dict]:
+    """Clarify chips built from the LIVE search's own distinct results --
+    tried BEFORE the curated/LLM lineup (_family_clarify) because it can
+    never go stale the way a hand-written or model-cutoff-limited list can.
+
+    CONFIRMED LIVE 2026-09-23: searching "iphone" returned real current
+    listings for iPhone 17, 17e, 16, 16e, Air, 18 Pro and 18 Pro Max --
+    several of those (the 18-series) launched AFTER this project's own
+    curated iPhone entry was written from training knowledge, which is
+    exactly the failure mode a static list cannot avoid. Preferring the
+    live result here means the choices offered are always whatever Amazon
+    actually has TODAY, not whatever a list or a model's training cutoff
+    happened to know about.
+
+    None if fewer than _MIN_CHOICES_TO_CLARIFY distinct signatures -- the
+    caller then tries _family_clarify (curated/LLM) as the fallback for a
+    thin live result, e.g. "raspberry pi": 1 real board + 1 accessory.
+    """
+    groups = _group_by_signature(relevant, known_brands)
+    if len(groups) < _MIN_CHOICES_TO_CLARIFY:
+        return None
+
+    chips = []
+    for title, _asin in groups[:8]:
+        # Reuses the SAME "head before the spec dump" cut _candidate_
+        # relevance's own scoring already applies to this title -- a chip
+        # label should read like a catalogue entry for the same reason a
+        # relevance score should be judged against one. .rstrip(...): the
+        # word cut can land right after a hyphen/colon a real title used as
+        # its own separator ("iPhone 17 Pro (256GB) - Titanium" at 6 words
+        # -> "...(256GB) -"), leaving a dangling mark a person did not write.
+        label = _clean_candidate_title(title, max_words=6).rstrip(" -,:|")
+        # `query`: this chip already names the whole product, so it is run
+        # as-is. `term` alone is appended to what the user typed (the
+        # curated/category chips' contract), which here doubled the query:
+        # "Boat speaker Buy boAt Stone 350 Bluetooth Speaker".
+        chips.append({"label": label, "term": label, "query": label})
+
+    return {"message": f"Which {query.strip().title()} do you have in mind?", "chips": chips}
+
+
+def _family_lineup(query: str) -> list[str]:
+    """Real, current model names for this bare family query -- the curated
+    list first (free, and covers this demo's own known target brands), an
+    LLM as a broader fallback for anything else. [] if neither has an
+    answer -- never invented past that; the caller falls back to the plain
+    candidate list when this is empty."""
+    from src.resolve.matcher import squash
+
+    sq = squash(query)
+    for key, models in _CURATED_FAMILY_LINEUPS.items():
+        skey = squash(key)
+        if skey == sq or skey in sq or sq in skey:
+            return models
+
+    from src.intelligence.gemini import any_api_key, generate_json
+
+    if not any_api_key():
+        return []
+    try:
+        parsed = generate_json(_FAMILY_LINEUP_SYSTEM_PROMPT, f"Product family: {query}")
+        models = parsed.get("models")
+        if not isinstance(models, list):
+            return []
+        return [m.strip() for m in models if isinstance(m, str) and m.strip()][:6]
+    except Exception:  # noqa: BLE001 -- a bad/unavailable LLM must never break /api/resolve
+        return []
+
+
+def _family_clarify(query: str) -> Optional[dict]:
+    """{"message", "chips"} in the SAME shape /api/resolve's existing
+    bare-brand clarify already returns, or None if _family_lineup has
+    nothing to offer (curated miss AND no/failed LLM) -- the caller then
+    falls back to the plain candidate list, so a family with no known
+    lineup is never left with an empty response.
+
+    Each chip's `term` is the model name with the query's own words
+    stripped off the front ('Raspberry Pi 5' under query 'raspberry pi'
+    becomes the chip term '5'), matching how the EXISTING bare-brand clarify
+    chips work (term 'mobile' appended to 'samsung') -- the frontend appends
+    `term` to whatever the user already typed, so the re-search reads
+    'raspberry pi 5', not a doubled 'raspberry pi raspberry pi 5'. `label`
+    keeps the full name, since that is what a person should actually read.
+    """
+    models = _family_lineup(query)
+    if len(models) < 2:
+        return None
+
+    q_stripped = query.strip()
+    chips = []
+    for m in models[:6]:
+        term = m[len(q_stripped):].strip() if m.lower().startswith(q_stripped.lower()) else m
+        chips.append({"label": m, "term": term or m})
+
+    return {"message": f"Which {q_stripped.title()} do you have in mind?", "chips": chips}
 
 
 # A brand name ALONE is not a specific product -- "Samsung" could mean a
@@ -282,11 +662,13 @@ _CLARIFY_CATEGORY_CHIPS = [
 
 def _irrelevance_breakdown(result: dict) -> list[dict]:
     """Per-reason comment-filter ledger, largest first."""
+    from src.intelligence import topicality
     from src.intelligence.relevance import REASON_LABELS
 
+    labels = {**REASON_LABELS, topicality.REASON: topicality.REASON_LABEL}
     counts = result.get("excluded_irrelevant_by_reason") or {}
     return [
-        {"reason": r, "label": REASON_LABELS.get(r, r), "n": n}
+        {"reason": r, "label": labels.get(r, r), "n": n}
         for r, n in sorted(counts.items(), key=lambda kv: -kv[1])
     ]
 
@@ -711,31 +1093,40 @@ VALIDATION = {
     # every justification was word-for-word identical across all three
     # "independent" annotators. 2026-09-02: a second, independent study on a
     # different 60-product set was checked mechanically for that exact
-    # failure BEFORE anything was computed (zero identical justifications,
-    # vs. 60/60 in a first, rejected resubmission) and found a real result --
-    # see docs/methodology.md sections 5-6 for the full analysis, including
-    # the per-factor breakdown, the E6 star-rating baseline comparison (now
-    # re-run: no difference demonstrated either way), and the E15 weight
-    # refit (now re-run: PASS, beats the shipped DEFAULT_WEIGHTS on
-    # held-out data -- not yet acted on in production). What is still open:
-    # section 6.5's error analysis has not been re-run against this data.
+    # failure BEFORE anything was computed and found a real result.
+    #
+    # UPDATED 2026-09-27 to the CURRENT figures, which this note had not
+    # followed since the 2026-09-09 weight refit and 2026-09-13 f1 fix (it
+    # still said rho = +0.34). Every number below is read from, and must
+    # stay in step with:
+    #   data/eval/e5_annotation.json    composite + per-factor rho, alpha
+    #   data/eval/e6_baselines.json     star rating / review count baselines
+    #   data/eval/e17_paired_bootstrap.json  paired differences, refit vs f6
+    # docs/methodology.md sections 5-6 are older than all three -- trust the
+    # JSON. data/eval/e17_error_analysis.json predates the second study, so
+    # the error analysis really is still open.
     "status": "Validated (partial)",
     "note": "An independent 60-product, 3-annotator human trustworthiness "
-            "study found the Trust Score correlates with blind human "
-            "judgement (Spearman rho = +0.34, 95% CI [+0.09, +0.56], "
-            "excluding zero) -- driven mainly by Evidence Sufficiency and "
-            "Temporal Consistency; the other four factors did not "
-            "individually clear significance. An earlier study was "
+            "study (inter-rater agreement alpha = 0.89) found the Trust Score "
+            "correlates with blind human judgement: Spearman rho = +0.42, "
+            "95% CI [+0.18, +0.62], n = 58, excluding zero. The correlation "
+            "comes mainly from Evidence Sufficiency (+0.71) and Temporal "
+            "Consistency (+0.48). Authenticity correlated negatively (-0.42, "
+            "interval excluding zero); the other three factors did not clear "
+            "significance. Two baselines matter: the raw star rating a "
+            "shopper already sees (+0.17) is not demonstrably worse, since "
+            "the paired difference's interval touches zero, and the plain "
+            "review count (+0.62) did at least as well as the Trust Score. "
+            "Re-fitting the weights on this data scores higher on held-out "
+            "products (+0.76), but mostly by moving weight onto Evidence "
+            "Sufficiency, which alone reaches +0.71; because that factor "
+            "measures how much evidence exists rather than whether it can "
+            "be believed, the refit is not adopted. An earlier study was "
             "retracted on 2026-08-29 because its annotators' independence "
             "could not be verified; this repeat was checked for that exact "
-            "failure before any number was computed. Also re-run: the "
-            "comparison against the raw star rating a shopper already sees "
-            "-- the two intervals fully overlap, so no difference is "
-            "demonstrated in either direction. A separate check found that "
-            "re-fitting the six factors' weights on this data beats the "
-            "shipped allocation on held-out products, which the shipped "
-            "score does not yet reflect. Still open: the per-product error "
-            "analysis has not been re-run against this verified data.",
+            "failure before any number was computed. Still open: the "
+            "per-product error analysis has not been re-run on this data, "
+            "and a pre-registered held-out study (E19) has not been rated yet.",
 }
 
 
@@ -775,6 +1166,20 @@ def _aspect_breakdown(units, F, title: str = ""):
     by evidence, then show the top few" is the frontend's job (it slices
     this list), never a second taxonomy of "which aspects matter" invented
     on the frontend.
+
+    `score` (added 2026-09-23, panel request for a flash.co-style per-aspect
+    bar): round(100 * positive fraction) of the SAME pooled distribution
+    already computed for ranking (`agg`) -- not a second, independently
+    fabricated number, and not a product-quality rating. It is deliberately
+    "% of credible mentions that were positive", the one aspect-level claim
+    this evidence can actually support; the frontend's own copy must keep
+    saying that plainly (see AspectScoreSection's own comment) rather than
+    let a bare "92" read as "this camera scores 92/100", which would
+    contradict NFR11 (a score describes the EVIDENCE, never the product --
+    see this module's own header docstring and Landing.jsx's footer line).
+    Present in BOTH modes, from the same `agg`, so cross_platform and
+    aggregate aspects are comparable on this one number even though their
+    distributions come from different pools.
     """
     from src.intelligence.aspect_taxonomy import detect_category, taxonomy_for
 
@@ -789,6 +1194,7 @@ def _aspect_breakdown(units, F, title: str = ""):
         # no unit count, and ranking needs one either way.
         agg = F.aspect_overall_distribution(credible, aspect)
         n_units = agg[1] if agg else 0
+        score = round(100 * agg[0][0]) if agg else None
         hit = rich.get(aspect)
         if hit:
             out.append({
@@ -799,6 +1205,7 @@ def _aspect_breakdown(units, F, title: str = ""):
                 },
                 "agreement": hit["agreement"],
                 "n_units": n_units,
+                "score": score,
             })
         elif agg:
             dist, n = agg
@@ -807,13 +1214,20 @@ def _aspect_breakdown(units, F, title: str = ""):
                 "distribution": {"positive": dist[0], "neutral": dist[1],
                                   "negative": dist[2]},
                 "n_units": n,
+                "score": score,
             })
     out.sort(key=lambda a: -a["n_units"])
     return out
 
 
 _ASSESS_CACHE: dict[tuple[str, str], tuple[float, list, dict]] = {}
-_ASSESS_CACHE_TTL_S = 600
+# 6 hours (was 10 minutes until 2026-09-24). Past this, the next tab a user
+# opens on a product page -- Specs, Research, Ask, the gallery -- re-runs
+# the WHOLE assessment: every model again, and a live re-scrape too if the
+# 24h collection cache (src.db.collection_cache) can't serve it. Ten minutes
+# made that routine for anyone who read a page for a while. Memory is not
+# the constraint: one product's units are a few hundred KB.
+_ASSESS_CACHE_TTL_S = 6 * 60 * 60
 
 
 def _cache_get(product_id: str, title: str):
@@ -839,7 +1253,50 @@ def _cache_put(product_id: str, title: str, units, result) -> None:
     _ASSESS_CACHE[(product_id, title)] = (time.monotonic(), units, result)
 
 
-def _assess(product_id: str, title: str, brand: Optional[str] = None):
+# The Amazon.in listing the user picked for a product (from /api/resolve),
+# remembered by the stream so a later re-collection (the assessment cache
+# expired, or another endpoint got there first) scores the same listing
+# instead of re-searching by title text.
+_PICKED_ASIN: dict[tuple[str, str], str] = {}
+
+# Which products each browser has opened: {session id: {(product_id,
+# title): (monotonic time, asin)}}. _ASSESS_CACHE is shared by every visitor
+# (one live collection per product, whoever asks), so "products you
+# checked" and the session rank must be filtered through this, never read
+# straight off the cache -- otherwise every visitor sees everyone's lookups.
+# The id is the `tsid` cookie set in src.api.main.
+_SESSION_VIEWS: dict[str, dict[tuple[str, str], tuple[float, Optional[str]]]] = {}
+
+
+def note_view(sid: Optional[str], product_id: str, title: str,
+              asin: Optional[str] = None) -> None:
+    import time
+
+    if sid:
+        _SESSION_VIEWS.setdefault(sid, {})[(product_id, title)] = (time.monotonic(), asin)
+
+
+def session_entries(sid: Optional[str]):
+    """[(product_id, title, units, result, asin)] still in _ASSESS_CACHE and
+    opened by this session. `sid=None` (the CLI and unit tests, which have
+    no browser) means every cached product."""
+    import time
+
+    now = time.monotonic()
+    views = None if sid is None else _SESSION_VIEWS.get(sid, {})
+    out = []
+    for (pid, title), (stamp, units, result) in list(_ASSESS_CACHE.items()):
+        if now - stamp > _ASSESS_CACHE_TTL_S:
+            continue
+        if views is not None and (pid, title) not in views:
+            continue
+        asin = (views or {}).get((pid, title), (0, None))[1] or _PICKED_ASIN.get((pid, title))
+        out.append((pid, title, units, result, asin))
+    return out
+
+
+def _assess(product_id: str, title: str, brand: Optional[str] = None,
+            asin: Optional[str] = None):
     """The one scoring path. See this module's own docstring on why
     there is exactly one, for collection as well as for scoring.
 
@@ -853,15 +1310,24 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None):
     from src.intelligence import (absa, credibility, heuristic_fabrication,
                                    informativeness, relevance, sponsorship)
     from src.intelligence import sentiment as sentiment_mod
-    from src.trust.score import compute_trust_score
+    from src.trust import score_v2
     import demo as D
 
-    units, video_meta = D.collect_live_units(product_id, title, brand)
+    clock = _StageClock()
+    if asin:
+        _PICKED_ASIN[(product_id, title)] = asin
+    asin = asin or _PICKED_ASIN.get((product_id, title))
+    units, video_meta = D.collect_live_units(product_id, title, brand, asin=asin)
+    clock.lap("collect")
     if not units:
         raise HTTPException(404, f"No evidence for product {product_id}")
     sentiment_mod.apply_sentiment(units)
+    clock.lap("sentiment")
     credibility.apply_credibility(units)
     heuristic_fabrication.apply_heuristic_fabrication(units)
+    # No-op unless TRUTHIFIED_TRUST_MODEL=v2 (src/trust/score_v2.py): marks
+    # off-topic threads before the relevance filter, which never overwrites.
+    score_v2.prepare_units(units, title)
     relevance.apply_relevance_filter(units)
     # Reporting only -- feeds the Evidence Quality panel
     # (_evidence_quality_summary), never f6 itself. See factors.
@@ -876,8 +1342,11 @@ def _assess(product_id: str, title: str, brand: Optional[str] = None):
     from src.intelligence.aspect_taxonomy import detect_category, patterns_for
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
-    result = compute_trust_score(units)
+    clock.lap("analysis")
+    result = score_v2.score_units(units)
+    clock.lap("scoring")
     _cache_put(product_id, title, units, result)
+    _TIMING_LOG.info("assess (non-stream) %s %r: %s", product_id, title, clock.summary())
     return units, result
 
 
@@ -913,7 +1382,7 @@ def _amazon_spec_details(asin: str) -> dict:
     return details
 
 
-def _product_specs(title: str, units) -> dict:
+def _product_specs(title: str, units, allow_ai: bool = True) -> dict:
     """
     Full product details for the Details tab -- deliberately NOT the /ask
     RAG chat's job (that route stays evidence-only, see src/rag/retrieve.py's
@@ -967,6 +1436,10 @@ def _product_specs(title: str, units) -> dict:
         result = attempt()
         if result:
             return result
+
+    if not allow_ai:
+        return {"available": False, "source": None, "groups": [], "about": [], "sources": [],
+                "reason": "No spec sheet found."}
 
     from src.intelligence.product_specs import generate_full_specs
 
@@ -1115,6 +1588,33 @@ def _amazon_spec_answer(units, question: str) -> Optional[dict]:
     return {"available": True, "items": items, "source": "amazon_listing", "asin": asin}
 
 
+def _product_score(units, result: dict, aspects, title: str) -> dict:
+    """The Product Score -- never fetches, never calls an LLM.
+
+    The flash.co-style verdict (src.intelligence.verdict) when one is cached
+    for this evidence; otherwise the old fixed-weight formula
+    (src.intelligence.product_score) with `method: "formula"`, which the
+    page shows until the verdict is ready (see GET .../product-score)."""
+    from src.collect.expert_reviews import cached_expert_reviews
+    from src.intelligence import verdict as V
+    from src.intelligence.product_score import compute_product_score
+
+    experts = cached_expert_reviews(title)
+    v = V.cached_verdict(title, units, experts)
+    if v and v.get("available"):
+        return v
+    formula = compute_product_score(units, result, aspects, experts=experts)
+    return {**formula, "method": "formula",
+            "verdict_reason": (v or {}).get("reason") or V.failure_reason(title, units, experts)}
+
+
+def _verdict_specs(title: str, units) -> Optional[dict]:
+    """_product_specs without its last step: the verdict only scores from a
+    real spec sheet, never the AI-generated one."""
+    spec = _product_specs(title, units, allow_ai=False)
+    return spec if spec.get("available") else None
+
+
 def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
     """
     Shapes one /api/product/{id} response. Pulled out of the route handler
@@ -1128,7 +1628,12 @@ def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
 
     available = [k for k, v in (result.get("factors") or {}).items()
                  if v is not None]
-    weights = renormalise(DEFAULT_WEIGHTS, available) if available else {}
+    if result.get("trust_model") == "v2":
+        # v2 carries its own effective weights (gate x quality weight); the
+        # gate has no additive share, so f6 shows a value and no weight.
+        weights = dict(result.get("weights_used") or {})
+    else:
+        weights = renormalise(DEFAULT_WEIGHTS, available) if available else {}
     breakdown = []
     for key, info in FACTOR_INFO.items():
         value = (result.get("factors") or {}).get(key)
@@ -1227,13 +1732,30 @@ def _product_payload(product_id: str, title: str, units, result: dict) -> dict:
                           for k in ("positive", "neutral", "negative")},
             "sentiment_by_source": sentiment_by_source,
             "aspects": aspects,
-            "aspects_caveat": ASPECT_CAVEAT,
+            "aspects_caveat": _aspect_caveat(),
             "aspects_caveat_short": ASPECT_CAVEAT_SHORT,
             "evidence_quality": evidence_quality,
+            # EXPERIMENTAL, display-only -- "how good is it", beside the
+            # Trust Score's "can the reviews be believed", never inside it.
+            # Uses expert ratings only if they're already cached (no network
+            # here); the background prefetch fills them in, and
+            # GET /api/product/{id}/product-score recomputes once it has.
+            "product_score": _product_score(units, result, aspects, title),
             "verdict": verdict,
             "verdict_note": VERDICT_NOTE.get(verdict) if verdict else None,
             "validation": VALIDATION if verdict else None,
         }
+
+
+def _sample_quote(units: list) -> Optional[str]:
+    """One short review from a source that just finished, for the live
+    progress view's "so far" card -- the first one long enough to say
+    something and short enough to read at a glance, never invented."""
+    for u in units:
+        text = " ".join((u.text or "").split())
+        if 40 <= len(text) <= 220:
+            return text if len(text) <= 140 else text[:137].rstrip() + "…"
+    return None
 
 
 def _sse(payload: dict) -> str:
@@ -1242,9 +1764,13 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def _assess_events(product_id: str, title: str):
+def _assess_events(product_id: str, title: str, asin: Optional[str] = None):
     """
-    Generator behind GET /api/product/{id}/assess-stream. Same steps
+    Generator behind GET /api/product/{id}/assess-stream. `asin` -- forwarded
+    to amazon_in_live.ensure_amazon_in_collected only (see its own docstring)
+    when the caller already resolved this product to one specific Amazon.in
+    listing; every other source (reddit, youtube) has no such notion and is
+    unaffected. Same steps
     _assess() runs, broken apart so each one can report when it starts and
     finishes -- real per-stage status, not the animated-but-invented
     percentages App.jsx's header comment records rejecting from the original
@@ -1286,7 +1812,25 @@ def _assess_events(product_id: str, title: str):
         So a client that only reads the LAST event gets byte-identical JSON
         to a plain GET /api/product/{id} -- one response shape, whichever
         way it arrived.
+
+    CACHED RESULT FIRST (changed 2026-09-26)
+        When _ASSESS_CACHE already holds this product's result (the same one
+        every other endpoint serves), the stream sends it straight away as
+        the "complete" event instead of re-running the pipeline. Measured
+        before: every page reload, tab restore or shared link re-ran
+        sentiment + analysis + scoring, ~80 s, for a result computed
+        minutes earlier. The cache's own TTL (_ASSESS_CACHE_TTL_S) still
+        decides when a product is checked again from scratch.
     """
+    if asin:
+        _PICKED_ASIN[(product_id, title)] = asin
+    cached = _cache_get(product_id, title)
+    if cached is not None:
+        units, result = cached
+        yield _sse({"stage": "complete", "cached": True,
+                    "result": _product_payload(product_id, title, units, result)})
+        return
+
     from concurrent.futures import ThreadPoolExecutor
 
     from src.collect import amazon_in_live, reddit_live, youtube_live
@@ -1294,7 +1838,7 @@ def _assess_events(product_id: str, title: str):
     from src.intelligence import (absa, credibility, heuristic_fabrication,
                                    informativeness, relevance, sponsorship)
     from src.intelligence import sentiment as sentiment_mod
-    from src.trust.score import compute_trust_score
+    from src.trust import score_v2
     import demo as D
 
     # Same permissive guess demo.collect_live_units makes internally --
@@ -1314,6 +1858,7 @@ def _assess_events(product_id: str, title: str):
         _youtube_video_meta["value"] = yt_meta
         return yt_units
 
+    clock = _StageClock()
     units: list = []
     with ThreadPoolExecutor(max_workers=1) as youtube_pool:
         youtube_future = youtube_pool.submit(
@@ -1325,23 +1870,40 @@ def _assess_events(product_id: str, title: str):
         # source's live search is now wrapped by get_or_refresh, which may
         # resolve from Postgres without a live search at all -- see this
         # generator's own docstring.
-        for stage, source_key, ensure_fn in (
-            ("reddit", "reddit", reddit_live.ensure_reddit_collected),
-            ("amazon_in", "amazon", amazon_in_live.ensure_amazon_in_collected),
+        for stage, source_key, ensure_fn, extra_kwargs in (
+            ("reddit", "reddit", reddit_live.ensure_reddit_collected, {}),
+            ("amazon_in", "amazon", amazon_in_live.ensure_amazon_in_collected, {"asin": asin}),
         ):
             yield _sse({"stage": stage, "status": "collecting"})
             new_units = get_or_refresh(product_id, source_key,
-                lambda ensure_fn=ensure_fn: ensure_fn(product_id, title, brand))
+                lambda ensure_fn=ensure_fn, extra_kwargs=extra_kwargs:
+                    ensure_fn(product_id, title, brand, **extra_kwargs))
             units.extend(new_units)
-            yield (_sse({"stage": stage, "status": "done", "n": len(new_units)}) if new_units
-                   else _sse({"stage": stage, "status": "unavailable"}))
+            elapsed = clock.lap(stage)
+            yield (_sse({"stage": stage, "status": "done", "n": len(new_units), "elapsed_s": elapsed,
+                         "sample": _sample_quote(new_units)})
+                   if new_units else _sse({"stage": stage, "status": "unavailable", "elapsed_s": elapsed}))
 
         youtube_units = youtube_future.result()
+        # Only the time YouTube kept us waiting AFTER Reddit + Amazon.in --
+        # it ran alongside them.
+        elapsed = clock.lap("youtube_wait")
 
     video_meta = _youtube_video_meta.get("value", {})
     units.extend(youtube_units)
-    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units)}) if youtube_units
-           else _sse({"stage": "youtube", "status": "unavailable"}))
+    yield (_sse({"stage": "youtube", "status": "done", "n": len(youtube_units), "elapsed_s": elapsed,
+                 "sample": _sample_quote(youtube_units)})
+           if youtube_units else _sse({"stage": "youtube", "status": "unavailable", "elapsed_s": elapsed}))
+
+    # The creators' own spoken reviews -- the same step, and the same helper,
+    # demo.collect_live_units runs, so the stream and GET /api/product/{id}
+    # score a product from the same sources. Its own log line only: it is
+    # part of YouTube, so the progress rows don't gain a step.
+    yield _sse({"stage": "transcripts", "status": "running"})
+    transcript_units = D.collect_transcript_units(product_id, youtube_units, video_meta)
+    units.extend(transcript_units)
+    yield _sse({"stage": "transcripts", "status": "done", "n": len(transcript_units),
+                "elapsed_s": clock.lap("transcripts")})
 
     units = D._dedup_by_text(units)
     if not units:
@@ -1351,25 +1913,44 @@ def _assess_events(product_id: str, title: str):
 
     yield _sse({"stage": "sentiment", "status": "running"})
     sentiment_mod.apply_sentiment(units)
-    yield _sse({"stage": "sentiment", "status": "done"})
+    from collections import Counter
+
+    split = Counter(u.sentiment_label for u in units if u.sentiment_label)
+    yield _sse({"stage": "sentiment", "status": "done", "elapsed_s": clock.lap("sentiment"),
+                "split": {k: split.get(k, 0) for k in ("positive", "neutral", "negative")}})
 
     yield _sse({"stage": "analysis", "status": "running"})
     credibility.apply_credibility(units)
     heuristic_fabrication.apply_heuristic_fabrication(units)
+    # No-op unless TRUTHIFIED_TRUST_MODEL=v2 (src/trust/score_v2.py): marks
+    # off-topic threads before the relevance filter, which never overwrites.
+    score_v2.prepare_units(units, title)
     relevance.apply_relevance_filter(units)
     informativeness.apply_informativeness(units)
     sponsorship.apply_sponsorship(units, cache=video_meta)
     from src.intelligence.aspect_taxonomy import detect_category, patterns_for
 
     absa.apply_absa(units, patterns=patterns_for(detect_category(title)))
-    yield _sse({"stage": "analysis", "status": "done"})
+    from src.trust.factors import credible_subset
+
+    yield _sse({"stage": "analysis", "status": "done", "elapsed_s": clock.lap("analysis"),
+                "n_total": len(units), "n_credible": len(credible_subset(units))})
 
     yield _sse({"stage": "scoring", "status": "running"})
-    result = compute_trust_score(units)
-    yield _sse({"stage": "scoring", "status": "done"})
+    result = score_v2.score_units(units)
+    yield _sse({"stage": "scoring", "status": "done", "elapsed_s": clock.lap("scoring")})
 
     _cache_put(product_id, title, units, result)
-    yield _sse({"stage": "complete",
-                "result": _product_payload(product_id, title, units, result)})
+    payload = _product_payload(product_id, title, units, result)
+    clock.lap("payload")
+    # Expert reviews for the Product Score, looked up in the background from
+    # here on -- see src.api.research.prefetch_experts. Only for a scored
+    # product: a refused one has no Product Score to feed.
+    if not result.get("refused"):
+        from src.api.research import prefetch_experts
+
+        prefetch_experts(title)
+    _TIMING_LOG.info("assess %s %r: %s", product_id, title, clock.summary())
+    yield _sse({"stage": "complete", "result": payload})
 
 

@@ -173,7 +173,11 @@ def build_query(title: str, brand: Optional[str] = None) -> str:
     with a separate job, not one more keyword competing for those 6 slots.
     """
     cleaned = re.sub(r"[^\w\s-]", " ", title)
-    tokens = [t for t in cleaned.split() if t.strip()]
+    # Store-page and category words say nothing about WHICH product:
+    # "Boat speaker Buy boAt Stone 350 ..." searched as "Boat speaker Buy
+    # review" (2026-09-28). Same word list as reddit_opencli.thread_matcher.
+    from src.collect.reddit_opencli import _GENERIC_NAME_WORDS
+    tokens = [t for t in cleaned.split() if t.strip() and t.lower() not in _GENERIC_NAME_WORDS]
     model = next((t for t in tokens
                   if any(c.isdigit() for c in t) and any(c.isalpha() for c in t)), None)
     parts: list[str] = []

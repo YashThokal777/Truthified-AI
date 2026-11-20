@@ -67,9 +67,13 @@ import json
 import re
 import shutil
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 import time
 
-REQUEST_SLEEP = 2.0        # seconds after every opencli call; real browser, real account
+from src.collect.bridge_lock import one_browser_job
+
+REQUEST_SLEEP = 2.0        # seconds after every `open` (page load); real browser, real account
 CLI_TIMEOUT = 90           # seconds per opencli subprocess call
 
 # Fixed, dedicated session -- deliberately NOT amazon_in_opencli.py's own
@@ -95,20 +99,81 @@ _OPENCLI = shutil.which("opencli")
 # best-effort filter.
 _UNSAFE_URL_CHARS = re.compile(r"[&|<>^\"'\r\n\t\x00]")
 
+# Links copied from ads, search results and shares carry tracking parameters
+# (utm_*, gclid, gad_*, ...) joined by `&` -- which the hard refusal above
+# rejects, so a perfectly good Croma/Amazon product link failed outright
+# (2026-10-16). They never identify the product, so they are dropped first.
+_TRACKING_PARAM = re.compile(
+    r"^(utm_\w+|gclid|gbraid|wbraid|gad_\w+|fbclid|msclkid|igshid|ref|ref_|tag|"
+    r"cmpid|cid|_ga|_gl|mc_\w+|spm|pf_rd_\w+|pd_rd_\w+|dib|dib_tag|crid|sprefix|qid|sr|th|psc)$", re.I)
+
+
+_TITLE_NOISE_PREFIX = re.compile(r"^\s*buy\s+", re.I)
+_TITLE_NOISE_SUFFIX = re.compile(
+    r"\s*(?:online)?\s*(?:at (?:best )?price[^|\-:]*)?\s*[-|:]\s*"
+    r"(?:croma|flipkart|amazon\.in|reliance digital|vijay sales|tata cliq)[^|]*$", re.I)
+
+
+def clean_title(title: str) -> str:
+    """'Buy Apple iPhone 17 (256GB, Black) Online - Croma' -> 'Apple iPhone 17
+    (256GB, Black)': shop boilerplate is not part of the product's name and
+    would otherwise be searched for verbatim."""
+    t = _TITLE_NOISE_PREFIX.sub("", title)
+    return _TITLE_NOISE_SUFFIX.sub("", t).strip() or title
+
+
+def clean_url(url: str) -> str:
+    """Drop tracking parameters and the fragment from a pasted product link.
+    If more than one parameter is still left (a real multi-parameter query),
+    drop the whole query string: product pages are identified by their path."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        u = urlsplit(url.strip())
+    except ValueError:
+        return url
+    keep = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+            if not _TRACKING_PARAM.match(k)]
+    if len(keep) > 1:
+        keep = []
+    return urlunsplit((u.scheme, u.netloc, u.path, urlencode(keep), ""))
+
 # Run once in the live page (see module docstring for why eval, not
 # Markdown extraction). Standard meta tags first (works on any site that
 # publishes them), then Amazon's own real product-image element (confirmed
 # live to hold the true photo, not a sprite), then a generic <img> as a
 # last resort -- always something over nothing, never a fabricated value.
+#
+# PRICE added 2026-09-23, same call -- this eval already loads the page for
+# the image, so reading price here costs nothing extra (no second opencli
+# round trip). Returned as the RAW DISPLAY TEXT ('.a-offscreen' already
+# renders as "₹4,499.00" on amazon.in), not parsed into a number: this
+# project passes scraped strings through rather than reimplementing
+# currency/locale parsing, and a raw string can never be silently wrong
+# about what currency it's in. Amazon does not reliably publish a price
+# `og:` meta tag (confirmed live: absent on multiple real amazon.in product
+# pages), so the DOM selectors are the primary path there --
+# '#corePrice_feature_div .a-price .a-offscreen' is the current buy-box
+# price; the bare '.a-price .a-offscreen' and the older '#priceblock_*' ids
+# are fallbacks for layout variants. `product:price:amount` (+ currency)
+# covers non-Amazon sites that DO publish it. null, never a guess, if none
+# of these are present.
 _PREVIEW_JS = (
     "(() => {"
     "const meta = (sel) => { const el = document.querySelector(sel); return el ? el.content : null; };"
     "const img = (sel) => { const el = document.querySelector(sel); return el ? el.src : null; };"
+    "const text = (sel) => { const el = document.querySelector(sel); "
+    "const t = el ? el.textContent : null; return t ? t.trim() : null; };"
     "const title = meta('meta[property=\"og:title\"]') || meta('meta[name=\"twitter:title\"]')"
     " || document.title || null;"
     "const image = meta('meta[property=\"og:image\"]') || meta('meta[name=\"twitter:image\"]')"
     " || img('#landingImage') || img('#imgTagWrapperId img') || img('img') || null;"
-    "return { title, image };"
+    "const amount = meta('meta[property=\"product:price:amount\"]');"
+    "const currency = meta('meta[property=\"product:price:currency\"]');"
+    "const price = (amount ? (currency ? currency + ' ' + amount : amount) : null)"
+    " || text('#corePrice_feature_div .a-price .a-offscreen')"
+    " || text('.a-price .a-offscreen')"
+    " || text('#priceblock_ourprice') || text('#priceblock_dealprice') || null;"
+    "return { title, image, price };"
     "})()"
 )
 
@@ -147,7 +212,7 @@ def _browser_cmd(*args: str) -> dict:
     -- confirmed live (amazon_in_opencli.py) that these subcommands print
     JSON by default, no `-f json` needed."""
     _require_opencli()
-    cmd = [_OPENCLI, "browser", _SESSION, *args]
+    cmd = [_OPENCLI, "browser", _SESSION, *args, *OPENCLI_WINDOW_ARGS]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, timeout=CLI_TIMEOUT, shell=False,
@@ -158,7 +223,13 @@ def _browser_cmd(*args: str) -> dict:
     except subprocess.TimeoutExpired:
         raise LinkPreviewError(f"opencli timed out after {CLI_TIMEOUT}s: browser {' '.join(args)}")
     finally:
-        time.sleep(REQUEST_SLEEP)
+        # Pace only the command that makes the SITE load something. `open`
+        # navigates; `extract`/`eval`/`close` work on the page already in
+        # the tab, so waiting after them only slowed every fetch by ~4s
+        # without making us any gentler on the site: consecutive
+        # navigations are still at least REQUEST_SLEEP apart.
+        if args and args[0] == "open":
+            time.sleep(REQUEST_SLEEP)
 
     if proc.returncode != 0:
         raise LinkPreviewError(f"opencli failed (browser {' '.join(args)}): "
@@ -169,26 +240,41 @@ def _browser_cmd(*args: str) -> dict:
         raise LinkPreviewError(f"could not parse opencli output as JSON: {e}")
 
 
+def _busy_preview(url: str, *, title_fallback: str | None = None) -> dict:
+    return {"available": False, "reason": "the browser is busy with another page -- try again",
+            "title": title_fallback or url, "image_url": None, "price": None, "source_url": url}
+
+
+@one_browser_job(on_busy=_busy_preview)
 def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
     """
-    Best-effort preview for ANY url: {available, title, image_url,
+    Best-effort preview for ANY url: {available, title, image_url, price,
     source_url}. `title_fallback` is used only when the page itself yields
     no usable title (or the fetch fails outright) -- pass the caller's own
     already-known title (e.g. an Amazon.in search result's title) when
     there is one, since that is always better than reading the page a
     second time.
+
+    `price` is the raw on-page display text (e.g. "₹4,499.00") or None --
+    never required for `available`, unlike the image: a real product page
+    with a temporarily out-of-stock or hidden price is still the product
+    the user asked to confirm.
     """
+    url = clean_url(url)
+    url = clean_url(url)
     if _UNSAFE_URL_CHARS.search(url):
         return {"available": False, "reason": "unsupported characters in url",
-                "title": title_fallback or url, "image_url": None, "source_url": url}
+                "title": title_fallback or url, "image_url": None, "price": None,
+                "source_url": url}
 
     try:
         _browser_cmd("open", url)
         result = _browser_cmd("eval", _PREVIEW_JS)
-        title = (result.get("title") or "").strip()
+        title = clean_title((result.get("title") or "").strip())
         image = result.get("image") or None
         if image and not _looks_like_a_product_image(image):
             image = None
+        price = (result.get("price") or "").strip() or None
 
         # CONFIRMED LIVE 2026-08-31: a search-results/category page (not a
         # specific product page) still has a real <title> -- "Amazon.in :
@@ -205,18 +291,20 @@ def fetch_preview(url: str, *, title_fallback: str | None = None) -> dict:
             return {"available": False,
                     "reason": "no product image found -- this looks like a "
                               "search or category page, not a specific product",
-                    "title": title_fallback or url, "image_url": None,
+                    "title": title_fallback or url, "image_url": None, "price": None,
                     "source_url": url}
 
         return {
             "available": True,
             "title": title or title_fallback or url,
             "image_url": image,
+            "price": price,
             "source_url": url,
         }
     except LinkPreviewError as e:
         return {"available": False, "reason": str(e),
-                "title": title_fallback or url, "image_url": None, "source_url": url}
+                "title": title_fallback or url, "image_url": None, "price": None,
+                "source_url": url}
     finally:
         try:
             _browser_cmd("close")

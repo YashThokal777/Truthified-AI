@@ -17,13 +17,13 @@ from src.intelligence import product_specs as S
 
 class TestNoApiKey:
     def test_missing_key_degrades_without_calling_gemini(self):
-        with patch("src.intelligence.product_specs.api_key", return_value=None), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value=None), \
              patch("src.intelligence.product_specs.generate_json") as mock_gen:
             result = S.generate_spec_answer("Logitech G502 Hero", "Logitech",
                                             "is this compatible with a MacBook?")
         mock_gen.assert_not_called()
         assert result == {"available": False,
-                          "reason": "GEMINI_API_KEY is not configured.",
+                          "reason": "No AI provider key is configured (GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).",
                           "answer": None, "confidence": None, "model": None}
 
 
@@ -33,7 +33,7 @@ class TestGenerateSpecAnswer:
                              "supported by macOS -- confirm the exact "
                              "connection your Mac model has before buying.",
                    "confidence": "medium"}
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json", return_value=payload):
             result = S.generate_spec_answer("Logitech G502 Hero", "Logitech",
                                             "is this compatible with a MacBook?")
@@ -48,21 +48,21 @@ class TestGenerateSpecAnswer:
         same rule this project applies to fabrication_prob/irrelevance_prob
         being None rather than assumed clean."""
         payload = {"answer": "Some hedged answer."}
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json", return_value=payload):
             result = S.generate_spec_answer("Some Product", None, "some question")
         assert result["confidence"] == "low"
 
     def test_garbage_confidence_value_defaults_to_low(self):
         payload = {"answer": "Some hedged answer.", "confidence": "very sure!!"}
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json", return_value=payload):
             result = S.generate_spec_answer("Some Product", None, "some question")
         assert result["confidence"] == "low"
 
     def test_empty_answer_is_unavailable_not_a_blank_success(self):
         payload = {"answer": "", "confidence": "high"}
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json", return_value=payload):
             result = S.generate_spec_answer("Some Product", None, "some question")
         assert result["available"] is False
@@ -71,7 +71,7 @@ class TestGenerateSpecAnswer:
     def test_model_or_network_failure_degrades_gracefully(self):
         """The one contract that matters most: a broken model call must cost
         one missing fallback, never break the /ask endpoint."""
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json",
                    side_effect=RuntimeError("connection reset")):
             result = S.generate_spec_answer("Some Product", None, "some question")
@@ -80,7 +80,7 @@ class TestGenerateSpecAnswer:
         assert result["answer"] is None
 
     def test_malformed_json_from_the_model_degrades_gracefully(self):
-        with patch("src.intelligence.product_specs.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.product_specs.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.product_specs.generate_json",
                    side_effect=ValueError("Expecting value: line 1 column 1")):
             result = S.generate_spec_answer("Some Product", None, "some question")

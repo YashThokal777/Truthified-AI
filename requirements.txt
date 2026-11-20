@@ -9,10 +9,21 @@ huggingface_hub==0.27.0
 # instead (that module documents the block observed at ~40 consecutive fetches).
 youtube-transcript-api==1.2.4
 transformers==4.47.1
+sentencepiece==0.2.2   # DeBERTa-v3 ABSA tokenizer (src/intelligence/absa_deberta.py)
+protobuf==7.35.1
 torch==2.6.0
 
 # --- numerics (trust score, entropy weighting, bootstrap) -------------------
 numpy==2.2.1
+
+# --- API server (src/api) ----------------------------------------------------
+# Were commented out under "next phase" long after src/api shipped, so a fresh
+# `pip install -r requirements.txt` could not start the dashboard's backend.
+# Pinned to the versions the test suite passes on.
+fastapi==0.141.1                 # pulls in pydantic and starlette
+uvicorn==0.52.1                  # `python -m uvicorn src.api.main:app`
+requests==2.34.2                 # every REST call: Gemini/Groq/OpenAI, SearXNG, Wikidata, ...
+httpx==0.28.1                    # fastapi.testclient.TestClient (tests only)
 
 # --- persistence ------------------------------------------------------------
 sqlalchemy==2.0.36
@@ -30,14 +41,21 @@ pandas                           # Salminen CSV
 
 # --- AI review summary & RAG chat generation ---------------------------------
 # src/intelligence/gemini.py (shared client, called from llm_summary.py,
-# product_specs.py, src/rag/retrieve.py and src/rag/chat.py) is a fallback
-# chain across four providers -- Gemini and two more (Groq, OpenAI) talk to
-# their REST APIs directly over `requests`, no dedicated SDK needed; only
+# product_specs.py, verdict.py, src/rag/retrieve.py and src/rag/chat.py) is a
+# fallback chain across four providers -- Gemini and two more (Groq, OpenAI)
+# talk to their REST APIs directly over `requests` (above), no dedicated SDK; only
 # Claude Haiku needs one. Only one provider needs a key configured in .env
 # (not committed) for AI features to work: GEMINI_API_KEY, GROQ_API_KEY,
 # ANTHROPIC_API_KEY, OPENAI_API_KEY -- see that module's own docstring for
 # the try order.
 anthropic==0.40.0                # src/intelligence/gemini.py's Claude Haiku fallback
+
+# --- optional local ML (2026-09-26) -----------------------------------------
+# Weights are fetched once with `python -m src.intelligence.local_models
+# --download` into data/models/; every feature falls back to its old
+# behaviour when they are missing. scikit-learn (above) supplies HDBSCAN,
+# IsolationForest and nan_euclidean_distances.
+lingua-language-detector==2.2.0  # src/preprocess/langid.py
 
 # --- next phase (uncomment as each component lands) -------------------------
 # sentence-transformers==3.3.1   # product identity resolution, RAG embeddings
@@ -48,5 +66,3 @@ google-api-python-client==2.157.0  # YouTube Data API v3 (src/collect/youtube_lo
 chromadb                         # FR29 vector store; embeddings supplied
                                  # by src/rag/retrieve.py, so no model download
 # langchain==0.3.14              # RAG orchestration
-# fastapi==0.115.6
-# uvicorn==0.34.0

@@ -1,0 +1,22 @@
+{
+  "tau_group": 0.245,
+  "a": -1.4994,
+  "b": 5.898,
+  "provenance": {
+    "script": "src/eval/e28_topicality.py",
+    "fitted_utc": "2026-11-15T07:35:48+00:00",
+    "seed": 20260726,
+    "n_products": 173,
+    "n_reviews": 9367,
+    "n_groups": 924,
+    "group_size": 10,
+    "products_excluded_as_human_rated": 150,
+    "labels": "own-title vs other-title pairs of marketplace reviews; no human label",
+    "group_balanced_error_at_tau": 0.1445,
+    "group_recall_on_topic_at_tau": 0.8734,
+    "group_recall_off_topic_at_tau": 0.8377,
+    "unit_logistic_accuracy": 0.7012,
+    "unit_similarity_own_median": 0.3632,
+    "unit_similarity_other_median": 0.1704
+  }
+}

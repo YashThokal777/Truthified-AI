@@ -1,0 +1,15 @@
+# Local SearXNG for fast product search in /api/resolve.
+#   docker compose -f docker-compose.searxng.yml up -d
+# then set SEARXNG_URL=http://localhost:8888 in .env.
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: truthified-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8888/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-truthified-local-only}

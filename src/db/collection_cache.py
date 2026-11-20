@@ -92,18 +92,39 @@ def opinion_unit_from_db_row(row: OpinionUnitRecord) -> OpinionUnit:
     )
 
 
+# Evidence stored before a collector was fixed is never served again. A
+# refresh only ADDS units (insert_units is idempotent, nothing is replaced),
+# so without this a bad collection would stay attached to its product for
+# good. Rows are ignored, not deleted, so this is reversible.
+#   reddit: before the thread-relevance gate (reddit_opencli.thread_matcher),
+#   live Reddit search pulled in threads that weren't about the product --
+#   CONFIRMED 2026-09-28, a boAt speaker's evidence was r/TaylorSwift,
+#   r/southpark and marine speaker-wire spam. Moved to 19:16 UTC after the
+#   matcher was hardened (messy titles; words must sit together, not be
+#   scattered through a long post).
+#   youtube: before live videos had to NAME the product in their title
+#   (youtube_loader.collect_for_product's `about`) -- any video carrying the
+#   brand was accepted, so a boAt Stone 350 got comments from a Stone 1800
+#   video and "review this next" request threads.
+VALID_SINCE = {"reddit": datetime(2026, 9, 27, 19, 16, tzinfo=timezone.utc),
+               "youtube": datetime(2026, 9, 27, 19, 19, tzinfo=timezone.utc)}
+
+
+def _valid_since(source: str) -> Optional[datetime]:
+    return VALID_SINCE.get(source)
+
+
 def _load_persisted_units(product_id: str, source: str, session) -> list[OpinionUnit]:
     """Ordered by (collected_at, id), not left to the database's default row
     order -- this project treats identical-evidence-in/identical-output-out
     (NFR2) as load-bearing (see demo.py::_dedup_by_text's own docstring),
     and an unordered SELECT would make the returned list's order depend on
     physical row layout instead of collection history."""
-    rows = (
-        session.query(OpinionUnitRecord)
-        .filter_by(product_id=product_id, source=source)
-        .order_by(OpinionUnitRecord.collected_at, OpinionUnitRecord.id)
-        .all()
-    )
+    query = session.query(OpinionUnitRecord).filter_by(product_id=product_id, source=source)
+    since = _valid_since(source)
+    if since is not None:
+        query = query.filter(OpinionUnitRecord.collected_at >= since)
+    rows = query.order_by(OpinionUnitRecord.collected_at, OpinionUnitRecord.id).all()
     return [opinion_unit_from_db_row(r) for r in rows]
 
 
@@ -124,6 +145,9 @@ def _try_serve_from_cache(product_id: str, source: str) -> Optional[list[Opinion
             age_s = (datetime.now(timezone.utc) - status.collected_at).total_seconds()
             if age_s > LIVE_CACHE_TTL_S:
                 return None
+            since = _valid_since(source)
+            if since is not None and status.collected_at < since:
+                return None  # collected by the old collector: collect again
             return _load_persisted_units(product_id, source, session)
         finally:
             session.close()
@@ -159,6 +183,21 @@ def _mark_collected_fail_soft(product_id: str, source: str) -> None:
         pass
 
 
+def _revalidate(fresh_units: list[OpinionUnit], source: str, session) -> None:
+    """A unit stored before VALID_SINCE that the fixed collector found AGAIN
+    is real evidence: insert_units skips it as already stored, so re-date it
+    here or VALID_SINCE would hide it along with the junk."""
+    since = _valid_since(source)
+    if since is None or not fresh_units:
+        return
+    from src.db.load import text_hash, unit_to_row
+
+    ids = [unit_to_row(u, text_hash(u))["id"] for u in fresh_units]
+    (session.query(OpinionUnitRecord)
+     .filter(OpinionUnitRecord.id.in_(ids), OpinionUnitRecord.collected_at < since)
+     .update({OpinionUnitRecord.collected_at: datetime.now(timezone.utc)}, synchronize_session=False))
+
+
 def _merge_and_reload(product_id: str, source: str,
                        fresh_units: list[OpinionUnit]) -> list[OpinionUnit]:
     """
@@ -175,6 +214,7 @@ def _merge_and_reload(product_id: str, source: str,
         session = SessionLocal()
         try:
             insert_units(fresh_units, session)
+            _revalidate(fresh_units, source, session)
             session.commit()
             return _load_persisted_units(product_id, source, session)
         finally:

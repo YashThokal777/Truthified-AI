@@ -19,6 +19,9 @@ class ChatRequest(BaseModel):
     # last few turns and truncates each, so a long thread can't grow the
     # prompt without bound.
     history: list[ChatTurn] = Field(default_factory=list)
+    # The Amazon.in listing the user picked, when there was one -- see
+    # services._PICKED_ASIN.
+    asin: Optional[str] = None
 
 
 @router.post("/api/product/{product_id}/chat")
@@ -38,7 +41,7 @@ def chat(product_id: str, req: ChatRequest):
     """
     from src.rag.chat import chat_reply
 
-    units, result = _assess(product_id, req.title)
+    units, result = _assess(product_id, req.title, asin=req.asin)
     facts = _product_payload(product_id, req.title, units, result)
     listing = _chat_spec_sheet(req.title, units)
 
@@ -46,7 +49,8 @@ def chat(product_id: str, req: ChatRequest):
     return chat_reply(units, facts, req.title, req.message, history, listing)
 
 @router.get("/api/product/{product_id}/summary")
-def ai_summary(product_id: str, title: str = Query(...)):
+def ai_summary(product_id: str, title: str = Query(...),
+               asin: Optional[str] = Query(None)):
     """
     AI-generated review summary -- the SUMMARY TEXT is regenerated on
     every call (the evidence it's built from comes from _ASSESS_CACHE
@@ -63,7 +67,7 @@ def ai_summary(product_id: str, title: str = Query(...)):
     from src.intelligence.llm_summary import generate_summary
     from src.trust import factors as F
 
-    units, result = _assess(product_id, title)
+    units, result = _assess(product_id, title, asin=asin)
     if result.get("refused"):
         return {"available": False,
                 "reason": "No credible evidence base to summarize.",
@@ -83,7 +87,8 @@ def ai_summary(product_id: str, title: str = Query(...)):
 
 
 @router.get("/api/product/{product_id}/ask")
-def ask(product_id: str, title: str = Query(...), q: str = Query(..., min_length=2)):
+def ask(product_id: str, title: str = Query(...),
+        asin: Optional[str] = Query(None), q: str = Query(..., min_length=2)):
     """
     FR29-FR32: an answer grounded only in units that passed the filter.
 
@@ -116,7 +121,7 @@ def ask(product_id: str, title: str = Query(...), q: str = Query(..., min_length
     """
     from src.rag import answer as rag_answer
 
-    units, result = _assess(product_id, title)
+    units, result = _assess(product_id, title, asin=asin)
     payload = rag_answer(units, q, result)
 
     if payload.get("abstained"):

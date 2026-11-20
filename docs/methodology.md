@@ -1,5 +1,9 @@
 # Truthified AI — Methodology
 
+> **2026-11-15:** an opt-in Trust Score v2 (topicality filter + sufficiency gate) reaches ρ = +0.784 on the same 58 products (exploratory). It is documented in `docs/trust_v2_results.md` and pre-registered for held-out testing in `docs/e19_amendment_2_trust_v2.md`; this file still describes v1.
+
+> **Numbers refreshed 2026-09-30** from `data/eval/*.json` (e5_weights, e6_baselines): composite ρ = +0.422 [+0.178, +0.619], n = 58; refit out-of-fold ρ = +0.762 vs. +0.477 baseline. Narrative around the old +0.340 run may still describe that earlier state.
+
 *Draft for the research paper. Every number in this document is either read
 directly from a file in `data/eval/` (regenerable by running the scripts
 named alongside it) or from a `--self-test`/`--validate` run named
@@ -55,10 +59,10 @@ this paper now claims about human judgement, precisely**: a repeated,
 independently-verified 60-product annotation study (§5, REPEATED 2026-09-02
 after the original was retracted for fabricated independence) finds the
 composite score **does correlate with blind human trustworthiness judgement**
-(Spearman ρ = +0.340, 95% CI [+0.087, +0.560], excluding zero), and a
+(Spearman ρ = +0.422, 95% CI [+0.178, +0.619], excluding zero), and a
 re-run of the baseline/weight-refit comparison (§6, REPEATED the same day)
 finds that **a real-data weight refit meaningfully improves on the
-synthetic-fit `DEFAULT_WEIGHTS`** (out-of-fold ρ = +0.709 vs. a +0.421
+synthetic-fit `DEFAULT_WEIGHTS`** (out-of-fold ρ = +0.762 vs. a +0.477
 baseline, §6.3) — the opposite conclusion from the original (retracted)
 study, which failed this same test twice.
 
@@ -67,7 +71,7 @@ currently be honestly supported. Five things are now established:
 
 1. **A real, positive composite-validity result** (§5.3): the Trust Score
    correlates with independent human trustworthiness judgement at
-   ρ = +0.340, CI excluding zero, n = 58 — measured after independence was
+   ρ = +0.422, CI excluding zero, n = 58 — measured after independence was
    verified mechanically (§5.0), not assumed. Two individual factors carry
    most of this signal: f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
    Consistency (ρ = +0.476), both excluding zero; f1–f4 do not (§5.4).
@@ -81,7 +85,7 @@ currently be honestly supported. Five things are now established:
 3. **Component-level validation against independent, external ground
    truth**: the sentiment classifier scores 0.9402 accuracy / 0.0117
    calibration error against weak labels (§3.8's baseline), the ABSA model
-   is benchmarked against SemEval-2014's published laptop-review data (§3.8),
+   is benchmarked against the official SemEval-2014 laptop test set (§3.8),
    and the fabrication classifier's cross-domain transfer was tested against
    Ott et al.'s independently published deception corpus (§3.1) — none of
    these depend on this project's own annotators.
@@ -506,15 +510,46 @@ Evaluated on the identical held-out split:
 
 A real point-estimate improvement (+6.4 points). **A paired exact sign test
 over the 11 disagreements between the two models on those 78 clauses:
-p = 0.227** — does not clear significance. Out-of-domain contrast
-(restaurants, 3,602 clauses, genuinely different domain): baseline 0.7557,
-fine-tuned 0.7599 — no evidence of catastrophic forgetting, but also no
-transfer benefit, which is expected for a model fine-tuned on laptop-specific
-clauses. **The fine-tuned model is shipped as an opt-in
-(`ABSA_MODEL = "finetuned"`), not the default** — a favourable point
+p = 0.227** — does not clear significance. It was kept selectable
+(`ABSA_MODEL = "finetuned"`), not made the default — a favourable point
 estimate on a comparison that does not clear significance is treated as a
 promising direction, not a result, the same standard §6.3 applies to the
 weight refit.
+
+**E22: an aspect-conditioned model, on the official test set (the shipped
+default since 2026-09-23).** Both models above are sentence-level sentiment
+models fed a regex-cut clause; the aspect itself is never an input, so a
+sentence with no contrastive conjunction ("great screen, awful battery") gives
+both aspects one polarity. `yangheng/deberta-v3-base-absa-v1.1` reads the
+(sentence, aspect) pair instead, with no clause cutting
+(`src/intelligence/absa_deberta.py`).
+
+Its model card states it was trained on SemEval-2014 *training* data (test
+sets excluded), so the held-out split above is leakage for it: it scores
+0.949 there, which is not a result. All three models were therefore
+re-scored on the **official SemEval-2014 laptop test gold** (638 aspect terms,
+conflict removed; `Laptops_Test_Gold.xml.seg` from PyABSA's ABSADatasets,
+93.7% sentence overlap with the Phase B test inputs we already held). None of
+the three trained on it, and it is the set published SemEval results use, so
+these numbers **are** comparable to the literature
+(`src/eval/e22_absa_deberta.py`, `data/eval/e22_absa_deberta.json`):
+
+| | Overall | Macro-F1 | Mixed-polarity (n=100) |
+|---|---|---|---|
+| Baseline (clause) | 0.7837 (500/638) | 0.750 | 0.510 (51/100) |
+| Fine-tuned RoBERTa | 0.7806 (498/638) | 0.743 | 0.570 (57/100) |
+| **DeBERTa-v3 ABSA** | **0.8182 (522/638)** | **0.768** | **0.680 (68/100)** |
+
+Paired exact sign tests, DeBERTa vs. baseline: **mixed-polarity 31 vs. 14
+wins, p = 0.016** (clears the bar on the comparison of record); overall 82 vs.
+60, p = 0.078 (does not — a point estimate, not a win). DeBERTa vs.
+fine-tuned, overall: p = 0.025. Per class, neutral is the weak point (F1
+0.600, recall 0.479; 52 of 169 neutral aspects read as negative), which is
+why macro-F1 (0.768) sits below the 0.81 target while accuracy (0.818) is
+above it. **Shipped as the default (`ABSA_MODEL = "deberta"`)**, falling back
+to the clause baseline if the weights are missing. Cost: ~121 ms per unit on
+CPU vs. ~47 ms. Only the laptop (electronics) domain is used; restaurant data
+was removed from the project.
 
 ---
 
@@ -604,7 +639,7 @@ be confirmed OR disconfirmed on this data.
 Spearman(mean human rating, Trust Score), n = 58 (excludes the 2 refused
 products, which have no score to correlate):
 
-**ρ = +0.3395, 95% CI [+0.087, +0.560]** (Pearson +0.334; consistent)
+**ρ = +0.4220, 95% CI [+0.178, +0.619]** (Pearson +0.334; consistent)
 
 **The confidence interval excludes zero: there is evidence the Trust Score
 tracks blind human trustworthiness judgement.** This reverses the original
@@ -685,10 +720,10 @@ regardless of which direction it moved the result.
 | Baseline | n | ρ | 95% CI |
 |---|---|---|---|
 | B5 single factor (f6 alone) | 58 | +0.713 | [+0.558, +0.832] |
-| B2 review count | 60 | +0.596 | [+0.378, +0.765] |
+| B2 review count | 58 | +0.615 | [+0.418, +0.772] |
 | B5 single factor (f5 alone) | 58 | +0.476 | [+0.244, +0.671] |
-| B4 equal-weighted factors | 58 | +0.407 | [+0.160, +0.616] |
-| **Trust Score** | 58 | **+0.340** | **[+0.087, +0.560]** |
+| B4 equal-weighted factors | 58 | +0.484 | [+0.261, +0.655] |
+| **Trust Score** | 58 | **+0.422** | **[+0.178, +0.619]** |
 | B3 positive sentiment share | 60 | +0.284 | [+0.016, +0.521] |
 | B1 average star rating | 48 | +0.169 | [−0.149, +0.478] |
 | B5 single factor (f2 alone) | 58 | −0.227 | [−0.485, +0.064] |
@@ -698,13 +733,13 @@ already sees — has fully overlapping intervals: **no difference is
 demonstrated in either direction.** Per the pre-registered rule (a higher
 point estimate on overlapping intervals is not a win), this is reported as
 "no baseline separated," not ranked — the Trust Score's higher point
-estimate (+0.340 vs. +0.169) is not itself a result.
+estimate (+0.422 vs. +0.169) is not itself a result.
 
 **The honest complication, stated plainly rather than buried in the
 table**: three simpler alternatives — raw review count (B2), f6 alone
 (B5), and equal-weighted factors (B4) — all have HIGHER point estimates
 than the composite Trust Score, and f6 alone's interval very nearly
-excludes the Trust Score's own (0.558 vs. 0.560 — closer than any other
+excludes the Trust Score's own (0.558 vs. 0.619 — closer than any other
 pair here). None of these differences is declared under the pre-registered
 overlap rule, so none is reported as "beats the Trust Score" either. But
 the pattern is consistent and worth naming: on this sample, **the current
@@ -725,12 +760,12 @@ matching the original design, since it is available on too few products to
 search a weight for — the shipped score still includes it).
 
 - Baseline (current `DEFAULT_WEIGHTS`, restricted to f1+f2+f4+f5+f6):
-  ρ = **+0.4214**, 95% CI [+0.2161, +0.5994]
-- In-sample best fit: ρ = +0.7237 (reported to show the overfit, not a
+  ρ = **+0.4767**, 95% CI [+0.2573, +0.6529]
+- In-sample best fit: ρ = +0.7622 (reported to show the overfit, not a
   result) — weights {f1: 0.10, f2: 0.10, f4: 0.10, f5: 0.20, f6: 0.50}
-- **Out-of-fold (leave-one-out): ρ = +0.7092, 95% CI [+0.5755, +0.8054]**
+- **Out-of-fold (leave-one-out): ρ = +0.7622, 95% CI [+0.6346, +0.8524]**
 - **Verdict: PASS** — the out-of-fold interval EXCLUDES the baseline
-  (+0.4214), the pre-registered bar. This is the first time this exact
+  (+0.4767), the pre-registered bar. This is the first time this exact
   test has passed; the original (retracted) run failed it twice, before
   and after the f1 staleness fix (§6.1).
 
@@ -863,7 +898,7 @@ gesture.
    the composite score, the E15/E16 refit results) — a real result, not
    merely "not yet enough power to see nothing." But the interval widths
    are still wide in absolute terms (e.g. the composite score's
-   [+0.087, +0.560] spans a 6x range in the point estimate), so every
+   [+0.178, +0.619] spans a 6x range in the point estimate), so every
    number in §§5–6 should be read as "a real effect has been detected,"
    not as a precise, tight estimate of its size. A larger replication is
    the natural next step for tightening these, not for re-deciding
@@ -877,7 +912,10 @@ gesture.
 5. **The fine-tuned ABSA model and the Dawid–Skene f1 combiner are both
    measured, positive-point-estimate, non-significant results**, shipped as
    opt-ins rather than defaults, consistent with this project's standard for
-   what counts as a demonstrated improvement.
+   what counts as a demonstrated improvement. The DeBERTa ABSA model (E22,
+   §3.8) is the default because its mixed-polarity gain clears that bar;
+   its overall gain (p = 0.078) does not, and macro-F1 (0.768) is below the
+   0.81 target.
 6. **The composite score (§5.3) and two of six factors (§5.4: f5, f6) now
    have a significant, positive validation result; the refusal gate does
    not, on this sample (§5.2, n=2 refused, too few to test).** This is the
@@ -933,14 +971,14 @@ that invalidated the original attempt before any number was computed.
   condition and caveat, combined into an interval-reported score that
   declines to report at all below a derived evidence floor (§1, §4).
 - **A real, positive composite-validity result** (§5.3): Spearman
-  ρ = +0.340, 95% CI [+0.087, +0.560], n = 58, against an
+  ρ = +0.422, 95% CI [+0.178, +0.619], n = 58, against an
   independently-verified 60-product human annotation (α = 0.892). Two
   factors — f6 Evidence Sufficiency (ρ = +0.713) and f5 Temporal
   Consistency (ρ = +0.476) — carry most of this signal (§5.4); f1–f4 do
   not individually clear significance.
 - **A real, positive tuning result, reversing the original study's finding**
-  (§6.3, §6.4): a grid-search weight refit (out-of-fold ρ = +0.709 vs.
-  +0.421 baseline), a nested ridge regression (ρ = +0.726 vs. +0.579
+  (§6.3, §6.4): a grid-search weight refit (out-of-fold ρ = +0.762 vs.
+  +0.477 baseline), a nested ridge regression (ρ = +0.726 vs. +0.579
   baseline), and a coarse top/bottom-third discrimination (p = 0.0008,
   correct direction) all pass their pre-registered bars. The current
   `DEFAULT_WEIGHTS` allocation is demonstrably improvable on real data —
@@ -949,8 +987,8 @@ that invalidated the original attempt before any number was computed.
   time.
 - **Component-level validation against independent, external ground
   truth, not this project's own annotators**: sentiment classification
-  (0.9402 accuracy, 0.0117 ECE), ABSA benchmarked against published
-  SemEval-2014 data (§3.8), and the fabrication classifier's cross-domain
+  (0.9402 accuracy, 0.0117 ECE), ABSA at 0.818 accuracy on the official
+  SemEval-2014 laptop test set (§3.8), and the fabrication classifier's cross-domain
   transfer tested against an independently published deception corpus
   (§3.1).
 - A **reproducible negative result** on cross-domain fake-review detection

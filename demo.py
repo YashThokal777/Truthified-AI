@@ -36,7 +36,7 @@ from src.preprocess.schema import OpinionUnit
 from src.trust.score import compute_trust_score, explain
 
 
-def mint_ephemeral_product(query: str) -> tuple[str, str]:
+def mint_ephemeral_product(query: str, check_existing: bool = True) -> tuple[str, str]:
     """
     (product_id, title) for a query. A pure function of the string ONLY
     when src.resolve.identity_cache has no confident match for it -- see
@@ -48,13 +48,36 @@ def mint_ephemeral_product(query: str) -> tuple[str, str]:
     any lookup failure, this still mints fresh exactly as before -- e.g.
     "sony wh1000xm5" vs "sony wh-1000xm5" can still mint two ids if they
     don't happen to clear it against whatever title is on record.
+
+    check_existing=False skips ONLY the lookup, not the write -- still
+    remembers the fresh (product_id, title) so a LATER, separate query can
+    still find and reuse it. Added 2026-09-23 for /api/resolve's own
+    per-candidate minting loop: each candidate there already IS a specific,
+    ASIN-backed Amazon.in listing, not an ambiguous typed phrase, so there
+    is nothing to disambiguate -- and running the fuzzy lookup anyway was
+    actively harmful. CONFIRMED LIVE (synthetic repro, real code path):
+    searching "raspberry pi" minted "Raspberry Pi 5 8GB Model B..." for the
+    first candidate, remembered it, then the SECOND candidate --
+    "Raspberry Pi 5 4GB Model B..." -- was minted a few lines later in the
+    same loop and found the first one via identity_cache (capacity numbers
+    are deliberately non-identifying to matcher.similarity, so the two
+    titles scored >= SIM_MATCH against each other). The 4GB candidate
+    silently took the 8GB one's product_id AND its title, so the user saw
+    two identical-looking cards and clicking either started the same
+    assessment -- collapsing exactly the product-line diversity
+    _RESOLVE_SEARCH_DEPTH/_RESOLVE_MAX_CANDIDATES exist to surface. The
+    cross-request reuse this cache is FOR (a later, separate query for
+    "Xiaomi poco x5 pro" finding an earlier resolved "poco x5 pro") is
+    unaffected: that mint is its own request, still calls this with the
+    default check_existing=True.
     """
     from src.resolve import identity_cache
 
-    existing = identity_cache.find_existing(query)
-    if existing:
-        identity_cache.remember(*existing)  # refresh: keep it eligible while it's in active use
-        return existing
+    if check_existing:
+        existing = identity_cache.find_existing(query)
+        if existing:
+            identity_cache.remember(*existing)  # refresh: keep it eligible while it's in active use
+            return existing
 
     slug = _slugify(query)
     product_id = f"LIVE-{slug[:40]}" if slug else "LIVE-unknown"
@@ -63,8 +86,8 @@ def mint_ephemeral_product(query: str) -> tuple[str, str]:
     return product_id, title
 
 
-def collect_live_units(product_id: str, title: str, brand: str | None = None
-                        ) -> tuple[list[OpinionUnit], dict]:
+def collect_live_units(product_id: str, title: str, brand: str | None = None,
+                       asin: str | None = None) -> tuple[list[OpinionUnit], dict]:
     """
     The one collection path -- Amazon.in + Reddit + YouTube (+ its
     transcripts), concatenated and deduplicated -- used by both this
@@ -86,6 +109,9 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     needs per-source SSE progress events this function doesn't expose --
     both call sites use the SAME get_or_refresh so caching behaviour cannot
     drift between them either.
+
+    `asin` pins Amazon.in to the exact listing the user picked (see
+    amazon_in_live.ensure_amazon_in_collected); None searches by title.
 
     `brand` is guessed from the first token of `title` if not given -- not a
     real brand lookup, and it does not need to be (see reddit_live.py's
@@ -143,7 +169,6 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     from src.collect.amazon_in_live import ensure_amazon_in_collected
     from src.collect.reddit_live import ensure_reddit_collected
     from src.collect.youtube_live import ensure_youtube_collected
-    from src.collect.youtube_video_meta import video_id_from_url
     from src.db.collection_cache import get_or_refresh
 
     if brand is None:
@@ -167,7 +192,7 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
         reddit_units = get_or_refresh(product_id, "reddit",
             lambda: ensure_reddit_collected(product_id, title, brand))
         amazon_units = get_or_refresh(product_id, "amazon",
-            lambda: ensure_amazon_in_collected(product_id, title, brand))
+            lambda: ensure_amazon_in_collected(product_id, title, brand, asin=asin))
         youtube_units = youtube_future.result()
 
     # {} unless YouTube was actually refreshed this call -- see this
@@ -180,30 +205,47 @@ def collect_live_units(product_id: str, title: str, brand: str | None = None
     units.extend(amazon_units)
     units.extend(youtube_units)
 
-    # The creator's own spoken review, for whatever YouTube videos are known
-    # for this product -- from a fresh video_meta when YouTube was just
-    # refreshed, or recovered from the (possibly cached) youtube_units'
-    # own source_url when it wasn't, so transcript caching works whether or
-    # not YouTube itself needed a live refresh this call. Capped and
-    # fail-soft (see live_transcript_units): this is the primary YouTube
-    # evidence, but a rate-limited third-party endpoint must never be able
-    # to break an assessment, so zero transcripts is a normal outcome.
+    units.extend(collect_transcript_units(product_id, youtube_units, video_meta))
+
+    return _dedup_by_text(units), video_meta
+
+
+def collect_transcript_units(product_id: str, youtube_units: list[OpinionUnit],
+                             video_meta: dict) -> list[OpinionUnit]:
+    """
+    The creator's own spoken review, for whatever YouTube videos are known
+    for this product -- from a fresh video_meta when YouTube was just
+    refreshed, or recovered from the (possibly cached) youtube_units' own
+    source_url when it wasn't, so transcript caching works whether or not
+    YouTube itself needed a live refresh this call. Capped and fail-soft
+    (see live_transcript_units): this is the primary YouTube evidence, but a
+    rate-limited third-party endpoint must never be able to break an
+    assessment, so zero transcripts is a normal outcome.
+
+    Shared by collect_live_units and src.api.services._assess_events, so the
+    dashboard's streaming path collects exactly the same sources as the CLI
+    and GET /api/product/{id}. Before 2026-09-27 the stream skipped this
+    step, so the same product could score differently depending on which
+    endpoint filled the cache first.
+    """
+    from src.collect.youtube_video_meta import video_id_from_url
+    from src.db.collection_cache import get_or_refresh
+
     video_ids = list(video_meta.keys())
     if not video_ids and youtube_units:
         video_ids = sorted({
             vid for u in youtube_units if (vid := video_id_from_url(u.source_url))
         })
-    if video_ids:
-        from src.intelligence.transcript_evidence import live_transcript_units
+    if not video_ids:
+        return []
+    from src.intelligence.transcript_evidence import live_transcript_units
 
-        transcript_units = get_or_refresh(
-            product_id, "youtube_transcript",
-            lambda: live_transcript_units(video_ids, product_id, video_meta))
-        if transcript_units:
-            print(f"  transcripts: {len(transcript_units)} creator review(s)")
-        units.extend(transcript_units)
-
-    return _dedup_by_text(units), video_meta
+    transcript_units = get_or_refresh(
+        product_id, "youtube_transcript",
+        lambda: live_transcript_units(video_ids, product_id, video_meta))
+    if transcript_units:
+        print(f"  transcripts: {len(transcript_units)} creator review(s)")
+    return transcript_units or []
 
 
 def _dedup_by_text(units: list[OpinionUnit]) -> list[OpinionUnit]:

@@ -38,7 +38,6 @@ from __future__ import annotations
 import re
 from typing import Optional, Sequence
 
-from src.intelligence.gemini import MODEL_NAME
 from src.rag.retrieve import _confidence, retrieve, tokenise
 
 K_REVIEWS = 5
@@ -265,7 +264,7 @@ def _generate(title, facts, spec_items, passages, history, message,
               spec_label: str = "the Amazon.in listing") -> Optional[dict]:
     from src.intelligence import gemini
 
-    if not gemini.api_key():
+    if not gemini.any_api_key():
         return None
     prompt = _build_user_prompt(title, facts, spec_items, passages, history, message,
                                 spec_label)
@@ -293,6 +292,7 @@ def _generate(title, facts, spec_items, passages, history, message,
                                    [int(n) for k, n in tags if k == "R"], n_r),
         "general_knowledge": parsed.get("general_knowledge") is True,
         "follow_ups": _str_list(parsed.get("follow_ups"), 3),
+        "model": gemini.consume_model_used(),
     }
 
 
@@ -383,7 +383,7 @@ def chat_reply(units: Sequence, facts: Optional[dict], title: str, message: str,
         "coverage": coverage["level"] if reviews_cited else None,
         "coverage_reason": coverage["reason"],
         "generated": generated is not None,
-        "model": MODEL_NAME if generated else None,
+        "model": generated["model"] if generated else None,
         "n_reviews_searched": found["n_searched"],
         "n_excluded_by_filter": found["n_excluded_by_filter"],
     }

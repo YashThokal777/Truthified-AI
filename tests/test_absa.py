@@ -139,8 +139,8 @@ class TestApplyAbsa:
 class TestAbsaModelFlag:
     """
     ABSA_MODEL selects the default `analyse` when none is injected -- see
-    that constant's own comment for why it stays "baseline" (the fine-
-    tuned model's held-out improvement doesn't clear significance yet).
+    that constant's own comment for why it is "deberta" (E22, official
+    SemEval-2014 test gold).
     These test the SWITCH itself, not either model: `apply_absa`'s own
     `analyse=` parameter always overrides ABSA_MODEL regardless of its
     value, which the tests above already establish; what's new here is
@@ -148,10 +148,35 @@ class TestAbsaModelFlag:
     selected but nothing has been trained.
     """
 
-    def test_default_is_baseline(self):
+    def test_default_is_deberta(self):
         import src.intelligence.absa as absa_module
 
-        assert absa_module.ABSA_MODEL == "baseline"
+        assert absa_module.ABSA_MODEL == "deberta"
+
+    def test_deberta_missing_degrades_to_baseline(self, monkeypatch):
+        import src.intelligence.absa as absa_module
+
+        monkeypatch.setattr(absa_module, "ABSA_MODEL", "deberta")
+        monkeypatch.setattr(absa_module, "_DEBERTA_CACHE", [None])
+        analyse = absa_module._default_analyse(batch=8)
+        assert callable(analyse) and not getattr(analyse, "pairwise", False)
+
+    def test_pairwise_analyse_gets_sentence_and_whole_word(self):
+        import src.intelligence.absa as absa_module
+
+        seen = []
+
+        def analyse(pairs):
+            seen.extend(pairs)
+            return [{"scores": {"negative": 0.9, "positive": 0.05, "neutral": 0.05}}
+                    for _ in pairs]
+
+        analyse.pairwise = True
+        got = absa_module.polarities_for_unit(
+            "Arrived late. Great screen, awful battery life", analyse)
+        assert got == {"display": "negative", "battery": "negative"}
+        assert ("Great screen, awful battery life", "battery") in seen
+        assert ("Great screen, awful battery life", "screen") in seen
 
     def test_finetuned_with_no_saved_model_degrades_to_baseline(self, monkeypatch):
         import src.intelligence.absa as absa_module

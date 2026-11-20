@@ -8,9 +8,13 @@ WHY NOT src.db.collection_cache
     a different shape entirely, and forcing it through the same table would
     mean inventing a fake OpinionUnit to carry it. This mirrors this
     project's existing plain-file caches instead (data/*.jsonl -- meta_cache,
-    flipkart_cache, sentiment_cache, ...), reusing the same TTL
-    (src.trust.constants.LIVE_CACHE_TTL_S) the review path uses, without a
-    schema change.
+    flipkart_cache, sentiment_cache, ...), without a schema change.
+
+TTL: a sheet that WAS found is kept 7 days (FOUND_TTL_S) -- a listing's spec
+table and photos don't change week to week, and each refetch opens the page
+in the real browser; a miss is retried after the review path's own 24h
+(src.trust.constants.LIVE_CACHE_TTL_S), same split as web_specs.py.
+Raised from a flat 24h on 2026-09-24.
 
 FAIL-SOFT: any read/write error is swallowed and treated as a cache miss --
 same contract as collection_cache.py, for the same reason: a missing cache
@@ -25,6 +29,9 @@ from pathlib import Path
 from typing import Optional
 
 from src.trust.constants import LIVE_CACHE_TTL_S
+
+FOUND_TTL_S = 7 * 24 * 3600
+MISS_TTL_S = LIVE_CACHE_TTL_S
 
 CACHE_PATH = Path(__file__).resolve().parents[2] / "data" / "amazon_specs_cache.jsonl"
 
@@ -50,8 +57,8 @@ def _load_all() -> dict:
 
 
 def get_cached(asin: str) -> Optional[dict]:
-    """The cached `details` dict for `asin` if it was written within
-    LIVE_CACHE_TTL_S, else None -- None means both "never cached" and
+    """The cached `details` dict for `asin` if it is younger than its TTL
+    (FOUND_TTL_S / MISS_TTL_S, see the module docstring), else None -- None means both "never cached" and
     "cached but stale," which is all a caller needs to decide to re-fetch."""
     row = _load_all().get(asin)
     if row is None:
@@ -60,7 +67,9 @@ def get_cached(asin: str) -> Optional[dict]:
         cached_at = datetime.fromisoformat(row["cached_at"])
     except (KeyError, ValueError, TypeError):
         return None
-    if (datetime.now(timezone.utc) - cached_at).total_seconds() > LIVE_CACHE_TTL_S:
+    details = row.get("details") or {}
+    ttl = FOUND_TTL_S if details.get("available") or details.get("images") else MISS_TTL_S
+    if (datetime.now(timezone.utc) - cached_at).total_seconds() > ttl:
         return None
     return row.get("details")
 

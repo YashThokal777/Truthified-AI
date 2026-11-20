@@ -142,7 +142,16 @@ def best_weights(y: np.ndarray, X: np.ndarray, grid) -> tuple[np.ndarray, float]
 
 
 def loo_cv(y: np.ndarray, X: np.ndarray, grid) -> np.ndarray:
-    """Out-of-fold predictions: for each product, fit on the other 49."""
+    """Out-of-fold predictions: for each product, fit on the other n-1
+    (57 on the current 58-product set).
+
+    If every fold picks the same grid point as the full-data fit, the
+    out-of-fold predictions ARE the in-sample ones and the two rho values
+    come out identical -- which is what happened on 2026-09-15 (0.7622 for
+    both, so every fold evidently kept the full fit's f6 = 0.50, f5 = 0.20,
+    rest at the 0.10 floor). A stable optimum, not a leak -- but the
+    "held-out" gain is mostly f6; see refit_oof_vs_f6_alone in
+    data/eval/e17_paired_bootstrap.json."""
     oof = np.empty(len(y))
     for i in range(len(y)):
         keep = np.ones(len(y), dtype=bool)

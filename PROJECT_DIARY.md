@@ -1,5 +1,7 @@
 # Truthified AI - Project Diary
 
+> **Numbers refreshed 2026-09-30** from `data/eval/*.json` (e5_weights, e6_baselines): composite ρ = +0.422 [+0.178, +0.619], n = 58; refit out-of-fold ρ = +0.762 vs. +0.477 baseline. Narrative around the old +0.340 run may still describe that earlier state.
+
 ## Project Information
 **Institution:** G H Raisoni College of Engineering and Management, Pune
 **Project:** Truthified AI (TRF AI) - Cross-Platform Review Intelligence and Trust Assessment System
@@ -24,7 +26,7 @@
 > checked mechanically for that exact failure (zero identical
 > justifications, versus 60/60 in a first, rejected resubmission) before
 > any number was computed, and found a **real, positive result**:
-> Spearman ρ = +0.340, 95% CI [+0.087, +0.560], excluding zero
+> Spearman ρ = +0.422, 95% CI [+0.178, +0.619], excluding zero
 > (Krippendorff's α = 0.892). The baseline comparison and weight-refit
 > questions (E6/E15/E16) were also re-run against this verified data and
 > now **pass**, reversing Entry 2's "no baseline separated" / "weight
@@ -73,7 +75,7 @@
 | Month | September 2026 |
 | Project Status | **Retraction resolved with a genuine result.** Human validation redone and verified; the tuning question reversed; two new live sources; dashboard and assistant extended |
 | Key Activities | - Rebuilt f1 on a label-free heuristic detector (`heuristic_fabrication.py`), replacing the closed classifier<br>- Brought Reddit live via OpenCLI (a documented departure from the sanctioned-API plan) and added YouTube video transcripts as a fifth collection path<br>- Ran a second, independently-verified 60-product E5 annotation, checked mechanically for the fabrication that invalidated the first attempt, **before** computing anything<br>- Re-ran E6 (baselines), E15 (grid-search weight refit) and E16 (ridge regression + coarse discrimination) against the verified data<br>- Redesigned the dashboard (navbar, per-factor quick-glance row, landing page) and drafted an IEEE conference paper with real figures generated from these results<br>- Built a persistent 24-hour cache for live collection (previously every view re-collected from scratch) with incremental merge of newly-found evidence<br>- Added a clearly-labelled, non-evidence-grounded fallback (Gemini) for spec/compatibility questions the review evidence doesn't cover, fired only when the assistant genuinely abstains<br>- Fixed the live YouTube collector's search query (was searching the bare product name; now biases toward "... review" and excludes Shorts at the search stage) |
-| Milestones Achieved | - **1,164 unit tests passing**<br>- E5 (repeat) inter-annotator agreement **alpha 0.892** (floor 0.60)<br>- **A real, positive composite-validity result**: Trust Score vs. blind human judgement, Spearman ρ = **+0.340**, 95% CI [+0.087, +0.560], n=58 — reversing Entry 2's null finding<br>- **Weight refit now passes**: grid search out-of-fold ρ = +0.709 (vs. +0.421 baseline); ridge regression ρ = +0.726 (vs. +0.579 baseline); top/bottom-third separation p=0.0008 — all three tests Entry 2 reported as failed |
+| Milestones Achieved | - **1,164 unit tests passing**<br>- E5 (repeat) inter-annotator agreement **alpha 0.892** (floor 0.60)<br>- **A real, positive composite-validity result**: Trust Score vs. blind human judgement, Spearman ρ = **+0.422**, 95% CI [+0.178, +0.619], n=58 — reversing Entry 2's null finding<br>- **Weight refit now passes**: grid search out-of-fold ρ = +0.762 (vs. +0.477 baseline); ridge regression ρ = +0.726 (vs. +0.579 baseline); top/bottom-third separation p=0.0008 — all three tests Entry 2 reported as failed |
 | Current Metrics | - Historical corpus unchanged: 330 products, 66,689 units (Amazon 52,000 · Flipkart 7,209 · YouTube 7,480)<br>- Live production path (separate from the historical corpus): Reddit and YouTube comments now genuinely live via the 24h cache; YouTube transcripts at 71/452 known review videos fetched, 37 usable (up from 40/23)<br>- f1 status: **live** (heuristic detector), not closed — see O1 below |
 | **Headline result** | **The retraction was not the end of the story.** A repeat study, held to a stricter independence check than the original, found the Trust Score DOES correlate with blind human judgement, and that the shipped factor weights are demonstrably improvable on real data — the opposite conclusion from Entry 2, on a different, independently-verified annotation set, not a re-analysis of the same one. |
 | Next Steps | - Re-run §6.5's error analysis against the verified E5 dataset (not yet done — the one statistical question from the original retraction still open)<br>- Decide whether to update production `DEFAULT_WEIGHTS` to the E15 refit allocation (a separate engineering decision from reporting that a better one exists)<br>- Corpus-scale rescore once transcript fetching completes (381 of 452 known videos remain)<br>- Final report and demo rehearsal |
@@ -136,9 +138,25 @@ departure from the original sanctioned-API plan):
 | O2 | Credibility: assess reviewer reliability | Built. Computes for every product, but **structurally near-flat** — varies ~1.8 score points corpus-wide |
 | O3 | Sponsorship: detect undisclosed promotion | **Built on ground truth** — YouTube's creator-declared paid-promotion flag, now cross-checked against creator transcripts' own spoken disclosure. Under-counts, because both signals are self-declared |
 | O4 | Cross-platform agreement | Built. 84 products historically; the project's distinctive contribution. Per-factor validity against human judgement is the weakest of the six (ρ=+0.037, not significant) — see O4's validation status below |
-| O4b | **Validation vs. human judgement** (added, not in the original six) | **Retracted, then genuinely redone.** Repeat study: ρ=+0.340, 95% CI [+0.087,+0.560], n=58, excluding zero — real signal, carried mainly by f5/f6. Weight refit (E15/E16) now passes; the star-rating comparison (E6) remains undecided (overlapping intervals) |
+| O4b | **Validation vs. human judgement** (added, not in the original six) | **Retracted, then genuinely redone.** Repeat study: ρ=+0.422, 95% CI [+0.087,+0.560], n=58, excluding zero — real signal, carried mainly by f5/f6. Weight refit (E15/E16) now passes; the star-rating comparison (E6) remains undecided (overlapping intervals) |
 | O5 | Filtered assistant | Built. ChromaDB + hard metadata pre-filter + abstention + citations, still retrieval-grounded for the evidence-backed answer. Gemini is now configured and live for two adjacent features: an AI review summary, and a labelled, non-evidence-grounded spec/compatibility fallback used only on abstention |
 | O6 | Explainable score + dashboard | Built and redesigned this term (navbar, per-factor quick-glance row, landing page). Score, CI, six contributions, evidence drill-through, refusal path |
+
+---
+
+### Entry 4 - November 2026
+
+| Aspect | Details |
+|--------|---------|
+| Month | November 2026 |
+| Project Status | **Revised Trust Score (v2) built as opt-in, pre-registered for a held-out test** |
+| Key Activities | - Read the annotators' one-sentence reasons next to v1's per-factor breakdown and located two faults: off-topic Reddit threads counted as evidence, and Evidence Sufficiency was only an additive 12% term<br>- Built a topicality filter, calibrated without human labels on 173 products outside both annotation sets (E28)<br>- Turned sufficiency into a gate, `S = 100 · g · Σ w'f`, with no new fitted constant (E29)<br>- Ran label-free manipulation stress tests on 75 unrated products (E30)<br>- Registered H3 (amendment 2) before any held-out product was rated; 19 files hash-locked<br>- Revised the 6-page IEEE paper with the v2 results |
+| Milestones Achieved | - v2 ρ = **+0.784** [+0.654, +0.870] vs v1 +0.422 (Δρ = +0.362, CI [+0.151, +0.591])<br>- v2 significantly beats the star rating (Δρ = +0.673) and review count (+0.170) |
+| **Headline result** | Fixing what the explainable breakdown pointed to nearly doubled agreement with human ratings. **Exploratory**: v2 was designed on the same 58 products, so only H3 can confirm it. |
+| Risks & Issues | - v2 does not beat its own gate alone (Δρ = −0.027, n.s.)<br>- A patient campaign of generic verified reviews raises v2 by +11.5 points (v1 +6.0)<br>- v2 refuses 11 of 58 products, including two YouTube-only phones |
+| Decisions Made | - v2 ships **opt-in only** (`TRUTHIFIED_TRUST_MODEL=v2`); the default stays v1 because of the held-out freeze |
+| Signature | _________________ |
+| Date | November 2026 |
 
 ---
 
@@ -155,11 +173,11 @@ qualified positive:
 | Measure | Result |
 |---|---|
 | Inter-annotator agreement (E5, repeat) | **alpha 0.892** — well clear of the 0.60 floor fixed in advance |
-| Trust Score vs human judgement | **+0.340**, 95% CI [+0.087, +0.560] — excludes zero, n=58 |
+| Trust Score vs human judgement | **+0.422**, 95% CI [+0.178, +0.619] — excludes zero, n=58 |
 | Average star rating vs human judgement | **+0.169**, 95% CI [-0.149, +0.478] — the comparison of record, fully overlapping with the Trust Score's interval: no difference demonstrated either way |
 | E6 baselines | Three simpler alternatives (review count, f6 alone, equal weighting) post higher point estimates than the composite, but none statistically separates from it under the pre-registered overlap rule |
 | Refusal gate | **Not testable on this sample** — only 2 of 60 products were refused (too few either way); a sample-composition fact, not a reversal of Entry 2's original refusal-gate finding |
-| Weight refit (E15) | **Passes.** Out-of-fold ρ = +0.709, 95% CI [+0.576, +0.805], vs. a +0.421 baseline |
+| Weight refit (E15) | **Passes.** Out-of-fold ρ = +0.762, 95% CI [+0.635, +0.852], vs. a +0.477 baseline |
 | Ridge regression (E16a) | **Passes.** Nested out-of-fold ρ = +0.726, 95% CI [+0.580, +0.830], vs. a +0.579 baseline |
 | Top/bottom-third separation (E16b) | **Passes.** U=296.0, p=0.0008, median 43.3 vs. 57.5 |
 
@@ -184,6 +202,7 @@ analysis, which has not yet been re-run against this verified dataset.
 3. **Corpus-scale transcript rescore** once fetching completes (381 of 452
    known videos remain, rate-limit-bounded)
 4. **Final report** and **demo rehearsal**
+5. **Run H3**: rate the 90 held-out products and test Trust Score v2 on them (pre-registered 2026-11-15)
 
 Descoped, each with a stated reason: the recommendation engine (SRS cut
 list; the live "compare with products you've looked up this session"

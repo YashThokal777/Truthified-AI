@@ -16,13 +16,13 @@ from src.intelligence import llm_summary as S
 
 class TestNoApiKey:
     def test_missing_key_degrades_without_calling_gemini(self):
-        with patch("src.intelligence.llm_summary.api_key", return_value=None), \
+        with patch("src.intelligence.llm_summary.any_api_key", return_value=None), \
              patch("src.intelligence.llm_summary.generate_json") as mock_gen:
             result = S.generate_summary("Mixed", "real concerns", {}, [], [])
         mock_gen.assert_not_called()
         assert result == {
             "available": False,
-            "reason": "GEMINI_API_KEY is not configured.",
+            "reason": "No AI provider key is configured (GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).",
             "summary": None, "pros": [], "cons": [], "model": None,
         }
 
@@ -32,7 +32,7 @@ class TestGenerateSummary:
         payload = {"summary": "Reviewers mostly liked the sound.",
                    "pros": ["Sound quality", "Battery life"],
                    "cons": ["Connectivity drops"]}
-        with patch("src.intelligence.llm_summary.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.llm_summary.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.llm_summary.generate_json", return_value=payload):
             result = S.generate_summary("Mixed", "real concerns", {"positive": 0.6}, [], [])
         assert result["available"] is True
@@ -45,7 +45,7 @@ class TestGenerateSummary:
     def test_model_or_network_failure_degrades_gracefully(self):
         """The one contract that matters most: a broken model call must cost
         one missing card, never a 500 on the whole dashboard."""
-        with patch("src.intelligence.llm_summary.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.llm_summary.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.llm_summary.generate_json",
                    side_effect=RuntimeError("connection reset")):
             result = S.generate_summary("Mixed", "real concerns", {}, [], [])
@@ -54,7 +54,7 @@ class TestGenerateSummary:
         assert result["summary"] is None
 
     def test_malformed_json_from_the_model_degrades_gracefully(self):
-        with patch("src.intelligence.llm_summary.api_key", return_value="fake-key"), \
+        with patch("src.intelligence.llm_summary.any_api_key", return_value="fake-key"), \
              patch("src.intelligence.llm_summary.generate_json",
                    side_effect=ValueError("Expecting value: line 1 column 1")):
             result = S.generate_summary("Mixed", "real concerns", {}, [], [])

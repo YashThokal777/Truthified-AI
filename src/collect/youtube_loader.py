@@ -162,7 +162,14 @@ def is_noise(text: str) -> bool:
     # downstream from a genuine "no strong opinion". 18.8% of the units already
     # collected are in this state (E4a). Dropping them at collection time is the
     # only place the distinction is still recoverable.
-    return not looks_english(stripped)
+    #
+    # Unless multilingual routing is on (sentiment.MULTILINGUAL_SENTIMENT):
+    # then non-English comments are kept and scored by XLM-R instead.
+    if looks_english(stripped):
+        return False
+    from src.intelligence import sentiment
+
+    return not (sentiment.MULTILINGUAL_SENTIMENT and sentiment.multilingual_pipeline() is not None)
 
 
 # A measurement is not a model number. '32-Inch', '700MB', '3ft', '3Pack' all
@@ -248,7 +255,10 @@ def build_search_query(title: str, brand: Optional[str] = None) -> str:
     title down to brand + model number, then bias toward review content.
     """
     cleaned = re.sub(r"[^\w\s-]", " ", title)
-    tokens = [t for t in cleaned.split() if t.strip()]
+    # Store-page and category words say nothing about WHICH product -- see
+    # reddit_loader.build_query ("Boat speaker Buy boAt Stone 350 ...").
+    from src.collect.reddit_opencli import _GENERIC_NAME_WORDS
+    tokens = [t for t in cleaned.split() if t.strip() and t.lower() not in _GENERIC_NAME_WORDS]
     model = next((t for t in tokens
                   if any(c.isdigit() for c in t) and any(c.isalpha() for c in t)), None)
 
@@ -632,6 +642,7 @@ def collect_for_product(client, product_id: str, query: str,
                         product_title: Optional[str] = None,
                         brand: Optional[str] = None,
                         author_channel_ids: Optional[dict[str, str]] = None,
+                        about=None,
                         ) -> list[OpinionUnit]:
     """
     Collect opinion units for one product. Never raises on a single failure.
@@ -648,6 +659,15 @@ def collect_for_product(client, product_id: str, query: str,
     src/collect/author_profiles.py needs it for a channels.list lookup, and
     nowhere else in the pipeline does. Callers that don't pass it get
     identical behaviour to before this parameter existed.
+
+    `about` (reddit_opencli.thread_matcher, passed by the live path) is the
+    stricter test: the video's TITLE must name the product ("Stone 350",
+    "WH-1000XM5"). video_is_relevant accepts any video carrying the brand,
+    which let a boAt Stone 1800 video and general "review this next"
+    comment threads into a boAt Stone 350's evidence (2026-09-28). Roundup
+    videos are lost with it; their comments were about other products
+    anyway. The batch loader does not pass it, so the frozen corpus is
+    unchanged.
     """
     units: list[OpinionUnit] = []
     videos = search_videos(client, query, max_videos)
@@ -655,7 +675,9 @@ def collect_for_product(client, product_id: str, query: str,
 
     for video in videos:
         video_id = video["video_id"]
-        if product_title and not video_is_relevant(video["title"], product_title, brand):
+        off_topic = (not about({"title": video["title"]}) if about is not None
+                     else product_title and not video_is_relevant(video["title"], product_title, brand))
+        if off_topic:
             # Skipped BEFORE fetch_comments, which is the entire point: the
             # comment call is what the quota is spent on, and a video about a
             # different subject contributes only noise to f4.

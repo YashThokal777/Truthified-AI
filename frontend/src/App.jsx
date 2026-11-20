@@ -1,8 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
-import Landing from './Landing.jsx'
+import { Navigate, Link, useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom'
+import { TABS, TAB_SLUG, SLUG_TAB, productPath, comparePath, useOpenProduct, asinQs, pickedAsin } from './routes.js'
+import { usePageMeta } from './seo.js'
 import { motion, useReducedMotion } from './motion-kit.jsx'
-import { ScoreRing } from './components/ScoreRing.jsx'
 import { AiSummary } from './components/AiSummary.jsx'
+import { GoodFor } from './components/GoodFor.jsx'
+import { Insights } from './components/Insights.jsx'
+import { GooeyInput } from './components/GooeyInput.jsx'
 import { Icon, StatusIcon } from './components/icons.jsx'
 
 // THE FRONTEND HOLDS NO SCORING LOGIC. Every number is computed by src/trust
@@ -109,8 +113,6 @@ const SOURCE_SHORT = {
 // most-discussed first by services._aspect_breakdown) and reads the total
 // taxonomy size off `evidence_quality.aspect_coverage_total`.
 
-const TABS = ['Overview', 'Ask', 'Specs', 'Evidence']
-
 function platformNames(counts) {
   const out = []
   for (const k of Object.keys(counts || {})) {
@@ -145,7 +147,7 @@ function plural(n, word) {
 }
 
 function fmtTime(s) {
-  if (s == null) return '—'
+  if (s == null) return '–'
   const m = Math.floor(s / 60), sec = Math.floor(s % 60)
   return `${m}:${String(sec).padStart(2, '0')}`
 }
@@ -192,25 +194,36 @@ function BackLink({ label, onClick }) {
 // PIPELINE_STAGES facts) -- shown as the row's detail line throughout,
 // since the backend doesn't stream a finer-grained number for these three
 // than "running"/"done".
+// In the order the backend runs them (services._assess_events): Reddit,
+// then Amazon.in -- both drive the same browser, so Amazon.in waits for
+// Reddit -- with YouTube searched alongside both, then the creators' own
+// spoken reviews once the videos are known.
 const CHECK_ROWS = [
-  { keys: ['amazon_in'], label: 'Amazon.in', source: true },
   { keys: ['reddit'], label: 'Reddit', source: true },
-  { keys: ['youtube'], label: 'YouTube', source: true },
-  { keys: ['sentiment'], label: 'Sentiment analysis',
+  { keys: ['amazon_in'], label: 'Amazon.in', source: true, waits: 'Starts after Reddit' },
+  { keys: ['youtube'], label: 'YouTube comments', source: true },
+  { keys: ['transcripts'], label: 'YouTube creator reviews', source: true, waits: 'Starts once the videos are found',
+    running: 'Reading what the creators say' },
+  { keys: ['sentiment'], label: 'Reading the tone',
     blurb: 'Scoring positive, neutral and negative tone in every collected review.' },
-  { keys: ['analysis'], label: 'Credibility, fabrication & sponsorship checks',
+  { keys: ['analysis'], label: 'Spotting fakes and paid reviews',
     blurb: 'Checking for duplicate text, rating mismatches, undisclosed sponsorship and unnatural review timing.' },
-  { keys: ['scoring'], label: 'Computing the trust score',
-    blurb: 'Combining six factors into one weighted score, with a bootstrap confidence range.' },
+  { keys: ['scoring'], label: 'Working out the scores',
+    blurb: 'Combining the six checks into the Review Trust, with its likely range.' },
 ]
 
 function rowState(row, stages) {
   if (row.source) {
     const s = stages[row.keys[0]]
-    if (!s) return { state: 'queued', text: '' }
-    if (s.status === 'done') return { state: 'done', text: `${plural(s.n, 'review')} collected` }
-    if (s.status === 'unavailable') return { state: 'skip', text: 'Not reachable this time' }
-    return { state: 'running', text: 'Searching live…' }
+    if (!s) return { state: 'queued', text: row.waits || 'Waiting' }
+    if (s.status === 'done') {
+      return s.n ? { state: 'done', text: `${plural(s.n, 'review')} collected` }
+                 : { state: 'skip', text: 'None found this time' }
+    }
+    // The stream says 'unavailable' both when a source failed and when it had
+    // nothing about this product (e.g. every Reddit thread was off-topic).
+    if (s.status === 'unavailable') return { state: 'skip', text: 'Nothing usable found this time' }
+    return { state: 'running', text: row.running || 'Searching live…' }
   }
   const last = stages[row.keys[row.keys.length - 1]]
   if (last?.status === 'done') return { state: 'done', text: row.blurb }
@@ -235,10 +248,14 @@ const SOURCE_STAGE_LABEL = { amazon_in: 'Amazon.in', reddit: 'Reddit', youtube: 
 function logLineFor(msg) {
   const src = SOURCE_STAGE_LABEL[msg.stage]
   if (src) {
-    if (msg.status === 'collecting') return { text: `Connecting to ${src} via Agent Reach…`, tone: 'run' }
+    if (msg.status === 'collecting') return { text: `Connecting to ${src}…`, tone: 'run' }
     if (msg.status === 'done') return { text: `${src}: ${plural(msg.n, 'review')} collected`, tone: 'ok' }
-    if (msg.status === 'unavailable') return { text: `${src}: not reachable this time`, tone: 'dim' }
+    if (msg.status === 'unavailable') return { text: `${src}: nothing usable found this time`, tone: 'dim' }
     return null
+  }
+  if (msg.stage === 'transcripts') {
+    if (msg.status === 'running') return { text: 'Reading YouTube creator reviews…', tone: 'run' }
+    if (msg.status === 'done') return { text: `YouTube creators: ${plural(msg.n, 'review')} read`, tone: msg.n ? 'ok' : 'dim' }
   }
   if (msg.stage === 'sentiment') {
     if (msg.status === 'running') return { text: 'Reading reviews for sentiment…', tone: 'run' }
@@ -268,27 +285,6 @@ function TermLogLine({ time, text, tone }) {
   )
 }
 
-const PIPE_ICON = { done: <Icon.check size={16} strokeWidth={2.5} />, running: <span className="pipe-spin" />,
-                    skip: <Icon.minus size={16} strokeWidth={2.5} />, queued: <Icon.chevronRight size={14} /> }
-const PIPE_STATUS_LABEL = { done: 'Complete', running: 'Running…', skip: 'Not reachable', queued: 'Queued' }
-
-// One real stage of the six -- icon badge, name, its real detail line
-// (rowState's own `text`), and a status pill. Structurally a stepper, not
-// a log -- see the terminal below for the timestamped, growing feed
-// version of the same real events.
-function PipelineRow({ label, state, text }) {
-  return (
-    <div className={`pipe-row pipe-${state}`}>
-      <span className="pipe-icon">{PIPE_ICON[state]}</span>
-      <div className="pipe-main">
-        <div className="pipe-label">{label}</div>
-        {text && <div className="pipe-detail">{text}</div>}
-      </div>
-      <span className={`pipe-pill pipe-pill-${state}`}>{PIPE_STATUS_LABEL[state]}</span>
-    </div>
-  )
-}
-
 function useElapsedSeconds() {
   const startRef = useRef(Date.now())
   const [secs, setSecs] = useState(0)
@@ -309,18 +305,89 @@ function useElapsedSeconds() {
 // that kind of invented per-stage detail once (see AnalysisProgress's own
 // history: a scripted fake terminal log injected on a timer). What's
 // adopted here is the LOOK; every number, label and log line below is
-// real -- the six real SSE stages (CHECK_ROWS), the real elapsed time
+// real -- the real SSE stages (CHECK_ROWS), the real elapsed time
 // (a plain client-side clock since the check started), the real product
 // id as the "session" badge, and logLineFor's real per-event log lines.
-// Short by construction: six stages, ~8-10 log lines total -- structured
+// Short by construction: seven stages, ~8-10 log lines total -- structured
 // enough to feel like real infrastructure without being exhausting to
 // watch, never a dense wall of manufactured chatter.
-function Checking({ stages, log, title, productId }) {
+const PIPE_PILL = { done: 'Done', running: 'Running', skip: 'Skipped', queued: 'Waiting' }
+
+// Every row shows its own real state -- several run at once (YouTube
+// alongside Reddit), so there is no single "current" step to highlight.
+function PipeRow({ r }) {
+  return (
+    <div className={`pipe-row pipe-${r.state}`}>
+      <span className="pipe-icon">
+        {r.state === 'done' ? <Icon.check size={15} />
+          : r.state === 'running' ? <span className="pipe-spin" />
+          : r.state === 'skip' ? <Icon.minus size={14} />
+          : <span className="qdot" />}
+      </span>
+      <div className="pipe-main">
+        <div className="pipe-label">{r.label}</div>
+        {r.text && <div className="pipe-detail">{r.text}</div>}
+      </div>
+      <span className={`pipe-pill pipe-pill-${r.state}`}>{PIPE_PILL[r.state]}</span>
+    </div>
+  )
+}
+
+// What the check has found so far, from the real progress events: reviews
+// collected per source, one short quote from each, the tone split once
+// sentiment finishes and the credible count once the fake/paid checks do.
+// Turns the wait into something to read instead of a spinner.
+function SoFar({ stages }) {
+  const sources = ['amazon_in', 'reddit', 'youtube']
+    .map(k => ({ k, label: SOURCE_STAGE_LABEL[k], s: stages[k] }))
+    .filter(x => x.s?.status === 'done' && x.s.n)
+  const total = sources.reduce((n, x) => n + x.s.n, 0) + (stages.transcripts?.n || 0)
+  if (!total) return null
+  const split = stages.sentiment?.split
+  const an = stages.analysis?.status === 'done' ? stages.analysis : null
+  const quotes = sources.filter(x => x.s.sample)
+  return (
+    <section className="sofar fadein" aria-live="polite">
+      <div className="pipe-head"><span>So far</span></div>
+      <div className="sofar-body">
+        <p className="sofar-num"><b>{total}</b> {total === 1 ? 'review' : 'reviews'} collected
+          {sources.length > 0 && <> from {sources.map(x => x.label).join(', ')}</>}</p>
+        {split && (
+          <div className="sofar-split">
+            <SentimentBar dist={split} small />
+            <span>{pct(split.positive / Math.max(1, split.positive + split.neutral + split.negative))}% positive in tone</span>
+          </div>
+        )}
+        {an?.n_total > 0 && (
+          <p className="sofar-cred">{an.n_credible} of {an.n_total} look credible. The rest are set aside before scoring.</p>
+        )}
+        {quotes.length > 0 && (
+          <div className="sofar-quotes">
+            {quotes.map(x => (
+              <blockquote key={x.k}>“{x.s.sample}”<cite>{x.label}</cite></blockquote>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// The tab title follows the check, so it can run in a background tab:
+// "(3/7) Checking …" while it works. Assessment sets it back (or to
+// "Ready: …" if it finished unseen) once the result arrives.
+function useTitleProgress(done, total, title) {
+  const name = shortTitle(title) || title
+  useEffect(() => { document.title = `(${done}/${total}) Checking ${name}` }, [done, total, name])
+}
+
+function Checking({ stages, log, title }) {
   const bodyRef = useRef(null)
   const rows = CHECK_ROWS.map(r => ({ ...r, ...rowState(r, stages) }))
   const done = rows.filter(r => r.state === 'done' || r.state === 'skip').length
   const [copied, setCopied] = useState(false)
   const elapsed = useElapsedSeconds()
+  useTitleProgress(done, rows.length, title)
 
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' })
@@ -342,35 +409,39 @@ function Checking({ stages, log, title, productId }) {
         <span className="checking-sep">·</span>
         <span>Elapsed {elapsed}s</span>
       </div>
-      <h1 title={title}>Assessing the evidence…</h1>
+      <h1 title={title}>Checking the reviews…</h1>
       <p className="sub">
-        Auditing <b>{shortTitle(title) || title}</b>
-        <span className="checking-sep">·</span>
-        <span className="checking-session" title={productId}>ID: {productId}</span>
+        Checking <b>{shortTitle(title) || title}</b>
       </p>
       <p className="sub" style={{ marginTop: 4 }}>
-        A first check searches all three sources live and can take up to 90
-        seconds. Repeat checks within a day are faster.
+        A first check reads every source live and usually takes 2 to 5
+        minutes. Checks of the same product within a day are faster.
       </p>
       <div className="progress" role="progressbar" aria-label="Progress"
            aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={done}>
         <i style={{ width: `${Math.max(3, (done / rows.length) * 100)}%` }} />
       </div>
 
+      <SoFar stages={stages} />
+
       <div className="pipe-card">
         <div className="pipe-head">
-          <span>Verification pipeline</span>
-          <span className="pipe-stage">Stage {Math.min(done + 1, rows.length)} of {rows.length}</span>
+          <span>Progress</span>
+          <span className="pipe-stage">{done} of {rows.length} done</span>
         </div>
-        {rows.map(r => <PipelineRow key={r.label} label={r.label} state={r.state} text={r.text} />)}
+        {rows.map(r => <PipeRow key={r.label} r={r} />)}
       </div>
 
+      {/* The raw log is for the curious, not the default view: closed
+          until someone asks for it. */}
+      <details className="term-details">
+        <summary>Live log</summary>
       <div className="term-window">
         <div className="term-bar">
           <span className="term-dot term-dot-red" />
           <span className="term-dot term-dot-yellow" />
           <span className="term-dot term-dot-green" />
-          <span className="term-title">LIVE ASSESSMENT (AGENT-REACH:ACTIVE)</span>
+          <span className="term-title">Live log</span>
           <span className="term-live"><span className="term-live-dot" />LIVE</span>
           {log.length > 0 && (
             <button className="term-copy" onClick={copyLog} type="button">
@@ -379,20 +450,20 @@ function Checking({ stages, log, title, productId }) {
           )}
         </div>
         <div className="term-body" aria-live="polite" ref={bodyRef}>
-          <div className="term-prompt">$ truthified check "{shortTitle(title) || title}"</div>
           {log.length === 0 && <div className="term-line"><span className="term-msg term-dim">waiting for the first response…</span></div>}
           {log.map((l, i) => <TermLogLine key={i} {...l} />)}
           <div className="term-line"><span className="term-cursor" /></div>
         </div>
       </div>
+      </details>
 
       <div className="term-note">
         <StatusIcon tone="ok" size={22} />
         <div>
           <div className="term-note-title">Real progress, not a script</div>
           <p>
-            Every line above is this exact check, happening now — real
-            sources, real counts, timestamped as they arrive. If there
+            Every step and count shown is this exact check, happening
+            now. Open the live log to see each one as it arrives. If there
             isn't enough credible evidence when it finishes, the result
             says so instead of guessing.
           </p>
@@ -409,7 +480,7 @@ function ProductHeader({ p }) {
   return (
     <header className="prodhead">
       <div className="prodmeta">
-        {names.join(' · ')}{names.length > 0 && ' — '}
+        {names.join(' · ')}{names.length > 0 && ', '}
         {plural(p.n_total, 'review')} found{p.n_credible != null && `, ${p.n_credible} used`}
       </div>
       <h1 className="prodtitle" title={p.title}>{shortTitle(p.title) || p.product_id}</h1>
@@ -417,46 +488,710 @@ function ProductHeader({ p }) {
   )
 }
 
-function Overview({ p, productId, title, onAsk, onEvidence, onPick }) {
+// The Overview's side column, laid out like a flash.co item page: category
+// path, photo gallery, rank, title, "Best for". GET /profile is instant
+// (reuses the assessment); GET /images may open the Amazon.in listing live
+// on first view, so the photo the search already showed (`seed`) stands in
+// until the gallery arrives. Nothing here is part of the score -- see
+// src/api/product_profile.py.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// "2025-09-19" / "2025-09" / "2025" -> "Sep 2025" / "Sep 2025" / "2025".
+function fmtReleased(when) {
+  if (!when) return null
+  const [y, m] = when.split('-')
+  return m ? `${MONTHS[+m - 1]} ${y}` : y
+}
+
+function ProductHero({ p, ps, productId, title, asin, seed }) {
+  const [profile, setProfile] = useState(null)
+  const [gallery, setGallery] = useState(null)
+  const [facts, setFacts] = useState(null)
+  const [openTag, setOpenTag] = useState(null)
+
+  useEffect(() => {
+    let ok = true
+    setProfile(null); setGallery(null); setFacts(null); setOpenTag(null)
+    const qs = `title=${encodeURIComponent(title)}` + (asin ? `&asin=${encodeURIComponent(asin)}` : '')
+    fetch(`/api/product/${productId}/profile?${qs}`)
+      .then(r => r.json()).then(d => ok && setProfile(d)).catch(() => ok && setProfile({}))
+    fetch(`/api/product/${productId}/images?${qs}`)
+      .then(r => r.json()).then(d => ok && setGallery(d)).catch(() => ok && setGallery({ images: [] }))
+    // Wikipedia / Wikidata over plain HTTP -- independent of everything else.
+    fetch(`/api/product/${productId}/facts?title=${encodeURIComponent(title)}`)
+      .then(r => r.json()).then(d => ok && setFacts(d)).catch(() => ok && setFacts({}))
+    return () => { ok = false }
+  }, [productId, title, asin])
+
+  const images = gallery?.images?.length ? gallery.images : (seed?.image ? [seed.image] : [])
+  const names = platformNames(p.per_source_raw)
+  const tags = profile?.best_for || []
+  const rank = profile?.rank
+
+  return (
+    <aside className="herocol fadein" aria-label="Product">
+      {profile?.category?.length > 0 && (
+        <nav className="crumbs" aria-label="Category">
+          {profile.category.map((c, i) => (
+            <span key={c}>{i > 0 && <span className="crumbsep">/</span>}{c}</span>
+          ))}
+        </nav>
+      )}
+
+      <Gallery images={images} loading={gallery === null} title={shortTitle(title)} />
+
+      {rank && (
+        <div className="herorank">
+          Rank {rank.rank} of {rank.of} <span>· {rank.group.toLowerCase()} you checked, by product score</span>
+        </div>
+      )}
+      <h1 className="herotitle" title={p.title}>{shortTitle(p.title) || p.product_id}</h1>
+      {(ps?.available || facts?.available) && (
+        <div className="herochips">
+          {ps?.available && !scoring(ps) && (
+            <span className={`pill ${ps.reliable ? 'blue' : ''}`} title="Experimental Product Score">
+              Product {ps.score} · {ps.band}
+            </span>
+          )}
+          {facts?.available && facts.released && (
+            <span className="pill">
+              Launched {fmtReleased(facts.released)}{facts.series_page ? ' (series)' : ''}
+            </span>
+          )}
+          {facts?.available && facts.maker && <span className="pill">by {facts.maker}</span>}
+        </div>
+      )}
+      {tags.length > 0 && (
+        <div className="bestfor">
+          <span className="bestfor-label">Best for</span>
+          {tags.map(t => (
+            <button key={t.tag} className={`bftag ${openTag === t.tag ? 'on' : ''}`} title={t.reason}
+                    aria-expanded={openTag === t.tag} onClick={() => setOpenTag(v => (v === t.tag ? null : t.tag))}>
+              {t.tag}
+            </button>
+          ))}
+          <p className="bestfor-why">
+            {openTag
+              ? tags.find(t => t.tag === openTag)?.reason
+              : 'From features reviewers rate well, or from the listing specs. Tap a tag to see why.'}
+          </p>
+        </div>
+      )}
+      {facts?.successor?.is_out && (
+        <p className="heronotice">
+          <Icon.info size={14} />
+          <span>A newer model is out: <b>{facts.successor.name}</b>
+            {facts.successor.released ? ` (${fmtReleased(facts.successor.released)})` : ''}.</span>
+        </p>
+      )}
+      <div className="heromet">
+        {names.join(' · ')}{names.length > 0 && ', '}
+        {plural(p.n_total, 'review')} found{p.n_credible != null && `, ${p.n_credible} used`}
+      </div>
+      {(seed?.price || gallery?.source_url) && (
+        <div className="heroprice">
+          {seed?.price && <b>{seed.price}</b>}
+          {gallery?.source_url && (
+            <a className="textlink sm" href={gallery.source_url} target="_blank" rel="noreferrer">
+              View on Amazon.in <Icon.external size={12} />
+            </a>
+          )}
+        </div>
+      )}
+
+      <ShareButton title={shortTitle(p.title) || title} />
+
+      {facts?.available && (
+        <p className="herosource">
+          {facts.predecessor?.name && <>Previous model: {facts.predecessor.name} · </>}
+          Facts from <a href={facts.wikidata_url} target="_blank" rel="noreferrer">Wikidata</a>
+          {facts.wikipedia_url && <> via <a href={facts.wikipedia_url} target="_blank" rel="noreferrer">Wikipedia</a></>}
+        </p>
+      )}
+
+    </aside>
+  )
+}
+
+// The phone's own share sheet where there is one, else copy the link. The
+// URL already carries the title (and picked listing), so it reopens the
+// same product, and the server gives it a preview card with its scores.
+function ShareButton({ title }) {
+  const [copied, setCopied] = useState(false)
+  async function share() {
+    const url = window.location.href
+    const text = `Can you trust the reviews for ${title}? Here's what Truthified found.`
+    if (navigator.share) {
+      try { await navigator.share({ title: `${title} | Truthified`, text, url }); return }
+      catch (e) { if (e?.name === 'AbortError') return }
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch { window.prompt('Copy this link', url) }
+  }
+  return (
+    <button className="btn btn-gray sm sharebtn" onClick={share} aria-live="polite">
+      <Icon.share size={16} />{copied ? 'Link copied' : 'Share'}
+    </button>
+  )
+}
+
+function Gallery({ images, loading, title }) {
+  const [i, setI] = useState(0)
+  useEffect(() => { setI(0) }, [images.length, images[0]])
+  if (!images.length) {
+    return loading
+      ? <div className="gallery"><div className="gmain skelbox" /></div>
+      : null
+  }
+  const cur = Math.min(i, images.length - 1)
+  return (
+    <div className={`gallery ${images.length > 1 ? '' : 'single'}`}>
+      {images.length > 1 && (
+        <div className="gthumbs" role="tablist" aria-label="Photos">
+          {images.map((src, k) => (
+            <button key={src} role="tab" aria-selected={k === cur} aria-label={`Photo ${k + 1} of ${images.length}`}
+                    className={`gthumb ${k === cur ? 'on' : ''}`} onClick={() => setI(k)} onMouseEnter={() => setI(k)}>
+              <img src={src} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="gmain">
+        <img src={images[cur]} alt={`${title}, photo ${cur + 1}`} />
+        {loading && <span className="gloading"><span className="spin" /> Loading photos…</span>}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- two scores
+// Review Trust (the Trust Score, src/trust) answers "can I believe these
+// reviews?"; the EXPERIMENTAL Product Score (src/intelligence/verdict.py, with
+// the src/intelligence/product_score.py formula as its fallback) answers "how good do the believable ones say it is?". Shown side by side,
+// never merged. The Product Score arrives with the assessment and is fetched
+// again while the background expert-rating lookup is still running, so it
+// updates in place once the reviewers' own ratings are in.
+
+const PS_POLL_MS = 6000
+const PS_POLL_MAX = 40  // expert lookup, then the verdict's scoring agent
+const VERDICT_RUNNING = ['pending', 'waiting_for_experts']
+// True while the flash-style verdict is still being worked out.
+const scoring = ps => !!ps && ps.method !== 'verdict'
+  && (ps.expert_status === 'pending' || VERDICT_RUNNING.includes(ps.verdict_status))
+
+function useProductScore(productId, title, initial, enabled) {
+  const [ps, setPs] = useState(initial || null)
+  useEffect(() => {
+    if (!enabled) return undefined
+    let ok = true
+    let tries = 0
+    let timer
+    setPs(initial || null)
+    const load = () => fetch(`/api/product/${productId}/product-score?title=${encodeURIComponent(title)}${asinQs()}`)
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then(d => {
+        if (!ok) return
+        setPs(d)
+        // 'failed' keeps polling too: a timed-out verdict is retried server-side after a minute.
+        const running = d.expert_status === 'pending' || VERDICT_RUNNING.includes(d.verdict_status)
+          || d.verdict_status === 'failed'
+        if (running && ++tries < PS_POLL_MAX) timer = setTimeout(load, PS_POLL_MS)
+      })
+      .catch(() => {})
+    load()
+    return () => { ok = false; clearTimeout(timer) }
+  }, [productId, title, enabled])  // eslint-disable-line react-hooks/exhaustive-deps
+  return ps
+}
+
+// Blue when good, grey when middling, orange when poor -- and grey whenever
+// the reviews behind it can't be relied on. Never green/red: those are the
+// Review Trust's colours, and the two must not read as the same thing.
+// The cut-offs come with the score (`levels`, set next to each method's own
+// bands in src/intelligence/verdict.py and product_score.py), so the colour,
+// the band label and the rubric can never disagree. The fallback is the
+// formula's, for a payload from before `levels` existed.
+const FORMULA_LEVELS = { good: 65, weak: 50 }
+const levelsOf = ps => ps?.levels || FORMULA_LEVELS
+
+function productTone(ps) {
+  if (!ps?.available || !ps.reliable) return 'gray'
+  const lv = levelsOf(ps)
+  return ps.score >= lv.good ? 'blue' : ps.score >= lv.weak ? 'gray' : 'orange'
+}
+
+function trustLevel(band) {
+  const b = (band || '').toLowerCase()
+  if (b.startsWith('strong') || b.startsWith('reasonably')) return 'high'
+  if (b.startsWith('mixed')) return 'mid'
+  return 'low'
+}
+
+const COMBINED = {
+  'high.high': 'Well reviewed, and the reviews hold up. You can take the praise at face value.',
+  'high.mid': 'Well reviewed, but the evidence has weak spots; read the caveats before relying on the praise.',
+  'high.low': 'Looks good on paper, but the praise may be inflated; the reviews behind it aren’t trustworthy.',
+  'mid.high': 'Trusted reviewers are mixed on it; an honest picture of an average product.',
+  'mid.mid': 'Opinions are mixed, and the evidence itself is uneven.',
+  'mid.low': 'Opinions are mixed, and the reviews can’t be relied on either way.',
+  'low.high': 'Reviewers are genuinely unimpressed; the complaints are worth believing.',
+  'low.mid': 'Reviewers aren’t impressed, though the evidence has weak spots.',
+  'low.low': 'There isn’t enough reliable information to judge this product.',
+}
+
+function combinedMessage(ps, p) {
+  if (!ps?.available) {
+    return 'Only the Review Trust is available. There are too few clear opinions to rate the product itself.'
+  }
+  const lv = levelsOf(ps)
+  const product = ps.score >= lv.good ? 'high' : ps.score >= lv.weak ? 'mid' : 'low'
+  const trust = ps.reliable ? trustLevel(p.band) : 'low'
+  return COMBINED[`${product}.${trust}`]
+}
+
+// One score card, flash.co-style: a big "NN / 100", then one row per part
+// with a bar, the number and a one-line reason. A toggle switches between
+// the two scores; they are never shown merged into one number.
+const SCORE_VIEW_KEY = 'truthified.scoreView'
+const WEAK_BELOW = 45  // Review Trust factor rows: same line meterColor / highlightBarColor use for orange
+
+function loadScoreView() {
+  try { return localStorage.getItem(SCORE_VIEW_KEY) } catch { return null }
+}
+
+// Product-side rows never use green: green/red belong to the Review Trust.
+function productRowColor(score, lv = FORMULA_LEVELS) {
+  if (score >= lv.good) return 'var(--blue)'
+  if (score < lv.weak) return 'var(--orange)'
+  return 'var(--label-3)'
+}
+
+function ScoreRow({ label, value, color, sub, weak, na }) {
+  return (
+    <div className={`srow ${na ? 'na' : ''}`}>
+      <div className="srow-top">
+        <span>{label}</span>
+        {weak && <span className="weaktag"><Icon.info size={12} />Weak</span>}
+        <span className="v">{na ? 'n/a' : value}</span>
+      </div>
+      <div className="meter"><i style={{ width: `${na ? 0 : value}%`, background: color }} /></div>
+      {sub && <p className="srow-sub">{sub}</p>}
+    </div>
+  )
+}
+
+function ScorePair({ p, ps, why, onEvidence }) {
+  const rated = ps?.available
+  const [view, setView] = useState(() => loadScoreView() || 'product')
+  const shown = view === 'product' && !rated && ps != null ? 'trust' : view
+  const pick = v => {
+    setView(v)
+    try { localStorage.setItem(SCORE_VIEW_KEY, v) } catch { /* remembered for this visit only */ }
+  }
+
+  const tone = BAND_TONE[p.band] || 'gray'
+  const isVerdict = ps?.method === 'verdict'
+  // While the verdict runs, the formula score is NOT shown: it used to show
+  // first and then jump (58 Average -> 81 Excellent, seen live 2026-09-26).
+  const pendingScore = scoring(ps)
+  const features = isVerdict || pendingScore ? [] : (p.aspects || []).filter(a => a.score != null)
+  const factors = p.factors || []
+
+  return (
+    <section className="card lg fadein scorepair">
+      <div className="scorehead">
+        <h2>{shown === 'product' ? 'Product score' : 'Review trust'}</h2>
+        <div className="seg" role="group" aria-label="Which score">
+          <button className={shown === 'product' ? 'on' : ''} aria-pressed={shown === 'product'}
+                  onClick={() => pick('product')}>Product score</button>
+          <button className={shown === 'trust' ? 'on' : ''} aria-pressed={shown === 'trust'}
+                  onClick={() => pick('trust')}>Review trust</button>
+        </div>
+      </div>
+
+      {shown === 'product' ? (
+        <>
+          <div className="bignum">
+            <b className={pendingScore ? 'pending' : ''}>{rated && !pendingScore ? ps.score : '--'}</b><span className="of">/ 100</span>
+            <span className="bignum-band">{pendingScore ? 'Scoring' : rated ? ps.band : ps ? 'Not rated' : 'Loading'}</span>
+            <span className="badge">Experimental</span>
+          </div>
+          <p className="bignum-sub">
+            How good trusted reviewers{ps?.n_expert_ratings ? ' and experts' : ''} say it is.
+            {!rated && ps && ' Too few clear opinions to rate the product itself.'}
+          </p>
+
+          {rated && !pendingScore && !ps.reliable && (
+            <p className="psnote warn"><Icon.info size={14} /><span>{ps.reliability_note}</span></p>
+          )}
+          {!pendingScore && ps?.disagreement && (
+            <p className="psnote warn">
+              <Icon.info size={14} />
+              <span>{ps.disagreement.text} Experts {ps.disagreement.experts}, buyers {ps.disagreement.buyers}.</span>
+            </p>
+          )}
+          {!isVerdict && !pendingScore && ps?.verdict_status === 'unavailable' && rated && (
+            <p className="psnote"><Icon.info size={14} />
+              <span>This is the quick formula score; the detailed verdict is switched off on this server.</span></p>
+          )}
+          {!isVerdict && !pendingScore && ps?.verdict_status === 'failed' && (
+            <p className="psnote"><Icon.info size={14} />
+              <span>The detailed verdict could not be worked out just now, so this is the quick formula score.
+                It will try again shortly.</span></p>
+          )}
+          {pendingScore && (
+            <p className="psnote" role="status"><span className="spin" />
+              <span>Reading expert, YouTube and buyer reviews, then fact-checking them. The score appears
+                here in about a minute; the Review Trust is ready now.</span></p>
+          )}
+
+          {isVerdict && ps.basis && <BasisNote basis={ps.basis} />}
+          {isVerdict && <VerdictRows ps={ps} />}
+
+          {features.length > 0 && (
+            <div className="srows">
+              {features.map(a => (
+                <ScoreRow key={a.aspect} label={a.label} value={a.score}
+                          color={productRowColor(a.score, levelsOf(ps))}
+                          weak={a.score < levelsOf(ps).weak}
+                          sub={`${a.score}% of ${plural(a.n_units, 'trusted mention')} were positive`
+                               + (a.mode === 'cross_platform' ? ', checked across platforms.' : '.')} />
+              ))}
+              <p className="srows-note">
+                Feature rows show the share of positive mentions, not a lab rating. Together they are
+                one of four parts of the Product Score, listed below.
+              </p>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="bignum">
+            <b>{p.display_number ? Math.round(p.trust_score) : '--'}</b><span className="of">/ 100</span>
+            <span className="bignum-band"><span className={`dot tone-${tone}`} />{BAND_EVIDENCE_PHRASE[p.band] || p.band}</span>
+          </div>
+          <p className="bignum-sub">How far you can rely on these reviews. It says nothing about whether the product is good.</p>
+
+          {factors.length > 0 && (
+            <div className="srows">
+              {factors.map(f => (
+                <ScoreRow key={f.key} label={f.name} value={f.available ? Math.round(f.value * 100) : 0}
+                          color={meterColor(f)} na={!f.available}
+                          weak={f.available && f.value * 100 < WEAK_BELOW}
+                          sub={f.available ? f.meaning : 'Not enough data to work this out here.'} />
+              ))}
+            </div>
+          )}
+
+          <button className="textlink" style={{ marginTop: 18 }} onClick={onEvidence}>
+            How the Review Trust was worked out <Icon.chevronRight size={14} />
+          </button>
+        </>
+      )}
+
+      {!pendingScore && <p className="combined">{combinedMessage(ps, p)}</p>}
+
+      {shown === 'trust' && why.length > 0 && (
+        <div className="checks">
+          <div className="hlgrouphead">Why this Review Trust</div>
+          {why.map((w, i) => (
+            <div className="check" key={i}><StatusIcon tone={w.tone} /><span>{w.text}</span></div>
+          ))}
+        </div>
+      )}
+
+      <div className="scoredetails">
+        {shown === 'product' && !isVerdict && !pendingScore && <ProductScoreBreakdown ps={ps} />}
+        <ScoreMeaning />
+      </div>
+    </section>
+  )
+}
+
+// ------------------------------------------------------------------ verdict
+// The flash.co-style Product Score (src/intelligence/verdict.py): category
+// sub-scores with a one-line reason, averaged. Every row, strength and
+// weakness cites the fact-checked findings it rests on; tapping it shows them.
+const KIND_LABEL = { expert: 'Expert review', youtube: 'YouTube review', buyers: 'Trusted buyers', spec: 'Spec sheet' }
+
+function CitedClaims({ ids, claims }) {
+  const rows = (ids || []).map(i => claims?.[i]).filter(Boolean)
+  if (!rows.length) return null
+  return (
+    <ul className="cited">
+      {rows.map((c, i) => (
+        <li key={i}>
+          <span className="cited-kind">{KIND_LABEL[c.kind] || c.kind}{c.kind === 'expert' ? `, ${c.source}` : ''}</span>
+          <span>{c.text}</span>
+          {c.url && <a className="textlink sm" href={c.url} target="_blank" rel="noreferrer">Source <Icon.external size={11} /></a>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function VerdictRows({ ps }) {
+  const [open, setOpen] = useState(null)
+  return (
+    <div className="srows">
+      {ps.categories.map(c => (
+        <div key={c.name}>
+          <button className="srow-btn" aria-expanded={open === c.name}
+                  onClick={() => setOpen(v => (v === c.name ? null : c.name))}>
+            {/* "Weak" below the rubric's "good" line: 45-59 is "a notable weakness". */}
+            <ScoreRow label={c.name} value={c.score} color={productRowColor(c.score, levelsOf(ps))}
+                      weak={c.score < levelsOf(ps).good} sub={c.reason} />
+          </button>
+          {open === c.name && <CitedClaims ids={c.claim_ids} claims={ps.claims} />}
+        </div>
+      ))}
+      <p className="srows-note">
+        Average of {ps.categories.length} category scores. Tap a row to see the findings behind it.
+      </p>
+    </div>
+  )
+}
+
+function fmtResearched(ts) {
+  if (!ts) return null
+  return new Date(ts * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }).toUpperCase()
+}
+
+function FindingList({ title, items, mark, tone, claims }) {
+  const [open, setOpen] = useState(null)
+  if (!items?.length) return null
+  return (
+    <div className="vfindings">
+      <h3>{title}<span className="count">{items.length}</span></h3>
+      {items.map((f, i) => (
+        <div key={i}>
+          <button className="finding" aria-expanded={open === i} onClick={() => setOpen(v => (v === i ? null : i))}>
+            <span className={`fmark ${tone}`}>{mark}</span><span>{f.text}</span>
+          </button>
+          {open === i && <CitedClaims ids={f.claim_ids} claims={claims} />}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function WhatRan({ ps }) {
+  const pl = ps.pipeline || {}
+  const k = pl.by_kind || {}
+  const rows = [
+    ['Expert agent', 'Read editorial reviews: their pros, cons and verdicts', `${k.expert || 0} findings kept`],
+    ['YouTube agent', 'Read creator-review transcripts, where the video has one',
+      k.youtube ? `${k.youtube} findings kept` : 'No transcripts for this product'],
+    ['Buyer agent', 'Read the trusted buyer reviews that passed the fake and paid filters', `${k.buyers || 0} findings kept`],
+    ['Spec agent', 'Read the listing’s spec sheet', `${pl.spec_rows || 0} spec rows`],
+    ['Fact-check agent', 'Dropped any finding that two independent sources did not both report',
+      `${pl.tested || 0} tested, ${pl.killed || 0} dropped, ${pl.kept || 0} kept`],
+    ['Scoring agent', 'Scored each category from the kept findings only, then averaged',
+      `${pl.categories_scored || 0} sub-scores averaged to ${ps.score}`],
+  ]
+  return (
+    <div className="whatran fadein">
+      <div className="whatran-stats">
+        <div><b>{pl.sources || 0}</b><span>sources read</span></div>
+        <div><b>{pl.tested || 0}</b><span>findings tested</span></div>
+        <div><b>{pl.kept || 0}</b><span>kept</span></div>
+      </div>
+      {rows.map(([name, task, result]) => (
+        <div className="agentrow" key={name}>
+          <div className="agentname">{name}</div>
+          <div className="agenttask">{task}</div>
+          <div className="agentres">{result}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// What the verdict rests on (verdict.evidence_basis): expert-led, mixed, or
+// buyer-led -- so a score built from buyer reviews is never read as an
+// expert consensus.
+const BASIS_TAG = { experts: 'Expert-led', mixed: 'Experts + buyers', buyers: 'Buyer-led' }
+function BasisNote({ basis }) {
+  return (
+    <p className={`basisnote ${basis.lead}`}>
+      <span className="basistag">{BASIS_TAG[basis.lead] || basis.lead}</span>
+      <span>{basis.text}</span>
+    </p>
+  )
+}
+
+function VerdictPanel({ ps }) {
+  const [showRan, setShowRan] = useState(false)
+  const running = ps?.expert_status === 'pending' || VERDICT_RUNNING.includes(ps?.verdict_status)
+
+  if (ps?.method !== 'verdict') {
+    return (
+      <section className="card lg fadein verdictpanel">
+        <h2>Verdict</h2>
+        {running ? (
+          <p className="psnote" role="status"><span className="spin" />
+            <span>Reading expert reviews, YouTube reviews, buyer reviews and the spec sheet, then fact-checking
+              and scoring. This takes up to a minute the first time.</span></p>
+        ) : (
+          <p className="muted" style={{ marginTop: 12 }}>
+            {ps?.verdict_status === 'failed'
+              // The raw reason is a stack of provider errors; never show that to a shopper.
+              ? 'The scoring service is slow to respond right now. This page will try again in about a minute.'
+              : ps?.verdict_status === 'unavailable'
+              ? 'The detailed verdict is switched off on this server, so the Product Score uses the quick formula.'
+              : `No verdict for this product yet. ${ps?.verdict_reason || 'There is not enough fact-checked evidence to score it by category.'}`}
+          </p>
+        )}
+      </section>
+    )
+  }
+
+  return (
+    <section className="card lg fadein verdictpanel">
+      {ps.verdict && <blockquote className="verdictquote">{ps.verdict}</blockquote>}
+      {ps.basis && <BasisNote basis={ps.basis} />}
+      <div className="verdictmeta">
+        {ps.generated_at && <span className="researched">Researched {fmtResearched(ps.generated_at)}</span>}
+        <button className="textlink" aria-expanded={showRan} onClick={() => setShowRan(v => !v)}>
+          {showRan ? 'Hide what ran' : 'See what ran'} <Icon.chevronRight size={14} />
+        </button>
+      </div>
+      {showRan && <WhatRan ps={ps} />}
+
+      <div className="verdictscore">
+        <h2>Product score</h2>
+        <div className="bignum">
+          <b>{ps.score}</b><span className="of">/ 100</span>
+          <span className="bignum-band">{ps.band}</span>
+          <span className="badge">Experimental</span>
+        </div>
+        {!ps.reliable && <p className="psnote warn"><Icon.info size={14} /><span>{ps.reliability_note}</span></p>}
+        <VerdictRows ps={ps} />
+      </div>
+
+      <FindingList title="What we found" items={ps.found} mark="+" tone="ok" claims={ps.claims} />
+      <FindingList title="Watch out for" items={ps.watch_out} mark="!" tone="warn" claims={ps.claims} />
+      <p className="smallnote" style={{ marginTop: 18 }}><Icon.info size={14} /><span>{ps.note}</span></p>
+    </section>
+  )
+}
+
+function ProductScoreBreakdown({ ps }) {
+  if (!ps?.available) return null
+  const experts = ps.components.find(c => c.key === 'experts')?.detail?.ratings || []
+  return (
+    <details className="scoredisc">
+      <summary><span className="grow">What the Product Score is made of</span><Icon.chevronRight size={14} className="chev" /></summary>
+      <div className="body">
+        <div className="psrows">
+          {ps.components.map(c => (
+            <div className="psrow" key={c.key}>
+              <div className="psrow-top">
+                <span>{c.label}</span>
+                <span className="psrow-val">{c.value}<span className="faint"> · {Math.round(c.weight * 100)}% of the score</span></span>
+              </div>
+              <div className="meter"><i style={{ width: `${c.value}%`, background: 'var(--blue)' }} /></div>
+              <div className="psrow-sub">
+                {c.key === 'experts' ? plural(c.n, 'published rating')
+                  : c.key === 'stars' ? `${c.detail?.mean_stars}★ average from ${plural(c.n, 'trusted Amazon.in review')}`
+                  : c.key === 'aspects' ? `${plural(c.detail?.features, 'feature')}, ${plural(c.n, 'mention')}`
+                  : `${plural(c.n, 'trusted opinion')}, each platform counted equally`}
+              </div>
+            </div>
+          ))}
+        </div>
+        {experts.length > 0 && (
+          <div className="psexperts">
+            {experts.map(r => (
+              <span className="badge" key={r.outlet}>{r.outlet} {+r.value.toFixed(1)}/{+r.best.toFixed(0)}</span>
+            ))}
+          </div>
+        )}
+        {ps.missing?.length > 0 && <p className="psmissing">Not available for this product: {ps.missing.join(', ')}. The rest share its weight.</p>}
+        <p className="psmissing">{ps.note} Small samples are pulled toward 50 so a handful of reviews can’t give an extreme score.</p>
+      </div>
+    </details>
+  )
+}
+
+const TRUST_LEVELS = [
+  ['80–100', 'Strong', 'The reviews look genuine and agree across sites, so go by what they say.'],
+  ['60–79', 'Reasonably trustworthy', 'Mostly reliable; read the caveats.'],
+  ['40–59', 'Mixed', 'Real warning signs, such as review bursts or sites disagreeing. Don’t rely on the star rating alone.'],
+  ['0–39', 'Low', 'The reviews can’t be trusted; check elsewhere before buying.'],
+  ['–', 'No score', 'Too few reviews to judge, so we decline rather than guess.'],
+]
+const PRODUCT_LEVELS = [
+  ['80–100', 'Excellent'], ['65–79', 'Good'], ['50–64', 'Average'], ['35–49', 'Below average'], ['0–34', 'Poor'],
+]
+
+function ScoreMeaning() {
+  return (
+    <details className="scoredisc">
+      <summary><span className="grow">What do these two scores mean?</span><Icon.chevronRight size={14} className="chev" /></summary>
+      <div className="body meaning">
+        <div className="meaninggrid">
+          <div>
+            <h3>Review Trust: can you believe the reviews?</h3>
+            <p>How far the reviews themselves can be relied on. It says nothing about whether the product is good.</p>
+            <table className="leveltable">
+              <tbody>
+                {TRUST_LEVELS.map(([range, name, text]) => (
+                  <tr key={name}><td>{range}</td><td><b>{name}</b>: {text}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <h3>Product Score: how good is it?</h3>
+            <p>How good the product is, scored by category from findings that two independent sources agree on.
+              Buyer reviews count only after the fake, paid and off-topic filters. Experimental.</p>
+            <table className="leveltable">
+              <tbody>
+                {PRODUCT_LEVELS.map(([range, name]) => <tr key={name}><td>{range}</td><td><b>{name}</b></td></tr>)}
+              </tbody>
+            </table>
+            <p className="faint">Four category scores from fact-checked findings (experts, YouTube, trusted buyers, spec sheet), averaged. See the Verdict tab.</p>
+          </div>
+        </div>
+        <h3>Reading them together</h3>
+        <ul className="meaninglist">
+          <li><b>4.8★ but low Review Trust:</b> the rating is probably inflated, for example by a burst of reviews in one week. Be careful.</li>
+          <li><b>3.9★ with high Review Trust:</b> the rating is honest, so the flaws people mention are real.</li>
+          <li><b>High Product Score, high Review Trust:</b> well reviewed, and the reviews hold up.</li>
+        </ul>
+        <h3>What neither score tells you</h3>
+        <ul className="meaninglist">
+          <li>Whether it suits you. See “What it’s good for” and the feature scores.</li>
+          <li>Whether it’s good value for money.</li>
+          <li>That every single review is genuine. Both are overall readings.</li>
+        </ul>
+      </div>
+    </details>
+  )
+}
+
+function Overview({ p, ps, productId, title, onAsk, onEvidence, onPick }) {
   const [q, setQ] = useState('')
   const shown = availableFactors(p)
   const strengths = shown.filter(f => f.value >= 0.65)
   const concerns = shown.filter(f => f.value < 0.45)
   const why = buildWhyPoints(strengths, concerns, p.evidence_quality).slice(0, 3)
-  const tone = BAND_TONE[p.band] || 'gray'
 
   return (
     <div className="vstack">
       <Freshness f={p.freshness} />
 
-      <section className="card lg scorecard fadein">
-        <ScoreRing value={p.display_number ? p.trust_score : null} tone={tone} />
-        <div>
-          <div className="verdict">
-            <span className={`dot tone-${tone}`} />{BAND_EVIDENCE_PHRASE[p.band] || p.band}
-          </div>
-          {p.band_blurb && <p className="blurb">{sentence(p.band_blurb)}</p>}
-          {why.length > 0 && (
-            <div className="checks">
-              {why.map((w, i) => (
-                <div className="check" key={i}><StatusIcon tone={w.tone} /><span>{w.text}</span></div>
-              ))}
-            </div>
-          )}
-          <button className="textlink" style={{ marginTop: 18 }} onClick={onEvidence}>
-            How this score was worked out <Icon.chevronRight size={14} />
-          </button>
-        </div>
-      </section>
-
-      <AtAGlance p={p} />
+      {/* Answer first, detail after: the scores, what reviewers say and
+          the recommendation, then the question box while it's still in
+          view; the feature-by-feature breakdowns follow for anyone who
+          wants to dig in. */}
+      <ScorePair p={p} ps={ps} why={why} onEvidence={onEvidence} />
 
       <AiSummary productId={productId} title={title} refused={p.refused} />
-
-      <AspectSection aspects={p.aspects} caveat={p.aspects_caveat_short}
-                    coverageTotal={p.evidence_quality?.aspect_coverage_total} />
-
-      <Contradictions aspects={p.aspects} onAsk={onAsk} />
 
       <div className="grid2">
         <VerdictCard p={p} />
@@ -478,9 +1213,18 @@ function Overview({ p, productId, title, onAsk, onEvidence, onPick }) {
         </button>
       </form>
 
-      <p className="smallnote">
-        <Icon.info size={14} /> This score describes the evidence, not the quality of the product.
-      </p>
+      <AtAGlance p={p} />
+
+      <GoodFor productId={productId} title={title} refused={p.refused} />
+
+      <AspectHighlights aspects={p.aspects} />
+
+      <AspectSection aspects={p.aspects} caveat={p.aspects_caveat_short}
+                    coverageTotal={p.evidence_quality?.aspect_coverage_total} />
+
+      <Contradictions aspects={p.aspects} onAsk={onAsk} />
+
+      <Insights productId={productId} title={title} refused={p.refused} onPick={onPick} />
 
       <RecentlyChecked productId={productId} onPick={onPick} />
     </div>
@@ -491,6 +1235,7 @@ function Overview({ p, productId, title, onAsk, onEvidence, onPick }) {
 // lists what THIS user already looked up THIS session, and renders nothing
 // until there is something to list.
 function RecentlyChecked({ productId, onPick }) {
+  const navigate = useNavigate()
   const [items, setItems] = useState(null)
   useEffect(() => {
     let ok = true
@@ -506,19 +1251,166 @@ function RecentlyChecked({ productId, onPick }) {
       <div className="sechead"><h2>Recently checked</h2><span className="aside">This session only</span></div>
       <div className="list">
         {items.map(it => (
-          <button className="row" key={it.product_id} onClick={() => onPick(it.product_id, it.title)}>
-            <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
-              {it.trust_score != null ? Math.round(it.trust_score) : '—'}
-            </span>
-            <span className="grow">
-              <span className="rowtitle clamp1">{it.title}</span>
-              {it.main_concern && <span className="rowsub">Main concern: {it.main_concern}</span>}
-            </span>
-            <Icon.chevronRight size={16} className="faint" />
-          </button>
+          <div className="rowpair" key={it.product_id}>
+            <button className="row" onClick={() => onPick(it.product_id, it.title, it.asin)}>
+              <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
+                {it.trust_score != null ? Math.round(it.trust_score) : '–'}
+              </span>
+              <span className="grow">
+                <span className="rowtitle clamp1">{it.title}</span>
+                {it.main_concern && <span className="rowsub">Main concern: {it.main_concern}</span>}
+              </span>
+              <Icon.chevronRight size={16} className="faint" />
+            </button>
+            <button className="rowaction" onClick={() => navigate(comparePath(productId, it.product_id))}>
+              Compare
+            </button>
+          </div>
         ))}
       </div>
     </section>
+  )
+}
+
+// A standalone "Browse" page -- the flash.co-style ranked grid the panel
+// asked for, adapted to what this app actually has: THIS SESSION'S own
+// checked products, ranked by trust score, never a pre-built catalogue.
+// Reuses GET /api/session/recent verbatim (same endpoint RecentlyChecked
+// already renders as a row list inside a product page) -- no new backend,
+// no fabricated "Top 256" claim this app cannot back up with a real,
+// continuously re-scraped catalogue (see that endpoint's own docstring on
+// why: "NOT a recommendation engine").
+// "Best product" ranks by the Product Score -- reliable ones first, so a
+// product whose reviews can't be trusted never tops the list on inflated
+// praise; "Most trustworthy reviews" ranks by the Trust Score.
+const BROWSE_EXAMPLES = ['boAt Airdopes 141', 'Noise Buds VS104', 'OnePlus 13s']
+
+const BROWSE_SORTS = [
+  ['product', 'Best product'],
+  ['trust', 'Most trustworthy reviews'],
+]
+
+function sortForBrowse(items, by) {
+  const scored = items.filter(it => it.trust_score != null)
+  if (by === 'trust') return scored.sort((a, b) => b.trust_score - a.trust_score)
+  // Reliable first, then verdict scores above formula ones (different scales,
+  // never interleaved -- same rule as the backend's session rank), then score.
+  const key = it => (it.product_score?.reliable ? 1000 : 0)
+    + (it.product_score?.method === 'verdict' ? 500 : 0) + (it.product_score?.score ?? -1)
+  return scored.sort((a, b) => key(b) - key(a) || b.trust_score - a.trust_score)
+}
+
+function Browse({ onBack, onPick }) {
+  const [items, setItems] = useState(null)
+  const [err, setErr] = useState(null)
+  const [sortBy, setSortBy] = useState('product')
+  const [picking, setPicking] = useState(false)
+  const [picked, setPicked] = useState([])
+  const navigate = useNavigate()
+
+  // In compare mode a card picks instead of opening; the second pick
+  // goes straight to the comparison.
+  function pick(it) {
+    if (picked.includes(it.product_id)) { setPicked(picked.filter(id => id !== it.product_id)); return }
+    const next = [...picked, it.product_id]
+    if (next.length === 2) navigate(comparePath(next[0], next[1]))
+    else setPicked(next)
+  }
+
+  useEffect(() => {
+    let ok = true
+    fetch('/api/session/recent')
+      .then(r => r.json()).then(d => ok && setItems(d.products || []))
+      .catch(() => ok && setErr('Could not load your checked products.'))
+    return () => { ok = false }
+  }, [])
+
+  const ranked = sortForBrowse([...(items || [])], sortBy)
+
+  return (
+    <div>
+      <TopBar left={<BackLink label="Home" onClick={onBack} />} />
+      <main className="page">
+        <div className="sectionhead2">
+          <h1>Products you've checked</h1>
+          <p className="sub">
+            Only what you looked up this session, never a pre-built catalogue.
+          </p>
+        </div>
+
+        {ranked.length > 1 && (
+          <div className="chips" role="group" aria-label="Sort by" style={{ justifyContent: 'center', marginTop: 20 }}>
+            {BROWSE_SORTS.map(([key, label]) => (
+              <button key={key} className={`chip ${sortBy === key ? 'on' : ''}`} aria-pressed={sortBy === key}
+                      onClick={() => setSortBy(key)}>{label}</button>
+            ))}
+            <button className={`chip ${picking ? 'on' : ''}`} aria-pressed={picking}
+                    onClick={() => { setPicking(v => !v); setPicked([]) }}>
+              {picking ? 'Cancel compare' : 'Compare two'}
+            </button>
+          </div>
+        )}
+        {picking && (
+          <p className="smallnote center" role="status" style={{ marginTop: 12 }}>
+            {picked.length === 0 ? 'Pick two products to compare.' : 'Pick one more.'}
+          </p>
+        )}
+
+        {items === null && (
+          <div className="searching" role="status"><span className="spin" /> Loading…</div>
+        )}
+        {err && <p className="inlineerror" role="alert">{err}</p>}
+
+        {items !== null && ranked.length === 0 && (
+          <div className="card emptystate">
+            <h2>Nothing checked yet</h2>
+            <p className="muted">
+              Every product you check appears here, ranked, so you can compare them. Start with one of
+              these or search for your own.
+            </p>
+            <div className="chips" style={{ justifyContent: 'center', marginTop: 18 }}>
+              {BROWSE_EXAMPLES.map(x => (
+                <Link key={x} className="chip" to={`/?q=${encodeURIComponent(x)}`}>{x}</Link>
+              ))}
+            </div>
+            <button className="btn btn-primary" onClick={onBack} style={{ marginTop: 18 }}>
+              Search for a product
+            </button>
+          </div>
+        )}
+
+        {ranked.length > 0 && (
+          <div className="browsegrid">
+            {ranked.map((it, i) => (
+              <button key={it.product_id}
+                      className={`browsecard ${picking ? 'picking' : ''} ${picked.includes(it.product_id) ? 'picked' : ''}`}
+                      aria-pressed={picking ? picked.includes(it.product_id) : undefined}
+                      onClick={() => (picking ? pick(it) : onPick(it.product_id, it.title, it.asin))}>
+                <div className="browserank">#{String(i + 1).padStart(2, '0')}</div>
+                <div className="browsetitle clamp1">{it.title}</div>
+                {it.main_concern && (
+                  <div className="browseconcern">Main concern: {it.main_concern}</div>
+                )}
+                <div className="browsefoot">
+                  <span className="browsescore" title="Experimental Product Score">
+                    <span className={`scorechip ${it.product_score?.reliable ? 'blue' : 'gray'}`}>
+                      {it.product_score ? it.product_score.score : '–'}
+                    </span>
+                    <span>{it.product_score ? it.product_score.band : 'Not rated'}</span>
+                  </span>
+                  <span className="browsescore" title="Review Trust">
+                    <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>
+                      {Math.round(it.trust_score)}
+                    </span>
+                    <span>trust</span>
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
   )
 }
 
@@ -552,9 +1444,9 @@ function AtAGlance({ p }) {
   const nPlatforms = eq.n_platforms ?? platformNames(p.per_source).length
   const tiles = [
     { v: p.n_total, l: 'Reviews found' },
-    { v: p.n_credible ?? '—', l: 'Used for the score' },
+    { v: p.n_credible ?? '–', l: 'Used for the score' },
     { v: nPlatforms, l: nPlatforms === 1 ? 'Platform' : 'Platforms' },
-    { v: <>{eq.aspect_coverage ?? 0}{' '}<small>of {eq.aspect_coverage_total ?? '—'}</small></>,
+    { v: <>{eq.aspect_coverage ?? 0}{' '}<small>of {eq.aspect_coverage_total ?? '–'}</small></>,
       l: 'Features discussed' },
   ]
   return (
@@ -571,6 +1463,95 @@ function AtAGlance({ p }) {
 // first (services._aspect_breakdown), so this is a plain slice, never a
 // second ranking invented here.
 const ASPECTS_SHOWN_DEFAULT = 6
+
+// Colour tiers for a highlight bar's own score -- SAME thresholds
+// meterColor() already uses for factor bars (0.65/0.45), just read against
+// a 0-100 score instead of a 0-1 factor value, so a bar reads the same
+// "good/mixed/needs attention" way everywhere else in this dashboard does.
+function highlightBarColor(score) {
+  if (score >= 65) return 'var(--green)'
+  if (score < 45) return 'var(--orange)'
+  return 'var(--blue)'
+}
+
+// Product highlights -- a SEPARATE section from AspectSection below, not a
+// replacement for it (kept explicitly side by side, per direct feedback:
+// ABSA's own per-source sentiment breakdown stays exactly as it is). This
+// reads the SAME `aspects` array (services._aspect_breakdown), using the
+// `score` field it now also carries -- see that function's own docstring
+// for what the number means and does not mean: "% of credible mentions
+// that were positive", never "this camera rates 92/100". The bucket a
+// bullet lands in (What stood out / Watch out for) reuses bucketSentiment
+// on the SAME distribution AspectSection itself buckets from, so the two
+// sections can never quietly disagree about whether an aspect reads
+// positive or negative.
+function AspectHighlights({ aspects }) {
+  const scored = (aspects || []).filter(a => a.score != null)
+  if (scored.length === 0) return null
+
+  const withBucket = scored.map(a => ({
+    ...a,
+    bucket: bucketSentiment(a.mode === 'cross_platform' ? poolDistributions(a.distributions) : a.distribution),
+  }))
+  const bars = [...withBucket].sort((a, b) => b.score - a.score)
+  const positives = withBucket.filter(a => a.bucket?.tone === 'ok').sort((a, b) => b.score - a.score)
+  const negatives = withBucket.filter(a => a.bucket?.tone === 'no').sort((a, b) => a.score - b.score)
+
+  return (
+    <section className="card fadein">
+      <div className="sechead">
+        <h2>Product highlights</h2>
+        <span className="aside">% of mentions that were positive</span>
+      </div>
+
+      <div className="hlbars">
+        {bars.map(a => (
+          <div className="hlbar" key={a.aspect}>
+            <div className="hlbar-top">
+              <span>{a.label}</span>
+              <span className="hlbar-score">{a.score}</span>
+            </div>
+            <div className="meter">
+              <i style={{ width: `${a.score}%`, background: highlightBarColor(a.score) }} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {positives.length > 0 && (
+        <div className="checks" style={{ marginTop: 22 }}>
+          <div className="hlgrouphead">What stood out</div>
+          {positives.map(a => (
+            <div className="check" key={a.aspect}>
+              <StatusIcon tone="ok" size={18} />
+              <span>{a.label}: {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {negatives.length > 0 && (
+        <div className="checks" style={{ marginTop: 18 }}>
+          <div className="hlgrouphead">Watch out for</div>
+          {negatives.map(a => (
+            <div className="check" key={a.aspect}>
+              <StatusIcon tone="warn" size={18} />
+              <span>{a.label}: only {a.score}% of {plural(a.n_units, 'mention')} were positive</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} />
+        <span>
+          Built from the same mentions as "What reviewers say about each feature" below:
+          a share of positive mentions, not a rating of the product itself.
+        </span>
+      </p>
+    </section>
+  )
+}
 
 // Aspect-based sentiment (src/intelligence/aspect_taxonomy.py, scored via
 // src/intelligence/absa.py, through services._aspect_breakdown). An aspect
@@ -724,20 +1705,80 @@ function SentimentCard({ p }) {
   )
 }
 
-function Refused({ p, onSpecs }) {
+// No score: say why, then what the reader can still do. The scored products
+// listed are only ones this browser already checked (GET /api/session/recent
+// leaves refused ones out), never "similar products" this app can't find.
+function Refused({ p, onTab, onPick }) {
+  const navigate = useNavigate()
+  const [scored, setScored] = useState(null)
+  useEffect(() => {
+    let ok = true
+    fetch(`/api/session/recent?exclude=${encodeURIComponent(p.product_id)}`)
+      .then(r => r.json()).then(d => ok && setScored(d.products || []))
+      .catch(() => ok && setScored([]))
+    return () => { ok = false }
+  }, [p.product_id])
+  const names = platformNames(p.per_source_raw)
+  const next = [
+    ['Specs', 'See the product specs', 'From the listing and spec sites, not from reviews.'],
+    ['Research', 'Read expert and YouTube reviews', 'What reviewers who tested it said, even with few buyer reviews.'],
+    ['Ask', 'Ask a question', 'Answers from the reviews that were found and the spec sheet.'],
+  ]
   return (
-    <section className="card lg fadein">
-      <div className="verdict"><span className="dot tone-gray" />Not enough reviews to score</div>
-      {p.refusal_reason && <p className="blurb">{sentence(p.refusal_reason)}</p>}
-      <p className="smallnote" style={{ marginTop: 16 }}>
-        <Icon.info size={14} />
-        Truthified declines to score rather than guess when there's too little
-        credible evidence. That's deliberate, not an error.
-      </p>
-      <button className="textlink" style={{ marginTop: 18 }} onClick={onSpecs}>
-        See the product specs <Icon.chevronRight size={14} />
-      </button>
-    </section>
+    <div className="vstack">
+      <section className="card lg fadein">
+        <div className="verdict"><span className="dot tone-gray" />Not enough reviews to score</div>
+        {p.refusal_reason && <p className="blurb">{sentence(p.refusal_reason)}</p>}
+        {p.n_total > 0 && (
+          <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>
+            Found {plural(p.n_total, 'review')}{names.length > 0 && ` on ${names.join(', ')}`}
+            {p.n_credible != null && `, ${p.n_credible} credible`}.
+          </p>
+        )}
+        <p className="smallnote" style={{ marginTop: 16 }}>
+          <Icon.info size={14} />
+          Truthified declines to score rather than guess when there's too little
+          credible evidence. That's deliberate, not an error.
+        </p>
+      </section>
+
+      <section>
+        <div className="sechead"><h2>What you can still do</h2></div>
+        <div className="list">
+          {next.map(([tab, label, sub]) => (
+            <button className="row" key={tab} onClick={() => onTab(tab)}>
+              <span className="grow">
+                <span className="rowtitle">{label}</span>
+                <span className="rowsub">{sub}</span>
+              </span>
+              <Icon.chevronRight size={16} className="faint" />
+            </button>
+          ))}
+          <button className="row" onClick={() => navigate('/')}>
+            <span className="grow">
+              <span className="rowtitle">Try the exact model</span>
+              <span className="rowsub">A full model name or the product's own link often finds more reviews.</span>
+            </span>
+            <Icon.chevronRight size={16} className="faint" />
+          </button>
+        </div>
+      </section>
+
+      {scored?.length > 0 && (
+        <section>
+          <div className="sechead"><h2>Scored products you've checked</h2><span className="aside">This session only</span></div>
+          <div className="list">
+            {scored.slice(0, 5).map(it => (
+              <button className="row" key={it.product_id} onClick={() => onPick(it.product_id, it.title, it.asin)}>
+                <span className={`scorechip ${VERDICT_TONE[it.verdict] || 'gray'}`}>{Math.round(it.trust_score)}</span>
+                <span className="grow"><span className="rowtitle clamp1">{it.title}</span></span>
+                <Icon.chevronRight size={16} className="faint" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   )
 }
 
@@ -787,7 +1828,7 @@ function Ask({ productId, title, pendingQuestion, onConsumed }) {
       const r = await fetch(`/api/product/${productId}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, message: question, history }),
+        body: JSON.stringify({ title, message: question, history, asin: pickedAsin() }),
       })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const reply = await r.json()
@@ -950,7 +1991,7 @@ function Specs({ productId, title }) {
   useEffect(() => {
     let cancelled = false
     setD(null); setErr(null)
-    fetch(`/api/product/${productId}/details?title=${encodeURIComponent(title)}`)
+    fetch(`/api/product/${productId}/details?title=${encodeURIComponent(title)}${asinQs()}`)
       .then(r => r.json())
       .then(data => { if (!cancelled) setD(data) })
       .catch(() => { if (!cancelled) setErr("Couldn't load the specs. Try again in a moment.") })
@@ -972,7 +2013,7 @@ function Specs({ productId, title }) {
     return (
       <div className="card narrowcol">
         <p className="muted" style={{ fontSize: 15 }}>
-          No specs available for this product{d.reason ? ` — ${d.reason}` : '.'}
+          No specs available for this product{d.reason ? `: ${d.reason}` : '.'}
         </p>
       </div>
     )
@@ -992,7 +2033,7 @@ function Specs({ productId, title }) {
         <span className="dot" />
         {live ? 'From the Amazon.in listing'
           : fromWeb ? `Found by web search · ${webSources.map(s => s.name).join(' · ')}`
-          : 'AI estimate — not from a live listing'}
+          : 'AI estimate, not from a live listing'}
       </span>
 
       {about.length > 0 && (
@@ -1042,7 +2083,7 @@ function Specs({ productId, title }) {
           <Icon.info size={14} />
           <span>
             Amazon.in had no spec table for this product, so these come from public web pages
-            {webSources.some(s => s.name === 'GSMArena') ? ' — GSMArena through its search listing, plus the best spec page found' : ''}.
+            {webSources.some(s => s.name === 'GSMArena') ? ', GSMArena through its search listing, plus the best spec page found' : ''}.
             Details can differ by region or variant.
           </span>
         </p>
@@ -1364,7 +2405,7 @@ function BurstPanel({ b }) {
               </span>
             ) : (
               <span className="trail faint">
-                under {b.min_units} reviews — not measured
+                under {b.min_units} reviews, not measured
               </span>
             )}
           </div>
@@ -1374,7 +2415,7 @@ function BurstPanel({ b }) {
         <Icon.info size={14} />
         <span>
           1.0× is exactly as concentrated as chance predicts. Concentrated
-          arrival is not proof of a campaign — launches and sales are real,
+          arrival is not proof of a campaign: launches and sales are real,
           and bunch reviews on their own.
         </span>
       </p>
@@ -1473,7 +2514,7 @@ function SponsorshipSection({ s }) {
               )}
               {m.spoken_only > 0 && (
                 <> {m.spoken_only === 1 ? 'One' : m.spoken_only} disclosed on camera
-                {' '}without ticking the box — YouTube’s own flag misses
+                {' '}without ticking the box. YouTube’s own flag misses
                 {' '}{m.spoken_only === 1 ? 'it' : 'them'}.</>
               )}
             </p>
@@ -1501,7 +2542,7 @@ function SponsorshipSection({ s }) {
             {' '}so only individually checkable cases are listed. </>
           )}
           A creator who takes money and ticks nothing is invisible to this
-          check — “no declared sponsorship” never means “no sponsorship”.
+          check. “No declared sponsorship” never means “no sponsorship”.
         </span>
       </p>
     </section>
@@ -1600,7 +2641,7 @@ function ReviewList({ productId, title, factor, factorName, onClearFactor }) {
     let ok = true
     setD(null); setN(8)
     fetch(`/api/product/${productId}/units` +
-      `?title=${encodeURIComponent(title)}&factor=${factor || ''}&limit=100`)
+      `?title=${encodeURIComponent(title)}&factor=${factor || ''}&limit=100${asinQs()}`)
       .then(r => r.json()).then(x => ok && setD(x))
       .catch(() => ok && setD({ units: [], n_matching: 0, n_returned: 0, failed: true }))
     return () => { ok = false }
@@ -1699,7 +2740,7 @@ function ReviewCell({ u }) {
       {disc && (
         <div className="infocard guess">
           <div className="lab">The creator disclosed a paid relationship ({disc.kind})</div>
-          <div>It still counts, at a lower weight — disclosed isn't the same as fake.</div>
+          <div>It still counts, at a lower weight: disclosed isn't the same as fake.</div>
           {disc.quote && <div style={{ marginTop: 6, fontStyle: 'italic' }}>"{disc.quote}"</div>}
           {u.source_url && (
             <a className="textlink sm" style={{ marginTop: 6 }} href={ytAt(u.source_url, disc.start)}
@@ -1733,7 +2774,7 @@ function ReviewCell({ u }) {
                 {u.source_url
                   ? <a href={ytAt(u.source_url, ps.start)} target="_blank" rel="noreferrer">{fmtTime(ps.start)}</a>
                   : <b>{fmtTime(ps.start)}</b>}
-                {' — '}{ps.text.length > 160 ? `${ps.text.slice(0, 160)}…` : ps.text}
+                {': '}{ps.text.length > 160 ? `${ps.text.slice(0, 160)}…` : ps.text}
               </span>
             </div>
           ))}
@@ -1741,7 +2782,7 @@ function ReviewCell({ u }) {
             <div className="tl muted" key={`d${j}`}>
               <StatusIcon tone="off" size={16} />
               <span>
-                <b>{fmtTime(ps.start)}</b> ({DROP_LABEL[ps.reason] || ps.reason}){' — '}
+                <b>{fmtTime(ps.start)}</b> ({DROP_LABEL[ps.reason] || ps.reason}){': '}
                 {ps.text.length > 120 ? `${ps.text.slice(0, 120)}…` : ps.text}
               </span>
             </div>
@@ -1804,7 +2845,7 @@ function YouTubeVideos({ productId, title }) {
   useEffect(() => {
     let ok = true
     setVideos(null)
-    fetch(`/api/product/${productId}/units?title=${encodeURIComponent(title)}&limit=300`)
+    fetch(`/api/product/${productId}/units?title=${encodeURIComponent(title)}&limit=300${asinQs()}`)
       .then(r => r.json())
       .then(d => ok && setVideos(groupYouTubeUnits(d.units || [])))
       .catch(() => ok && setVideos([]))
@@ -1838,6 +2879,279 @@ function YouTubeVideos({ productId, title }) {
   )
 }
 
+// ---------------------------------------------------------------- research
+// src/api/research.py: expert reviews (searched and quoted live by
+// src/collect/expert_reviews.py -- display-only, never part of the score)
+// plus the YouTube creator reviews and Reddit threads the score was built
+// from, regrouped per source. Laid out like flash.co's Research tab: what
+// was read, what reviewers liked/disliked, then every source with its quotes.
+
+const RESEARCH_KINDS = [
+  { key: 'expert', label: 'Expert reviews', one: 'expert review' },
+  { key: 'youtube', label: 'YouTube', one: 'video' },
+  { key: 'reddit', label: 'Reddit', one: 'thread' },
+]
+const TIER_BADGE = { HIGH: ['ok', 'Top source'], MED: ['blue', 'Trusted source'] }
+const SENT_TONE = { positive: 'tone-green', negative: 'tone-red', neutral: 'tone-gray' }
+
+function SentDot({ s }) {
+  if (!s) return null
+  return <span className={`dot ${SENT_TONE[s] || 'tone-gray'}`} title={`Read as ${s}`} />
+}
+
+function ResearchHighlights({ h }) {
+  if (!h || (!h.liked?.length && !h.disliked?.length)) return null
+  const n = h.n_reviews
+  const item = (x, tone, i) => (
+    <div className="rhl" key={`${tone}-${x.aspect}-${i}`}>
+      <StatusIcon tone={tone} size={20} />
+      <div className="grow">
+        <div className="rhl-text">“{x.text}”</div>
+        <div className="rhl-meta">
+          {x.aspect_label && <span className="badge">{x.aspect_label}</span>}
+          <span>{x.text_outlet}</span>
+          {n > 1 && <span className="faint">· {x.n_outlets} of {plural(n, 'review')}</span>}
+        </div>
+      </div>
+    </div>
+  )
+  return (
+    <section className="card fadein">
+      <div className="sechead" style={{ marginTop: 0 }}>
+        <h2>What experts say</h2>
+        <span className="aside">from {plural(n, 'review')}</span>
+      </div>
+      <div className="rhlcols">
+        {h.liked?.length > 0 && (
+          <div>
+            <div className="hlgrouphead">Liked</div>
+            {h.liked.map((x, i) => item(x, 'ok', i))}
+          </div>
+        )}
+        {h.disliked?.length > 0 && (
+          <div>
+            <div className="hlgrouphead">Didn't like</div>
+            {h.disliked.map((x, i) => item(x, 'warn', i))}
+          </div>
+        )}
+      </div>
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} />
+        <span>
+          {h.from_lists
+            ? "Each point is one outlet's own words from its pros and cons list; the count is how many of the reviews raised the same feature."
+            : 'None of these reviews had a pros and cons list, so these are sentences lifted from the reviews and sorted by tone.'}
+        </span>
+      </p>
+    </section>
+  )
+}
+
+function ExpertCard({ a }) {
+  const [tone, tierLabel] = TIER_BADGE[a.tier] || ['', null]
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="rcard-outlet">{a.outlet}</span>
+        {tierLabel && <span className={`badge ${tone}`}>{tierLabel}</span>}
+        <span className="badge">Expert review</span>
+        {a.rating && (
+          <span className="rcard-rating" title="The reviewer's own published rating">
+            {+a.rating.value.toFixed(1)}<span>/{+a.rating.best.toFixed(0)}</span>
+          </span>
+        )}
+      </div>
+      <a className="rcard-title" href={a.url} target="_blank" rel="noreferrer">
+        {a.title} <Icon.external size={13} className="faint" />
+      </a>
+      {a.verdict && <p className="rcard-verdict">{a.verdict}</p>}
+      {(a.pros?.length > 0 || a.cons?.length > 0) && (
+        <div className="rproscons">
+          {a.pros?.length > 0 && (
+            <ul>{a.pros.map((t, i) => <li key={i}><span className="pc plus">+</span>{t}</li>)}</ul>
+          )}
+          {a.cons?.length > 0 && (
+            <ul>{a.cons.map((t, i) => <li key={i}><span className="pc minus">−</span>{t}</li>)}</ul>
+          )}
+        </div>
+      )}
+      {a.quotes?.length > 0 && (
+        <div className="rquotes">
+          {a.quotes.map((q, i) => (
+            <blockquote key={i}>
+              <span className="rq-aspect"><SentDot s={q.sentiment} />{q.aspect_label}</span>
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function YouTubeCard({ v }) {
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="thumbicon"><Icon.play size={12} /></span>
+        <span className="rcard-outlet">YouTube</span>
+        {v.in_credible_subset
+          ? <span className="badge ok">Used in score</span>
+          : <span className="badge">Set aside by filter</span>}
+        {v.sponsored && <span className="badge warn">Sponsored</span>}
+      </div>
+      <a className="rcard-title" href={v.url} target="_blank" rel="noreferrer">
+        <VideoTitle videoId={v.video_id} /> <Icon.external size={13} className="faint" />
+      </a>
+      {v.quotes?.length > 0 && (
+        <div className="rquotes">
+          {v.quotes.map((q, i) => (
+            <blockquote key={i}>
+              {q.start != null && (
+                <a className="rq-aspect" href={ytAt(v.url, q.start)} target="_blank" rel="noreferrer">
+                  {fmtStart(q.start)}
+                </a>
+              )}
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function RedditCard({ t }) {
+  return (
+    <article className="rcard">
+      <div className="rcard-head">
+        <span className="rcard-outlet">{t.subreddit}</span>
+        <span className="badge">{plural(t.n_posts, 'post')} read</span>
+        {t.n_credible > 0 && <span className="badge ok">{t.n_credible} used in score</span>}
+      </div>
+      <a className="rcard-title" href={t.url} target="_blank" rel="noreferrer">
+        {t.title || 'Reddit thread'} <Icon.external size={13} className="faint" />
+      </a>
+      {t.quotes?.length > 0 && (
+        <div className="rquotes">
+          {t.quotes.map((q, i) => (
+            <blockquote key={i}>
+              {q.sentiment && <span className="rq-aspect"><SentDot s={q.sentiment} />{q.sentiment}</span>}
+              {q.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function Research({ productId, title }) {
+  const [d, setD] = useState(null)
+  const [err, setErr] = useState(null)
+  const [kind, setKind] = useState('all')
+  const [n, setN] = useState(6)
+
+  useEffect(() => {
+    let cancelled = false
+    setD(null); setErr(null); setKind('all'); setN(6)
+    fetch(`/api/product/${productId}/research?title=${encodeURIComponent(title)}${asinQs()}`)
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then(data => { if (!cancelled) setD(data) })
+      .catch(() => { if (!cancelled) setErr("Couldn't load the research. Try again in a moment.") })
+    return () => { cancelled = true }
+  }, [productId, title])
+
+  if (err) return <div className="card narrowcol"><p className="muted" style={{ fontSize: 15 }}>{err}</p></div>
+  if (!d) {
+    return (
+      <div className="narrowcol">
+        <div className="list">
+          <div className="row"><span className="spin" /><span className="grow" style={{ fontSize: 15 }}>Finding and reading expert reviews…</span></div>
+        </div>
+        <p className="smallnote" style={{ marginTop: 12 }}>The first look at a product can take up to a minute.</p>
+      </div>
+    )
+  }
+
+  const experts = d.experts || {}
+  const cards = [
+    ...(experts.articles || []).map(a => ({ kind: 'expert', key: `e-${a.url}`, node: <ExpertCard a={a} /> })),
+    ...(d.youtube || []).map(v => ({ kind: 'youtube', key: `y-${v.video_id}`, node: <YouTubeCard v={v} /> })),
+    ...(d.reddit || []).map(t => ({ kind: 'reddit', key: `r-${t.url}`, node: <RedditCard t={t} /> })),
+  ]
+  const shown = kind === 'all' ? cards : cards.filter(c => c.kind === kind)
+  const total = cards.length
+
+  return (
+    <div className="narrowcol">
+      <section className="card fadein">
+        <div className="sechead" style={{ marginTop: 0 }}>
+          <h2>What we read</h2>
+          <span className="aside">{plural(total, 'source')}</span>
+        </div>
+        <div className="rstats">
+          {RESEARCH_KINDS.map(k => (
+            <div className="rstat" key={k.key}>
+              <b>{d.counts?.[k.key] ?? 0}</b>
+              <span>{k.label}</span>
+            </div>
+          ))}
+        </div>
+        {experts.ratings?.n > 0 && (
+          <p className="smallnote" style={{ marginTop: 14 }}>
+            <Icon.info size={14} />
+            <span>
+              Expert ratings average <b>{experts.ratings.mean}/100</b> across {plural(experts.ratings.n, 'review')},
+              part of the Product Score, never of Review Trust.
+            </span>
+          </p>
+        )}
+        {!experts.available && experts.reason && (
+          <p className="smallnote" style={{ marginTop: 14 }}>
+            <Icon.info size={14} /><span>No expert reviews shown: {experts.reason}.</span>
+          </p>
+        )}
+      </section>
+
+      <div style={{ marginTop: 16 }}><ResearchHighlights h={experts.highlights} /></div>
+
+      {total > 0 && (
+        <>
+          <div className="sechead"><h2>Sources</h2></div>
+          <div className="chips" style={{ marginBottom: 12 }}>
+            {['all', ...RESEARCH_KINDS.map(k => k.key)].map(k => {
+              const count = k === 'all' ? total : (d.counts?.[k] ?? 0)
+              if (k !== 'all' && count === 0) return null
+              const label = k === 'all' ? 'All' : RESEARCH_KINDS.find(x => x.key === k).label
+              return (
+                <button key={k} className={`chip ${kind === k ? 'on' : ''}`}
+                        onClick={() => { setKind(k); setN(6) }}>
+                  {label} ({count})
+                </button>
+              )
+            })}
+          </div>
+          <div className="rcards">
+            {shown.slice(0, n).map(c => <div key={c.key}>{c.node}</div>)}
+          </div>
+          {shown.length > n && (
+            <div className="btnrow" style={{ marginTop: 16 }}>
+              <button className="btn btn-gray sm" onClick={() => setN(v => v + 6)}>
+                Show {Math.min(6, shown.length - n)} more
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      <p className="smallnote" style={{ marginTop: 16 }}>
+        <Icon.info size={14} /><span>{d.note}</span>
+      </p>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------- methodology
 // Fixed, non-product-specific research copy mirroring real measurements on
 // disk (data/eval/*.json). Every number is an external-benchmark or weak-
@@ -1854,11 +3168,11 @@ const PIPELINE_STAGES = [
 const COMPONENT_VALIDATION = [
   {
     name: 'Sentiment classifier', status: 'Validated',
-    body: 'A pre-trained transformer (cardiffnlp/twitter-roberta-base-sentiment-latest), evaluated against weak labels drawn from Amazon star ratings (3-star discarded as ambiguous) on 17,466 units: 94.0% accuracy, 94.0% macro F1. This is a weak-label check, not a human-annotated one — star ratings are a real but imperfect proxy for sentiment.',
+    body: 'A pre-trained transformer (cardiffnlp/twitter-roberta-base-sentiment-latest), evaluated against weak labels drawn from Amazon star ratings (3-star discarded as ambiguous) on 17,466 units: 94.0% accuracy, 94.0% macro F1. This is a weak-label check, not a human-annotated one; star ratings are a real but imperfect proxy for sentiment.',
   },
   {
     name: 'Aspect-based sentiment (ABSA)', status: 'Validated',
-    body: 'Clause-level polarity, scored against SemEval-2014 (an external, independently published benchmark): 50.6% accuracy on sentences with mixed positive/negative aspects — barely above the 33% chance rate for three-way classification. A fine-tuned variant reached 60.3% vs. this 53.9%-on-the-same-split baseline, but the improvement did not clear a pre-registered significance test (p = 0.227) and was not adopted.',
+    body: 'An aspect-conditioned DeBERTa-v3 model reads each review once per feature it mentions. On the official SemEval-2014 laptop test set (638 aspects, an external benchmark none of the models trained on) it scores 81.8% accuracy overall and 68.0% on sentences that mix praise and complaints, against 78.4% and 51.0% for the earlier clause-level model. The gain on mixed sentences clears a paired significance test (p = 0.016); the overall gain does not (p = 0.078). If the DeBERTa weights are not installed, the earlier model is used and its own figures are shown instead.',
   },
   {
     name: 'Relevance filter', status: 'Experimental',
@@ -1867,18 +3181,18 @@ const COMPONENT_VALIDATION = [
   { name: 'Informativeness classifier', status: 'Experimental', body: null },
   {
     name: 'Fabrication / suspicion detector', status: 'Validated',
-    body: 'A supervised classifier trained to detect machine-generated text scored well in-domain (96% accuracy) but failed a cross-domain transfer test against an independent, external deception-detection benchmark (Ott et al., n = 1,600 hotel reviews): 50.1% accuracy, ROC-AUC ≈ 0.52 — indistinguishable from chance. This is a validated finding of failure, and it is why the live system uses label-free, rule-based suspicion signals (duplicate clustering, rating/sentiment mismatches, arrival bursts) instead of this classifier.',
+    body: 'A supervised classifier trained to detect machine-generated text scored well in-domain (94.6% accuracy) but failed a cross-domain transfer test against an independent, external deception-detection benchmark (Ott et al., n = 1,600 hotel reviews): 50.1% accuracy, ROC-AUC ≈ 0.52, indistinguishable from chance. This is a validated finding of failure, and it is why the live system uses label-free, rule-based suspicion signals (duplicate clustering, rating/sentiment mismatches, arrival bursts) instead of this classifier.',
   },
 ]
 
 const SYSTEM_DESIGN_CHECKS = [
   {
     name: 'Refusal gates', status: 'Descriptive',
-    body: 'The system declines to score below 20 credible units, below 10 units from any single source, or when fewer than 3 of the 6 factors are computable. Motivated by a real case: a product with 402 single-platform reviews and no other qualifying factor scored a perfect 100 with a zero-width confidence interval — a number that meant "there are a lot of reviews," not "the evidence is trustworthy."',
+    body: 'The system declines to score with fewer than 20 credible units, when no single source has at least 10, or when fewer than 3 of the 6 factors are computable. Motivated by a real case: a product with 402 single-platform reviews and no other qualifying factor scored a perfect 100 with a zero-width confidence interval: a number that meant "there are a lot of reviews," not "the evidence is trustworthy."',
   },
   {
     name: 'Product matching', status: 'Descriptive',
-    body: 'Two product names are matched using brand, model-tier ("Pro"/"Max"/"Ultra") and model-number rules, deliberately capping the score low when a model number disagrees ("Rockerz 450" vs. "Rockerz 510") even when everything else about the names matches — the failure mode this guards against is silently merging evidence for two different products.',
+    body: 'Two product names are matched using brand, model-tier ("Pro"/"Max"/"Ultra") and model-number rules, deliberately capping the score low when a model number disagrees ("Rockerz 450" vs. "Rockerz 510") even when everything else about the names matches. The failure mode this guards against is silently merging evidence for two different products.',
   },
   {
     name: 'Cross-platform calibration', status: 'Descriptive',
@@ -1947,7 +3261,47 @@ function InformativenessExplainer() {
   )
 }
 
+// The Product Score's methodology, mirroring src/intelligence/verdict.py --
+// fixed copy, not product-specific.
+const PRODUCT_SCORE_PARTS = [
+  { part: '1. Collect findings', why: 'Expert reviews (their pros, cons and quotes), YouTube review transcripts, trusted buyer reviews and the spec sheet. Each finding is tagged with a category and whether it is praise or a complaint.' },
+  { part: '2. Fact-check', why: 'A finding is kept only when at least two independent sources (different outlets, different videos, the buyer pool) report the same thing about the same category. Everything else is dropped. Spec rows are facts and are kept.' },
+  { part: '3. Score each category', why: 'A language model scores four categories (for a laptop: Performance, Display, Battery Life, Build & Portability) from the kept findings only, against a fixed rubric, and writes a one-line reason. It must cite the findings it used; anything uncited is thrown away.' },
+  { part: '4. Average', why: 'The Product Score is the plain average of the category scores. At least two categories must be scored.' },
+]
+
+const PRODUCT_SCORE_NOTES = [
+  { name: 'Only trusted evidence', status: 'Descriptive',
+    body: 'Buyer reviews count only after the fake, paid and off-topic filters, the same credible reviews the Review Trust uses, so a fake-review campaign cannot lift it the way it lifts a star rating.' },
+  { name: 'Tied to the Review Trust, never mixed into it', status: 'Descriptive',
+    body: 'No Review Trust means no Product Score. When the Review Trust is Low, the number is greyed out as unreliable and never ranks first. The Review Trust itself is unchanged: a test pins its values.' },
+  { name: 'The rubric', status: 'Descriptive',
+    body: '90 to 100 best in class. 75 to 89 very good, minor trade-offs. 60 to 74 good, with trade-offs reviewers mention. 45 to 59 mediocre, a weakness that affects everyday use. Below 45 poor, a serious problem reported repeatedly. The same bands label the final score.' },
+  { name: 'Why a language model scores the categories', status: 'Experimental',
+    body: 'Turning a set of findings into a 0 to 100 category score is a judgement. The model is only allowed to use findings that passed the fact-check, and every score must cite them, so each number can be traced back to its sources on the Verdict tab. Results are cached, so the same evidence gives the same score.' },
+  { name: 'While the verdict runs', status: 'Descriptive',
+    body: 'The first time a product is checked, the Product Score shows “Scoring” until the verdict is ready, usually within a minute; the Review Trust is available straight away. An earlier fixed-weight formula (expert ratings, review sentiment, feature scores, star rating) is shown instead only when the verdict cannot be worked out, and it is labelled as the quick formula score.' },
+  { name: 'Validation', status: 'Pending validation',
+    body: 'E24 was pre-registered for the earlier formula score. This scoring method has not been validated yet, so the Product Score is labelled Experimental.' },
+]
+
+// The human-validation result: from the product payload when there is one,
+// else from GET /api/validation (the standalone /methodology page) -- the
+// same services.VALIDATION object either way.
+function useValidation(p) {
+  const [v, setV] = useState(null)
+  useEffect(() => {
+    if (p?.validation) return undefined
+    let ok = true
+    fetch('/api/validation').then(r => (r.ok ? r.json() : null))
+      .then(d => { if (ok && d) setV(d) }).catch(() => {})
+    return () => { ok = false }
+  }, [p?.validation])
+  return p?.validation || v
+}
+
 function Methodology({ p, onBack, backLabel }) {
+  const validation = useValidation(p)
   return (
     <div>
       <TopBar left={<BackLink label={backLabel} onClick={onBack} />} />
@@ -1968,6 +3322,38 @@ function Methodology({ p, onBack, backLabel }) {
                 <div className="card" key={s.n} style={{ padding: 20 }}>
                   <div className="n">{s.n}</div><h3>{s.name}</h3><p>{s.body}</p>
                 </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <div className="sechead">
+              <h2>The Product Score</h2>
+              <span className="badge warn">Experimental</span>
+            </div>
+            <p className="blurb" style={{ marginBottom: 14 }}>
+              The Review Trust answers “can I believe these reviews?”. The Product Score answers a different
+              question (“what do the believable ones say about the product?”) and never feeds the Review Trust.
+            </p>
+            <div className="list tblwrap">
+              <table className="tbl">
+                <thead><tr><th>Step</th><th>What happens</th></tr></thead>
+                <tbody>
+                  {PRODUCT_SCORE_PARTS.map(r => (
+                    <tr key={r.part}><td>{r.part}</td><td className="muted">{r.why}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="smallnote" style={{ marginTop: 10 }}>
+              <Icon.info size={14} />
+              <span>Modelled on flash.co's research pipeline. Levels: 90+ Best in class, 75 to 89 Very good,
+                60 to 74 Good, 45 to 59 Mediocre, under 45 Poor. The quick formula score keeps its own
+                levels: 80+ Excellent, 65 to 79 Good, 50 to 64 Average, 35 to 49 Below average, under 35 Poor.</span>
+            </p>
+            <div className="list" style={{ marginTop: 14 }}>
+              {PRODUCT_SCORE_NOTES.map(c => (
+                <Disclosure key={c.name} title={c.name} status={c.status}>{c.body}</Disclosure>
               ))}
             </div>
           </section>
@@ -2016,18 +3402,18 @@ function Methodology({ p, onBack, backLabel }) {
             </p>
           </section>
 
-          {p?.validation && (
+          {validation && (
             <section>
               <div className="sechead">
                 <h2>Human validation</h2>
-                <span className={`badge ${STATUS_TONE[p.validation.status] ?? ''}`}>{p.validation.status}</span>
+                <span className={`badge ${STATUS_TONE[validation.status] ?? ''}`}>{validation.status}</span>
               </div>
-              <div className="card"><p style={{ fontSize: 15 }}>{p.validation.note}</p></div>
+              <div className="card"><p style={{ fontSize: 15 }}>{validation.note}</p></div>
             </section>
           )}
 
           <section>
-            <div className="sechead"><h2>Next validation study</h2></div>
+            <div className="sechead"><h2>Next validation study (held-out, pre-registered)</h2></div>
             <div className="list numlist">
               {FUTURE_VALIDATION_PLAN.map((item, i) => (
                 <div className="row" key={i}><span className="n">{i + 1}</span><span className="grow">{item}</span></div>
@@ -2039,9 +3425,9 @@ function Methodology({ p, onBack, backLabel }) {
             <div className="sechead"><h2>Reading the numbers</h2></div>
             <div className="list">
               <Disclosure title="Platform star rating">
-                The retailer's own rating, for comparison only. It isn't measured
-                against this score, and no correlation figure is claimed pending the
-                fresh, independent validation study above.
+                The retailer's own rating, for comparison only. In the human validation
+                study above it tracked human judgement less closely than the Review Trust
+                did, but not by a margin large enough to call the Review Trust better.
               </Disclosure>
               <Disclosure title="The likely range">
                 A statistical bootstrap interval, not a confidence percentage. Wider
@@ -2073,57 +3459,108 @@ function Methodology({ p, onBack, backLabel }) {
 
 // -------------------------------------------------------------- assessment
 
-function Assessment({ productId, title, onBack, onPick }) {
+// The tab lives in the URL (/product/:id/:tab), so switching tabs is a real
+// navigation -- the back button walks back through them, and any tab can be
+// linked to directly. This component stays mounted across tab changes (same
+// route), so the assessment runs once per product, not once per tab.
+function Assessment({ productId, title, asin, slug, seed }) {
+  const navigate = useNavigate()
+  const openProduct = useOpenProduct()
+  const showMethod = slug === 'methodology'
+  const tab = SLUG_TAB[slug] || 'Overview'
   const [p, setP] = useState(null)
   const [err, setErr] = useState(null)
   const [stages, setStages] = useState({})
   const [log, setLog] = useState([])
-  const [tab, setTab] = useState('Overview')
-  const [visited, setVisited] = useState(() => new Set(['Overview']))
+  const [visited, setVisited] = useState(() => new Set([tab]))
   const [factor, setFactor] = useState(null)
   const [pendingQuestion, setPendingQuestion] = useState(null)
-  const [showMethod, setShowMethod] = useState(false)
+  // Bumped by "Try again" on the error card to re-open the stream.
+  const [attempt, setAttempt] = useState(0)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  // Lifted here so the Overview's dials and the side column's chip show the
+  // same number, and it's fetched once per product, not once per panel.
+  const ps = useProductScore(productId, title, p?.product_score, !!p && !p.refused)
 
   useEffect(() => {
-    setP(null); setErr(null); setStages({}); setLog([]); setTab('Overview')
-    setVisited(new Set(['Overview'])); setFactor(null); setShowMethod(false)
+    if (!showMethod) setVisited(v => (v.has(tab) ? v : new Set(v).add(tab)))
+  }, [tab, showMethod])
+
+  // The check's progress title is done with once there's a result (or an
+  // error): back to the page title, flagged "Ready" if nobody was looking.
+  useEffect(() => {
+    if (!p && !err) return
+    const settled = `${shortTitle(title) || title} | Truthified`
+    if (!document.hidden) { document.title = settled; return }
+    document.title = `Ready: ${settled}`
+    const back = () => { if (!document.hidden) document.title = settled }
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [!!p, !!err, title])
+
+  // On a phone the tab bar scrolls sideways; keep the open tab in view.
+  useEffect(() => {
+    const on = document.querySelector('.topbar .seg a.on')
+    on?.parentElement.scrollTo({ left: on.offsetLeft - 16, behavior: 'smooth' })
+  }, [tab, p])
+
+  useEffect(() => {
+    setP(null); setErr(null); setStages({}); setLog([])
+    setVisited(new Set([tabRef.current])); setFactor(null)
     let done = false
-    const es = new EventSource(
-      `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`)
-    es.onmessage = (e) => {
-      let msg
-      try { msg = JSON.parse(e.data) } catch { return }
-      if (msg.stage === 'error') { done = true; setErr(msg.detail); es.close(); return }
-      if (msg.stage === 'complete') { done = true; setP(msg.result); es.close(); return }
-      setStages(s => ({ ...s, [msg.stage]: msg }))
-      // A real, timestamped line per SSE event -- see logLineFor's own
-      // comment on why nothing here is invented the way a demo terminal
-      // usually is.
-      const line = logLineFor(msg)
-      if (line) setLog(l => [...l, { ...line, time: new Date() }])
+    // asin: only present when this product came from a /api/resolve
+    // candidate the user picked -- carries the EXACT listing through to
+    // collection instead of letting it re-search by title text alone. See
+    // collect_for_query's own docstring for why that distinction matters
+    // once more than one real variant is on screen at once.
+    const url = `/api/product/${productId}/assess-stream?title=${encodeURIComponent(title)}`
+      + (asin ? `&asin=${encodeURIComponent(asin)}` : '')
+    // A check runs for minutes, so one dropped connection (Wi-Fi blip,
+    // laptop sleep) shouldn't end it: reopen the stream up to twice. Sources
+    // already collected come back from the 24h cache, so a reopen picks up
+    // roughly where it left off instead of starting over.
+    let es, retryTimer, retries = 0
+    const open = () => {
+      es = new EventSource(url)
+      es.onmessage = (e) => {
+        let msg
+        try { msg = JSON.parse(e.data) } catch { return }
+        retries = 0
+        if (msg.stage === 'error') { done = true; setErr(msg.detail); es.close(); return }
+        if (msg.stage === 'complete') { done = true; setP(msg.result); es.close(); return }
+        setStages(s => ({ ...s, [msg.stage]: msg }))
+        // A real, timestamped line per SSE event -- see logLineFor's own
+        // comment on why nothing here is invented the way a demo terminal
+        // usually is.
+        const line = logLineFor(msg)
+        if (line) setLog(l => [...l, { ...line, time: new Date() }])
+      }
+      es.onerror = () => {
+        es.close()
+        if (done) return
+        if (retries < 2) {
+          retries += 1
+          setLog(l => [...l, { text: 'Connection dropped. Reconnecting…', tone: 'warn', time: new Date() }])
+          retryTimer = setTimeout(open, 3000)
+          return
+        }
+        setErr('Lost connection to the server while checking. Try again.')
+      }
     }
-    es.onerror = () => {
-      es.close()
-      if (!done) setErr('Lost connection to the server while checking. Try again.')
-    }
-    return () => { done = true; es.close() }
-  }, [productId, title])
+    open()
+    return () => { done = true; clearTimeout(retryTimer); es.close() }
+  }, [productId, title, asin, attempt])
 
-  function openTab(t) {
-    setTab(t)
-    setVisited(v => (v.has(t) ? v : new Set(v).add(t)))
-    window.scrollTo({ top: 0 })
-  }
+  const pathFor = s => productPath(productId, title, asin, s)
+  const go = s => navigate(pathFor(s), { state: seed })
+  const openTab = t => go(TAB_SLUG[t])
+  const onBack = () => navigate('/')
 
-  function openMethod() {
-    setShowMethod(true)
-    window.scrollTo({ top: 0 })
-  }
-
-  if (showMethod) return <Methodology p={p} backLabel="Back" onBack={() => setShowMethod(false)} />
+  if (showMethod) return <Methodology p={p} backLabel="Back" onBack={() => go('overview')} />
 
   const back = <BackLink label="Search" onClick={onBack} />
-  const methodLink = <button className="navlink" onClick={openMethod}>Methodology</button>
+  const methodLink = <Link className="navlink" to={pathFor('methodology')} state={seed}>Methodology</Link>
 
   if (err) {
     return (
@@ -2134,7 +3571,10 @@ function Assessment({ productId, title, onBack, onPick }) {
             <StatusIcon tone="no" size={36} />
             <h1 style={{ fontSize: 22, fontWeight: 600, marginTop: 16 }}>Couldn't check this product</h1>
             <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>{err}</p>
-            <div className="btnrow"><button className="btn btn-primary sm" onClick={onBack}>Back to search</button></div>
+            <div className="btnrow">
+              <button className="btn btn-primary sm" onClick={() => setAttempt(a => a + 1)}>Try again</button>
+              <button className="btn btn-gray sm" onClick={onBack}>Back to search</button>
+            </div>
           </div>
         </main>
       </div>
@@ -2145,17 +3585,20 @@ function Assessment({ productId, title, onBack, onPick }) {
     return (
       <div>
         <TopBar left={back} right={methodLink} />
-        <main className="page"><Checking stages={stages} log={log} title={title} productId={productId} /></main>
+        <main className="page"><Checking stages={stages} log={log} title={title} /></main>
       </div>
     )
   }
 
-  const tabs = p.refused ? ['Overview', 'Ask', 'Specs'] : TABS
+  const tabs = p.refused ? ['Overview', 'Ask', 'Specs', 'Research'] : TABS
+  // A linked tab this product doesn't have (Evidence on a refused score).
+  if (!tabs.includes(tab)) return <Navigate to={pathFor('overview')} state={seed} replace />
+
   const seg = (
     <nav className="seg" aria-label="Sections">
       {tabs.map(t => (
-        <button key={t} className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined}
-                onClick={() => openTab(t)}>{t}</button>
+        <Link key={t} to={pathFor(TAB_SLUG[t])} state={seed} className={tab === t ? 'on' : ''}
+              aria-current={tab === t ? 'page' : undefined}>{t}</Link>
       ))}
     </nav>
   )
@@ -2163,21 +3606,39 @@ function Assessment({ productId, title, onBack, onPick }) {
   // Panels mount on first visit and then stay mounted (just hidden), so the
   // chat keeps its history and Specs/Evidence don't refetch on every switch.
   const panel = (name, node) => visited.has(name) && <div hidden={tab !== name}>{node}</div>
+  const hero = <ProductHero p={p} ps={ps} productId={productId} title={title} asin={asin} seed={seed} />
 
   return (
     <div>
-      <TopBar left={back} center={seg} right={methodLink} withSeg />
-      <main className="page">
-        <ProductHeader p={p} />
-        {panel('Overview', p.refused
-          ? <Refused p={p} onSpecs={() => openTab('Specs')} />
-          : <Overview p={p} productId={productId} title={title} onPick={onPick}
-                      onEvidence={() => openTab('Evidence')}
-                      onAsk={q => { setPendingQuestion(q); openTab('Ask') }} />)}
+      <TopBar left={back} center={seg} withSeg
+              right={<>
+                <GooeyInput placeholder="Search" label="Check another product"
+                            onSubmit={q => navigate(`/?q=${encodeURIComponent(q)}`)} />
+                {methodLink}
+              </>} />
+      <main className={`page ${tab === 'Overview' || tab === 'Verdict' ? 'wide' : ''}`}>
+        {tab !== 'Overview' && tab !== 'Verdict' && <ProductHeader p={p} />}
+        {panel('Overview', (
+          <div className="ovgrid">
+            {hero}
+            {p.refused
+              ? <Refused p={p} onTab={openTab} onPick={openProduct} />
+              : <Overview p={p} ps={ps} productId={productId} title={title} onPick={openProduct}
+                          onEvidence={() => openTab('Evidence')}
+                          onAsk={q => { setPendingQuestion(q); openTab('Ask') }} />}
+          </div>
+        ))}
+        {!p.refused && panel('Verdict', (
+          <div className="ovgrid">
+            {hero}
+            <VerdictPanel ps={ps} />
+          </div>
+        ))}
         {panel('Ask',
           <Ask productId={productId} title={title} pendingQuestion={pendingQuestion}
                onConsumed={() => setPendingQuestion(null)} />)}
         {panel('Specs', <Specs productId={productId} title={title} />)}
+        {panel('Research', <Research productId={productId} title={title} />)}
         {!p.refused && panel('Evidence',
           <Evidence p={p} productId={productId} title={title} factor={factor} setFactor={setFactor} />)}
       </main>
@@ -2185,22 +3646,209 @@ function Assessment({ productId, title, onBack, onPick }) {
   )
 }
 
-export default function App() {
-  const [product, setProduct] = useState(null)
-  const [method, setMethod] = useState(false)
+// ------------------------------------------------------------------- pages
+// Loaded lazily by Root.jsx -- this whole module is the dashboard chunk.
+
+export function BrowsePage() {
+  const navigate = useNavigate()
+  const openProduct = useOpenProduct()
+  usePageMeta({ title: 'Products you checked | Truthified', noindex: true })
+  return <Browse onBack={() => navigate('/')} onPick={(id, t, a) => openProduct(id, t, a)} />
+}
+
+export function MethodologyPage() {
+  const navigate = useNavigate()
+  usePageMeta({
+    title: 'How the scores work | Truthified',
+    description: 'How Truthified scores reviews: six independent checks for the Trust Score, what the '
+      + 'experimental Product Score is built from, what each can and cannot tell you, and how they were validated.',
+    path: '/methodology',
+  })
+  return <Methodology backLabel="Home" onBack={() => navigate('/')} />
+}
+
+export function ProductPage() {
+  const { productId, tab } = useParams()
+  const [params] = useSearchParams()
+  const { state } = useLocation()
+  const title = params.get('title')
+  const asin = params.get('asin') || null
+  usePageMeta({ title: title ? `${shortTitle(title)} | Truthified` : 'Truthified', noindex: true })
+
+  if (!title) return <NotFound what="That product link is missing the product name." />
+  if (!tab || !(tab in SLUG_TAB || tab === 'methodology')) {
+    return <Navigate to={productPath(productId, title, asin)} state={state} replace />
+  }
+  return <Assessment productId={productId} title={title} asin={asin} slug={tab} seed={state} />
+}
+
+// ----------------------------------------------------------------- compare
+// Two products from this session, side by side. Both come from
+// GET /api/product/{id} -- the same payload each product page shows, served
+// from the server's cache since both were checked in this session -- so
+// every number here is one the reader could also see on that product's
+// own page. Nothing is combined into a "winner".
+
+function CompareCell({ children, best }) {
+  return <td className={best ? 'best' : ''}>{children}</td>
+}
+
+// Index of the higher of two numbers, or -1 when tied or either is missing.
+function higher(a, b) {
+  if (a == null || b == null || a === b) return -1
+  return a > b ? 0 : 1
+}
+
+function Compare({ ids }) {
+  const openProduct = useOpenProduct()
+  const navigate = useNavigate()
+  const [state, setState] = useState({ loading: true })
 
   useEffect(() => {
-    window.scrollTo(0, 0)
-    document.title = product ? `${shortTitle(product.title)} — Truthified` : 'Truthified — Can you trust the reviews?'
-  }, [product, method])
+    let ok = true
+    setState({ loading: true })
+    ;(async () => {
+      try {
+        const { products = [] } = await (await fetch('/api/session/recent')).json()
+        const meta = ids.map(id => products.find(x => x.product_id === id))
+        if (meta.some(m => !m)) {
+          ok && setState({ error: 'One of these products is no longer in this session. Checks are kept for 6 hours. Open it again, then compare.' })
+          return
+        }
+        const full = await Promise.all(meta.map(m => {
+          const qs = new URLSearchParams({ title: m.title })
+          if (m.asin) qs.set('asin', m.asin)
+          return fetch(`/api/product/${encodeURIComponent(m.product_id)}?${qs}`).then(r => r.json())
+        }))
+        ok && setState({ items: full.map((p, i) => ({ ...p, _meta: meta[i] })) })
+      } catch {
+        ok && setState({ error: 'Could not load these products. Try again.' })
+      }
+    })()
+    return () => { ok = false }
+  }, [ids.join(',')])
 
-  if (product) {
+  if (state.loading) return <div className="searching" role="status"><span className="spin" /> Loading both products…</div>
+  if (state.error) {
     return (
-      <Assessment productId={product.id} title={product.title}
-                  onBack={() => setProduct(null)}
-                  onPick={(id, t) => setProduct({ id, title: t })} />
+      <div className="card emptystate">
+        <p className="muted">{state.error}</p>
+        <button className="btn btn-primary" onClick={() => navigate('/browse')} style={{ marginTop: 16 }}>Products you checked</button>
+      </div>
     )
   }
-  if (method) return <Methodology backLabel="Home" onBack={() => setMethod(false)} />
-  return <Landing onPick={(id, title) => setProduct({ id, title })} onMethodology={() => setMethod(true)} />
+
+  const [a, b] = state.items
+  const ps = p => (p.product_score?.available ? p.product_score : null)
+  const trust = p => (p.display_number ? Math.round(p.trust_score) : null)
+  const rows = [
+    { label: 'Product score', hint: 'Experimental', v: [ps(a)?.score, ps(b)?.score],
+      show: p => ps(p) ? <><b>{ps(p).score}</b> {ps(p).band}</> : 'Not rated' },
+    { label: 'Review trust', v: [trust(a), trust(b)],
+      show: p => trust(p) != null ? <><b>{trust(p)}</b> {BAND_EVIDENCE_PHRASE[p.band] || p.band}</> : 'No score' },
+    { label: 'Recommendation', v: [null, null], show: p => p.verdict || '–' },
+    { label: 'Reviews used', v: [a.n_credible, b.n_credible],
+      show: p => <>{p.n_credible ?? '–'} <span className="muted">of {p.n_total}</span></> },
+    { label: 'Tone', v: [a.sentiment?.positive, b.sentiment?.positive],
+      show: p => p.sentiment ? <><SentimentBar dist={p.sentiment} small /><span className="muted">{pct(p.sentiment.positive)}% positive</span></> : '–' },
+  ]
+
+  // The six checks, in the same order on both sides.
+  const factorRows = (a.factors || []).map(fa => {
+    const fb = (b.factors || []).find(f => f.key === fa.key)
+    const val = f => (f?.available ? Math.round(f.value * 100) : null)
+    return { label: fa.name, v: [val(fa), val(fb)], show: (_, i) => {
+      const n = [val(fa), val(fb)][i]
+      return n == null ? <span className="muted">n/a</span> : n
+    } }
+  })
+
+  // Features both products' reviewers talked about.
+  const aspectRows = (a.aspects || []).filter(x => x.score != null).map(xa => {
+    const xb = (b.aspects || []).find(x => x.aspect === xa.aspect && x.score != null)
+    return xb && { label: xa.label, v: [xa.score, xb.score], show: (_, i) => `${[xa.score, xb.score][i]}% positive` }
+  }).filter(Boolean)
+
+  const table = (title, list, note) => list.length > 0 && (
+    <section className="card comparecard">
+      <h2>{title}</h2>
+      {note && <p className="smallnote">{note}</p>}
+      <table className="comparetable">
+        <tbody>
+          {list.map(r => {
+            const best = higher(r.v[0], r.v[1])
+            return (
+              <tr key={r.label}>
+                <th scope="row">{r.label}{r.hint && <span className="badge">{r.hint}</span>}</th>
+                <CompareCell best={best === 0}>{r.show(a, 0)}</CompareCell>
+                <CompareCell best={best === 1}>{r.show(b, 1)}</CompareCell>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </section>
+  )
+
+  return (
+    <div className="vstack">
+      <div className="comparehead">
+        <span />
+        {[a, b].map(p => (
+          <button key={p.product_id} className="comparename" onClick={() => openProduct(p.product_id, p._meta.title, p._meta.asin)}>
+            <span className="clamp2">{shortTitle(p.title) || p._meta.title}</span>
+            <span className="textlink sm">Open <Icon.chevronRight size={12} /></span>
+          </button>
+        ))}
+      </div>
+      {table('Scores', rows)}
+      {table('The six checks', factorRows, 'Each out of 100. Higher means the reviews pass that check more clearly.')}
+      {table('Features both were reviewed on', aspectRows, 'Share of mentions that were positive, not a lab rating.')}
+      <p className="smallnote center"><Icon.info size={14} />
+        <span>The higher value in each row is highlighted. A higher number isn't always the better buy: read why on each product's page.</span></p>
+    </div>
+  )
+}
+
+export function ComparePage() {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const ids = (params.get('ids') || '').split(',').filter(Boolean).slice(0, 2)
+  usePageMeta({ title: 'Compare products | Truthified', noindex: true })
+  return (
+    <div>
+      <TopBar left={<BackLink label="Back" onClick={() => navigate(-1)} />} />
+      <main className="page">
+        <div className="sectionhead2" style={{ marginBottom: 24 }}><h1>Compare</h1></div>
+        {ids.length === 2
+          ? <Compare ids={ids} />
+          : (
+            <div className="card emptystate">
+              <p className="muted">Pick two products to compare from the ones you've checked.</p>
+              <button className="btn btn-primary" onClick={() => navigate('/browse')} style={{ marginTop: 16 }}>
+                Products you checked
+              </button>
+            </div>
+          )}
+      </main>
+    </div>
+  )
+}
+
+export function NotFound({ what = "There's no page at this address." }) {
+  const navigate = useNavigate()
+  usePageMeta({ title: 'Page not found | Truthified', noindex: true })
+  return (
+    <div>
+      <TopBar left={<BackLink label="Home" onClick={() => navigate('/')} />} />
+      <main className="page narrow">
+        <div className="card lg fadein" style={{ textAlign: 'center' }}>
+          <StatusIcon tone="off" size={36} />
+          <h1 style={{ fontSize: 22, fontWeight: 600, marginTop: 16 }}>Page not found</h1>
+          <p className="muted" style={{ marginTop: 8, fontSize: 15 }}>{what}</p>
+          <div className="btnrow"><Link className="btn btn-primary sm" to="/">Check a product</Link></div>
+        </div>
+      </main>
+    </div>
+  )
 }

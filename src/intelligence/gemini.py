@@ -28,15 +28,14 @@ existing test that mocks `generate_json` wholesale (those tests exercise
 the CALLER's handling of a success/failure, never this module's internals,
 so they are unaffected by what happens inside `generate_json`).
 
-KNOWN LIMITATION: a caller that answered via a backup provider still labels
-its response with Gemini's `MODEL_NAME` (llm_summary.py, product_specs.py,
-rag/chat.py each build that field independently, once, at their own
-call site -- not from anything this module returns). Fixing that requires
-threading provenance out of `generate_json` without breaking its
-"returns exactly the model's parsed JSON, nothing added" contract (pinned
-by tests/test_gemini.py), which is real work than this pass didn't
-attempt. Worth knowing if a review ever traces an "AI review summary --
-gemini-3.5-flash-lite" card back to a run where Gemini actually failed.
+WHICH MODEL ANSWERED (fixed 2026-09-27): callers gate on `any_api_key()`
+(any of the four keys), not `api_key()` (Gemini's alone) -- before, a
+Groq-only setup skipped the chain entirely for the summary, the chat and
+the spec answers. And `generate_json` still returns exactly the model's
+parsed JSON, nothing added (pinned by tests/test_gemini.py); the provider
+that answered is recorded per thread and read back with
+`consume_model_used()`, so a card no longer says "gemini-3.5-flash-lite"
+when Groq wrote it.
 
 `load_env` is reused from src.collect.youtube_loader rather than
 reimplemented: python-dotenv is a declared dependency but nothing calls
@@ -57,6 +56,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from typing import Callable, Optional
 
 from src.collect.youtube_loader import load_env
@@ -73,17 +73,21 @@ MODEL_NAME = "gemini-3.5-flash-lite"
 _ENDPOINT = (
     f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent"
 )
-# Verified live: a real call to this model normally completes in 1-2s.
-# 30s meant one momentary Gemini-side hiccup could make a single chat
-# message hang for up to half a minute before silently degrading to the
-# template answer, before this module tried anything else -- reproduced
-# live as a 503 that resolved on its own within seconds. 12s is generous
-# headroom over the real success case without making a transient failure
-# that expensive to wait out. The three backup providers below share this
-# same timeout/retry shape -- one HTTP round trip, one retry on a 5xx or a
-# timeout, none on anything else -- for the same reason, not because any of
-# them were separately measured this slow.
-_TIMEOUT_S = 12
+# CORRECTION, 2026-09-22: the "1-2s" figure above no longer holds for
+# gemini-3.5-flash-lite -- verified live, a trivial "say hi" prompt now
+# takes 8-15s even at generationConfig.thinkingConfig.thinkingLevel=LOW,
+# because this model runs an extended "thinking" pass before answering
+# (visible as a non-empty `thoughtSignature` on every response) that this
+# module does not request and cannot fully disable (thinkingBudget=0 and
+# thinkingLevel=NONE both return 400 INVALID_ARGUMENT for this model).
+# 12s meant a call that was actually going to succeed in ~13-15s got
+# killed and reported as a provider failure instead. 25s is generous
+# headroom over the observed worst case (15.2s) without making a genuinely
+# hung request expensive to wait out. The three backup providers below
+# share this same timeout/retry shape -- one HTTP round trip, one retry on
+# a 5xx or a timeout, none on anything else -- for the same reason, not
+# because any of them were separately measured this slow.
+_TIMEOUT_S = 25
 # ONE retry, and only for failures that are plausibly transient (a 5xx from
 # the provider's own servers, or the request timing out outright) -- never
 # for a 4xx: 429 (quota) won't be fixed by an immediate retry, and retrying
@@ -97,6 +101,12 @@ _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 def api_key() -> Optional[str]:
     load_env()
     return os.environ.get("GEMINI_API_KEY") or None
+
+
+def any_api_key() -> Optional[str]:
+    """The first configured key of the four providers, or None. What every
+    AI feature gates on -- generate_json tries them all."""
+    return api_key() or _groq_api_key() or _anthropic_api_key() or _openai_api_key()
 
 
 def _groq_api_key() -> Optional[str]:
@@ -270,6 +280,20 @@ _PROVIDERS: tuple[tuple[str, Callable[[str, str], dict]], ...] = (
 )
 
 
+_PROVIDER_MODEL = {"Gemini": MODEL_NAME, "Groq": GROQ_MODEL,
+                   "Claude": CLAUDE_MODEL, "OpenAI": OPENAI_MODEL}
+_USED = threading.local()
+
+
+def consume_model_used(default: Optional[str] = MODEL_NAME) -> Optional[str]:
+    """The model behind this thread's last successful generate_json call,
+    then forgotten; `default` when there is none (e.g. generate_json was
+    replaced by a test double)."""
+    model = getattr(_USED, "model", None)
+    _USED.model = None
+    return model or default
+
+
 def generate_json(system_prompt: str, user_prompt: str) -> dict:
     """
     Try each provider in `_PROVIDERS`, in order; return the first one that
@@ -286,9 +310,12 @@ def generate_json(system_prompt: str, user_prompt: str) -> dict:
     but the time to check its own env var -- no network call is made for it.
     """
     reasons = []
+    _USED.model = None
     for name, call in _PROVIDERS:
         try:
-            return call(system_prompt, user_prompt)
+            parsed = call(system_prompt, user_prompt)
+            _USED.model = _PROVIDER_MODEL.get(name)
+            return parsed
         except Exception as e:  # noqa: BLE001 -- try the next provider
             reasons.append(f"{name}: {type(e).__name__}: {e}")
     raise RuntimeError("Every AI provider failed or is unconfigured -- "

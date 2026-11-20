@@ -4,7 +4,7 @@ import { motion, useReducedMotion, animate } from 'motion/react'
 // Shared spring: critically damped (no overshoot) per the apple-design skill --
 // these are scroll reveals, not flicks, so nothing here earns bounce.
 const SPRING = { type: 'spring', damping: 1, stiffness: 170, mass: 0.9 }
-const EASE = [0.2, 0.7, 0.3, 1] // the curve already used by ScoreRing/.fbar in index.css
+const EASE = [0.2, 0.7, 0.3, 1] // the curve already used by .fbar in index.css
 
 const TAGS = { div: motion.div, section: motion.section, h1: motion.h1, h2: motion.h2, span: motion.span }
 

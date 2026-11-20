@@ -64,7 +64,7 @@ class TestEnsureRedditCollected:
         author_hash = "b" * 64
         collected = [_unit(text="a", author_hash=author_hash)]
 
-        def fake_collect(product_id, query, author_names=None):
+        def fake_collect(product_id, query, author_names=None, about=None):
             if author_names is not None:
                 author_names[author_hash] = "some_username"
             return collected, None
@@ -83,7 +83,7 @@ class TestEnsureRedditCollected:
         author_hash = "c" * 64
         collected = [_unit(text="a", author_hash=author_hash)]
 
-        def fake_collect(product_id, query, author_names=None):
+        def fake_collect(product_id, query, author_names=None, about=None):
             if author_names is not None:
                 author_names[author_hash] = "some_username"
             return collected, None

@@ -52,10 +52,14 @@ import html
 import json
 import re
 import subprocess
+
+from src.collect.bridge_lock import OPENCLI_WINDOW_ARGS
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
+
+from src.collect.bridge_lock import one_browser_job
 
 CACHE_PATH = Path(__file__).resolve().parents[2] / "data" / "web_specs_cache.jsonl"
 FOUND_TTL_S = 7 * 24 * 3600
@@ -133,6 +137,7 @@ def _domain(url: str) -> str:
 
 # ---------------------------------------------------------------- network
 
+@one_browser_job(on_busy=lambda *a, **k: [])
 def google_search(query: str, limit: int = 8) -> list[dict]:
     """`opencli google search <query> -f json` -> [{title, url, snippet}].
     [] on any failure (no opencli, timeout, a consent/captcha page instead of
@@ -145,7 +150,7 @@ def google_search(query: str, limit: int = 8) -> list[dict]:
     if not q:
         return []
     try:
-        proc = subprocess.run([_OPENCLI, "google", "search", q, "-f", "json"],
+        proc = subprocess.run([_OPENCLI, "google", "search", q, "-f", "json", *OPENCLI_WINDOW_ARGS],
                               capture_output=True, timeout=CLI_TIMEOUT, shell=False,
                               encoding="utf-8", errors="replace")
         data = json.loads(proc.stdout)
@@ -162,7 +167,7 @@ def _browser(*args: str) -> dict:
     if _OPENCLI is None:
         raise OpenCliError("opencli not found on PATH")
     try:
-        proc = subprocess.run([_OPENCLI, "browser", SESSION, *args], capture_output=True,
+        proc = subprocess.run([_OPENCLI, "browser", SESSION, *args, *OPENCLI_WINDOW_ARGS], capture_output=True,
                               timeout=CLI_TIMEOUT, shell=False, encoding="utf-8",
                               errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -175,6 +180,7 @@ def _browser(*args: str) -> dict:
         return {}  # `close` prints plain text, not JSON (confirmed live)
 
 
+@one_browser_job(on_busy=lambda *a, **k: "")
 def _fetch_page(url: str) -> str:
     """One page's Markdown through a real browser tab (open / extract /
     close) -- the mechanism amazon_in_opencli._fetch_reviews_page uses,
